@@ -84,6 +84,7 @@ sequencers, MIDI output, audio inputs, macOS, other plugin formats.
 | `docs/adr/0005-*.md` | State, event and thread contract: the sample timeline, admission, tie order, note ownership, load and reset, transport |
 | `docs/adr/0006-*.md` | Motion: the owner's direction after the first listening, the motion clock and its ratios, drift, the moved scan path, the second probe, the directional spectrum, disturbances, the 13 parameters, state version 2, what was measured |
 | `docs/adr/0007-*.md` | FitzHugh–Nagumo and the Brusselator: an offline investigation and a recommendation; nothing adopted |
+| `docs/adr/0008-*.md` | After the third listening ("an ordinary synthesizer"): the owner's freeze on parameters, presets and the present readouts, and three offline experiments in which the dynamics are the sound (`cargo xtask dynamics`); nothing adopted |
 | `docs/USER_GUIDE.md` | User-facing help; update it with every user-visible change |
 | `PROGRESS.md` | Current state, last gate run, open gates, owner decisions, next action. Read it first. |
 | `docs/verification/` | Evidence: `README.md` (gate table), `acceptance.md`, `hosts-and-validators.md`, `rawdawg.md`, `rawdawg-host-findings.md`, `bench.md`, `mutation.md`, `listening-manifest.md`, `models.md`, `logs/`, `screenshots/` |
@@ -97,7 +98,7 @@ Code (Cargo workspace, toolchain pinned in `rust-toolchain.toml`, every dependen
 | `crates/clap` | The CLAP adapter. `tests/mor09_clap_abi.rs` loads the built library through `clap_entry`; `tests/mor09_clap_gui.rs` embeds the editor in a real X11/Win32 window. |
 | `crates/vst3` | The VST3 adapter (processor, controller, view, MIDI mapping). `tests/mor10_vst3_abi.rs`, `tests/mor10_vst3_gui.rs`. |
 | `test-support/` | A counting allocator (`alloc_guard.rs`) and a native test host window (`host_window.rs`), included by tests with `#[path]`. |
-| `xtask` | `render`, `survey`, `models` (the offline study of two other models, ADR 0007: not part of the plugin), `listen`, `bench`, `soak`, `package`, `install`, `abi-smoke` |
+| `xtask` | `render`, `survey`, `models` (the offline study of two other models, ADR 0007: not part of the plugin), `dynamics` (the offline experiments of ADR 0008: not part of the plugin), `listen`, `bench`, `soak`, `package`, `install`, `abi-smoke` |
 | `scripts/` | `release/` (the release workflow's logic as scripts), `check_pins.py` and `check_test_inventory.py` (CI gates), `test_release_scripts.py` (the negative cases of all of these), `mutation_check.py`, `windows_gnu_tests.sh` (the whole suite as Windows executables, from WSL), `rawdawg_journey.py`, `rawdawg_drive.py` |
 
 `PROGRESS.md` says which of these exist and have been exercised. A path listed here that is not

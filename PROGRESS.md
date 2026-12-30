@@ -244,10 +244,30 @@ Bells.
 The exploration tool gained a peak column, repeated strikes and a distance matrix:
 `cargo run --release -p morphogenesis-core --example motion -- [--strike SECONDS] [--matrix] [--key N] [file]`.
 
+## After the third listening (2026-12-30): the architecture is in question, ADR 0008
+
+The owner listened to the set with Colony rebuilt (`b880118`): most presets evolve **in pitch**, which is not the
+objective; the instrument "sounds exactly like an ordinary synthesizer"; the readouts throw away the dynamics of
+the physical phenomenon. **MOR-15: fail, for the third time, and this time on the design, not on preset values.**
+
+The owner's direction (verbatim in ADR 0008): no more parameters, preset retuning or extensions of the present
+readouts; three isolated offline prototypes with frozen-field controls and 60-second renders; no LFOs, anchors or
+free-running oscillators; other dynamical systems if Gray–Scott is not enough; nothing integrated before the owner
+has auditioned it. **The plugin, its presets and its tests are unchanged since `b880118` and stay so.**
+
+| Item | State |
+|---|---|
+| `cargo xtask dynamics --out artifacts/dynamics` (`xtask/src/dynamics.rs`): `time`, `events`, `coupled`, each with Gray–Scott (production solver) and with FitzHugh–Nagumo, the Brusselator or Ginzburg–Landau, each with a frozen control | done: 28 files of 60 s, 3.5 minutes to render; no file clipped or empty |
+| `mor_core::analysis::pitch`: a pitch model (subharmonic summation), the share of energy off the harmonics, the degrees of freedom and the speed of the harmonic movement, with a unit test on known signals | done. It is **not yet an acceptance test**: no preset is held to it |
+| `docs/verification/dynamics.md`, ADR 0008 | the measurements and what they do and do not show |
+| Listening | **NOT RUN.** Everything in ADR 0008 is a measurement |
+
+Checks on this change: `cargo fmt --all -- --check` 0; clippy for Linux and for `x86_64-pc-windows-gnu` 0;
+`cargo test -p morphogenesis-core --lib` 49 passed; `cargo test -p xtask` 26 passed. The full gate set was not
+rerun: no code of the plugin changed.
+
 ## Next concrete action
 
-Owner: listen to the third set. `artifacts/held/` holds one-minute held notes of every preset (the six Colony
-ones are new); `artifacts/listening/` the full set, with `…--repeat.wav` and `…--chord.wav` for struck playing.
-Then decide 2–7 above.
-Agent: rerun the rawDAWg journey on the final commit, with a Colony preset in it.
-Agent, once authorized: push the branch and read CI's Ubuntu (Xvfb) and Windows (MSVC) jobs.
+Owner: listen to `artifacts/dynamics/` (each experiment next to its `--frozen-control` file) and say which
+direction, if any, is worth building; ADR 0008 lists what each file is.
+Agent: nothing is to be integrated, retuned or extended before that.

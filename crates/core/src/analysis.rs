@@ -665,9 +665,201 @@ pub fn evolution(audio: &Stereo, sample_rate: f64, f0: f64) -> Evolution {
     e
 }
 
+/// Where the pitch of one held note is heard, and how the tone moves: a
+/// model, not a listener. The pitch estimate is subharmonic summation
+/// (Hermes 1988): the candidate whose first fifteen harmonics, weighted
+/// `0.84^(h−1)`, collect the most A-weighted amplitude. It follows a note
+/// that jumps to an octave or to a strong overtone, as an ear does, where
+/// "the partials are on the harmonic grid" would not notice.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Pitch {
+    /// Windows analysed (those with something audible in them).
+    pub windows: usize,
+    /// Share of the windows whose estimated pitch is within half a semitone of the key.
+    pub on_key: f64,
+    /// The estimated pitch in the middle of its distribution, in semitones from the key.
+    pub median_st: f64,
+    /// Range of the estimated pitch: 5th to 95th percentile, in semitones.
+    pub range_st: f64,
+    /// Changes of the estimated pitch by more than half a semitone from one window to the next, per minute.
+    pub jumps_per_minute: f64,
+    /// Share of the A-weighted energy further than 35 cents from every harmonic of the key.
+    pub off_grid: f64,
+    /// Level of the first harmonic under the whole, unweighted: median and lowest window, dB.
+    pub fundamental_db: f64,
+    pub fundamental_low_db: f64,
+    /// How many independent ways the harmonic distribution moves: the
+    /// participation ratio of the variances of its principal directions
+    /// (1: one slider is being moved, as a filter sweep does).
+    pub freedom: f64,
+    /// Share of the movement of the harmonic amplitudes that is faster than 2 Hz.
+    pub fast_share: f64,
+}
+
+/// Measures the [`Pitch`] of `audio`, a stretch of one sustained note at
+/// `f0` hertz. Blackman–Harris windows of 8192 frames, half overlapped.
+pub fn pitch(audio: &Stereo, sample_rate: f64, f0: f64) -> Pitch {
+    const WINDOW: usize = 8192;
+    const HARMONICS: usize = 24;
+    let mid = audio.mono();
+    let w = blackman_harris(WINDOW);
+    let hop = WINDOW / 2;
+    let bin = sample_rate / WINDOW as f64;
+    let mut spectra: Vec<Vec<f64>> = Vec::new();
+    let mut start = 0;
+    while start + WINDOW <= mid.len() {
+        spectra.push(spectrum(&mid[start..start + WINDOW], &w));
+        start += hop;
+    }
+    let loudest = spectra.iter().map(|s| s.iter().map(|a| a * a).sum::<f64>()).fold(0.0, f64::max);
+    let mut out = Pitch::default();
+    if loudest <= 0.0 {
+        return out;
+    }
+    let at = |s: &[f64], f: f64| -> f64 {
+        let x = f / bin;
+        let k = x.floor() as usize;
+        if k + 1 >= s.len() {
+            return 0.0;
+        }
+        (s[k] + (x - k as f64) * (s[k + 1] - s[k])) * a_weight(f)
+    };
+    // Candidates from an octave below the key to three and a half above, in tenths of a semitone.
+    let candidates: Vec<f64> = (-120..=420).map(|c| c as f64 / 10.0).collect();
+    let (mut estimates, mut fundamentals, mut rows) = (Vec::new(), Vec::new(), Vec::<Vec<f64>>::new());
+    let (mut off, mut all) = (0.0, 0.0);
+    for s in &spectra {
+        let energy: f64 = s.iter().map(|a| a * a).sum();
+        // 60 dB under the loudest window: nothing to hear a pitch in.
+        if energy < loudest * 1.0e-6 {
+            continue;
+        }
+        let mut best = (f64::MIN, 0.0);
+        for c in &candidates {
+            let f = f0 * 2f64.powf(c / 12.0);
+            let mut sum = 0.0;
+            let mut weight = 1.0;
+            for h in 1..=15 {
+                let fh = f * h as f64;
+                if fh > 0.45 * sample_rate {
+                    break;
+                }
+                sum += weight * at(s, fh);
+                weight *= 0.84;
+            }
+            // The key wins a tie: a candidate has to be clearly stronger to count as heard.
+            if sum > best.0 * 1.02 || (c.abs() < 0.05 && sum * 1.02 > best.0) {
+                best = (sum, *c);
+            }
+        }
+        estimates.push(best.1);
+        for (k, a) in s.iter().enumerate().skip(4) {
+            let f = k as f64 * bin;
+            let p = (a * a_weight(f)).powi(2);
+            let n = (f / f0).round().max(1.0);
+            all += p;
+            if (1200.0 * (f / (n * f0)).log2()).abs() > 35.0 + 1200.0 * (1.0 + 2.5 * bin / f).log2() {
+                off += p;
+            }
+        }
+        let lobe = |n: usize| -> f64 {
+            let k0 = (n as f64 * f0 / bin).round() as usize;
+            (k0.saturating_sub(3)..=k0 + 3).filter(|k| *k >= 1 && *k < s.len()).map(|k| s[k] * s[k]).sum::<f64>()
+        };
+        fundamentals.push(10.0 * (lobe(1) / energy).max(1.0e-12).log10());
+        rows.push(unit_energy(&(1..=HARMONICS).map(lobe).collect::<Vec<f64>>()));
+    }
+    let n = estimates.len();
+    out.windows = n;
+    if n == 0 {
+        return out;
+    }
+    out.on_key = estimates.iter().filter(|e| e.abs() <= 0.5).count() as f64 / n as f64;
+    let mut sorted = estimates.clone();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let q = |v: &[f64], x: f64| v[((v.len() - 1) as f64 * x).round() as usize];
+    out.median_st = q(&sorted, 0.5);
+    out.range_st = q(&sorted, 0.95) - q(&sorted, 0.05);
+    let minutes = n as f64 * hop as f64 / sample_rate / 60.0;
+    out.jumps_per_minute = estimates.windows(2).filter(|p| (p[1] - p[0]).abs() > 0.5).count() as f64 / minutes;
+    out.off_grid = off / all.max(1.0e-30);
+    fundamentals.sort_by(|a, b| a.total_cmp(b));
+    out.fundamental_db = q(&fundamentals, 0.5);
+    out.fundamental_low_db = fundamentals[0];
+    // How the harmonic distribution moves: covariance of the rows, its eigenvalues by power iteration with deflation.
+    let mean: Vec<f64> = (0..HARMONICS).map(|j| rows.iter().map(|r| r[j]).sum::<f64>() / n as f64).collect();
+    let mut cov = vec![vec![0.0; HARMONICS]; HARMONICS];
+    for r in &rows {
+        for i in 0..HARMONICS {
+            for j in 0..HARMONICS {
+                cov[i][j] += (r[i] - mean[i]) * (r[j] - mean[j]) / n as f64;
+            }
+        }
+    }
+    let trace: f64 = (0..HARMONICS).map(|i| cov[i][i]).sum();
+    let squares: f64 = cov.iter().flatten().map(|x| x * x).sum();
+    // Participation ratio (Σλ)² / Σλ², from the trace and the Frobenius norm: no eigenvectors needed.
+    out.freedom = if squares > 0.0 { trace * trace / squares } else { 0.0 };
+    // Movement faster than 2 Hz: what is left of each harmonic's track after a moving average of half a second.
+    let span = ((0.5 * sample_rate / hop as f64).round() as usize).max(1);
+    let (mut fast, mut total) = (0.0, 0.0);
+    for j in 0..HARMONICS {
+        for i in 0..n {
+            let (a, b) = (i.saturating_sub(span / 2), (i + span / 2 + 1).min(n));
+            let smooth = rows[a..b].iter().map(|r| r[j]).sum::<f64>() / (b - a) as f64;
+            fast += (rows[i][j] - smooth).powi(2);
+            total += (rows[i][j] - mean[j]).powi(2);
+        }
+    }
+    out.fast_share = if total > 0.0 { (fast / total).min(1.0) } else { 0.0 };
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The pitch model on signals whose answer is known.
+    #[test]
+    fn pitch_follows_what_a_tone_is_heard_as() {
+        let (fs, f0) = (48_000.0, 110.0);
+        let tone = |partials: &dyn Fn(f64) -> Vec<(f64, f64)>| {
+            let l: Vec<f32> = (0..(20.0 * fs) as usize)
+                .map(|i| {
+                    let t = i as f64 / fs;
+                    partials(t).iter().map(|(f, a)| a * (2.0 * PI * f * t).sin()).sum::<f64>() as f32
+                })
+                .collect();
+            Stereo { r: l.clone(), l }
+        };
+        // Harmonics of the key whose strengths move: the pitch stays.
+        let steady =
+            pitch(&tone(&|t| (1..=10).map(|n| (n as f64 * f0, 0.05 * (1.5 + (0.7 * t * n as f64).sin()) / n as f64)).collect()), fs, f0);
+        // (When its odd harmonics all dip at once the model hears the octave for a moment, as an ear would.)
+        assert!(steady.on_key > 0.95 && steady.range_st < 0.2 && steady.jumps_per_minute < 15.0 && steady.off_grid < 0.01, "{steady:?}");
+        assert!(steady.freedom > 3.0, "ten harmonics moving independently: {}", steady.freedom);
+        // No fundamental, but neighbouring harmonics: still the key.
+        let missing = pitch(&tone(&|_| (4..=9).map(|n| (n as f64 * f0, 0.05)).collect()), fs, f0);
+        assert!(missing.on_key > 0.98 && missing.fundamental_db < -60.0, "{missing:?}");
+        // Only the even harmonics: an octave up.
+        let octave = pitch(&tone(&|_| (1..=6).map(|n| (2.0 * n as f64 * f0, 0.05)).collect()), fs, f0);
+        assert!(octave.on_key < 0.02 && octave.range_st < 0.2, "{octave:?}");
+        // One overtone at a time, changing every two seconds: a melody.
+        let melody = pitch(&tone(&|t| vec![((3 + (t / 2.0) as usize % 5) as f64 * f0, 0.1)]), fs, f0);
+        assert!(melody.on_key < 0.1 && melody.range_st > 6.0 && melody.jumps_per_minute > 20.0, "{melody:?}");
+        // Partials that are not harmonics of the key.
+        let bell = pitch(&tone(&|_| vec![(f0, 0.05), (2.76 * f0, 0.05), (5.4 * f0, 0.05), (8.93 * f0, 0.05)]), fs, f0);
+        assert!(bell.off_grid > 0.3, "{bell:?}");
+        // A sweep of one slider: one degree of freedom.
+        let sweep = pitch(
+            &tone(&|t| {
+                (1..=10).map(|n| (n as f64 * f0, 0.05 * (-(n as f64 - 5.0 - 3.0 * (0.5 * t).sin()).powi(2) / 4.0).exp() + 0.002)).collect()
+            }),
+            fs,
+            f0,
+        );
+        assert!(sweep.on_key > 0.98 && sweep.freedom < 2.5, "{sweep:?}");
+    }
 
     /// The evolution measure on signals whose answer is known: a steady
     /// tone does not evolve, a tone whose harmonics trade places does, and

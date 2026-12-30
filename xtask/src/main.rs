@@ -25,6 +25,7 @@
 
 mod abi;
 mod bench;
+mod dynamics;
 mod host;
 mod listen;
 mod models;
@@ -253,7 +254,7 @@ fn render(args: &Args) -> Res<()> {
 }
 
 fn usage() {
-    eprintln!("usage: cargo xtask <render|survey|models|listen|bench|soak|package|install|abi-smoke> [options]\nsee xtask/src/main.rs for the options of each command");
+    eprintln!("usage: cargo xtask <render|survey|models|dynamics|listen|bench|soak|package|install|abi-smoke> [options]\nsee xtask/src/main.rs for the options of each command");
 }
 
 fn main() {
@@ -268,6 +269,7 @@ fn main() {
         "render" => render(&args),
         "survey" => survey::run(&args),
         "models" => models::run(&args),
+        "dynamics" => dynamics::run(&args),
         "listen" => listen::run(&args),
         "bench" => bench::bench(&args),
         "soak" => soak::soak(&args),
