@@ -155,38 +155,54 @@ host: an instrument track with Morphogenesis; any effect after it (Mutation, Eve
    code should include an AI_NOTICE.md file". No such file was created: whether this repository should carry one
    is the owner's call.
 
-## After the first listening (2026-12-30): motion, ADR 0006
+## After the first listening (2026-12-30): motion, ADR 0006 and ADR 0007
 
 The owner listened to the presets of `9b6f841` and found most of them **static and similar in tone**: the first
 MOR-15 result, a fail. Measurements agreed (ADR 0006, "Why"). The owner directed six changes and an acceptance
-test. State on commit `01c33e4` (all local, nothing pushed):
+test. All of it is local on `impl/morphogenesis-v0.1`; nothing is pushed.
 
 | Item | State |
 |---|---|
-| ADR 0006 (design, invariants, the 13 parameters 127…139, state version 2 with a strict version 1 reader) | written; its lobe is cos⁶⁴ in the code and still says cos⁸ in two places of the text: **fix the text** |
-| Motion clock, drifting Feed/Kill/Diffusion, moving scan path (orbit, spin, breathe, morph), second probe, directional spectrum, disturbances during held notes | implemented in `crates/core` (`motion.rs`, `readout/scan.rs`, `readout/spectrum.rs`, `engine.rs`, `voice.rs`, `field/injection.rs`); reachable from the editor and both formats (the adapters are generic over the schema) |
-| Defaults are the old instrument | the recorded render `cargo xtask render --preset "Bioluminescence" --input chord --seconds 15` had sha256 `bb65a863…6711a` before the presets were retuned, with the new code: identical |
-| 60-second acceptance test, loudness-matched near-duplicates | `mor_core::analysis::evolution`; `mor11_factory` (10 tests pass); stopping the motion clock on purpose fails it |
-| Presets | all 18 retuned; the 12 Scan and Spectrum presets pass the floors (two-second flux 0.13…0.52, was 0.00…0.43 with eight below 0.10); **Colony stays below −60 dB(A) field-only on a held note** (recorded in `mor11_factory::colony_on_a_held_note_is_measured_and_is_still_faint`) |
-| Editor | the 13 controls are placed; the readout picture moved under the field; initial size 1100×840 (was 1100×700). **Not done:** the overlay draws the path's centre and radius as published but not its morph, angle or the second probe; no new screenshots; `mor08` has no test of the new controls beyond the generic ones |
-| `mor13_motion` (each law against an independent reference, partition invariance with motion on, flat field silent with motion on, pulse positions) | **NOT WRITTEN** |
-| Mutations for the new laws in `scripts/mutation_check.py` | **NOT ADDED** (only checked by hand: clock stopped → acceptance test fails) |
-| User guide, README, CHANGELOG, AGENTS.md (27 → 40 parameters, state version 2), `docs/verification/` | **NOT UPDATED** |
-| Listening set, bench, soak, Windows run, packages, rawDAWg journey | **all predate motion**: rerun |
-| FitzHugh–Nagumo and Brusselator investigation (offline, ADR 0007) | **NOT STARTED** |
+| ADR 0006: the motion clock, 13 parameters (127…139), state and preset version 2 with a strict version 1 reader | done |
+| Drifting Feed/Kill/Diffusion; scan path that wanders, turns, breathes and bends; second probe; directional spectrum (cos⁶⁴ lobe); disturbances from held notes | done in `crates/core`; reachable from the editor and from host automation in both formats |
+| Defaults are the old instrument | `cargo xtask render --preset "Bioluminescence" --input chord --seconds 15` had sha256 `bb65a863…6711a` before the presets were retuned, with the new code: identical. `mor13_motion::defaults_are_the_instrument_before_motion` |
+| `mor13_motion` (12 tests against formulas written out in the test) | pass |
+| 60-second acceptance test, loudness-matched near-duplicates (`analysis::evolution`, `mor11_factory`, 10 tests) | pass for the 12 Scan and Spectrum presets; **Colony is pinned as still faint** (below −60 dB(A) field-only on a held note) |
+| Mutations | 21 new, 7 repaired: all killed with `--only` runs. The full report `docs/verification/mutation.md` is still the 303-mutant run of `e72305e`: **rerun `python3 scripts/mutation_check.py --jobs 6 --out docs/verification/mutation.md`** |
+| Editor | 40 controls; readout picture under the field; 1100×840; overlay of the moved path and of the second probe from the published frame (`mor08_editor`); 7 new screenshots |
+| ADR 0007: FitzHugh–Nagumo and Brusselator, offline (`cargo xtask models`, `docs/verification/models.md`) | done; nothing adopted |
+| Listening set (`docs/verification/listening-manifest.md`, 238 files) and 18 one-minute held notes in `artifacts/held/` | regenerated with the new presets |
+| rawDAWg journey | **NOT RERUN** since motion (its script loads a version 1 state, which the plugin still reads) |
 
-Commands run on `01c33e4`: `cargo fmt --all -- --check` exit 0; `cargo clippy --workspace --all-targets --locked
---offline -- -D warnings` exit 0; `cargo test -p morphogenesis-core` exit 0 (48 unit, 197 in the suites);
-`MOR_REQUIRE_DISPLAY=1 DISPLAY=:0 LIBGL_ALWAYS_SOFTWARE=1 cargo test --workspace --locked --offline --no-fail-fast`
-passed on `da93497` after the adapter test constants were updated (not rerun as a whole on `01c33e4`). Windows
-clippy, release build, packages, deny, release scripts: not rerun.
+Commands on `6c42201` (2026-12-30, this machine; from the benchmark on, another project's jobs kept the load
+average at 12–21, so timings are inconclusive):
+
+| Command | Exit | Result |
+|---|---|---|
+| `cargo fmt --all -- --check` | 0 | |
+| `cargo clippy --workspace --all-targets --locked --offline -- -D warnings` | 0 | |
+| the same with `--target x86_64-pc-windows-gnu` | 0 | |
+| `MOR_REQUIRE_DISPLAY=1 DISPLAY=:0 LIBGL_ALWAYS_SOFTWARE=1 cargo test --workspace --locked --offline --no-fail-fast` | 0 | 358 passed, 0 failed, 21 test targets (`docs/verification/logs/cargo-test-linux.txt`); `scripts/check_test_inventory.py` exit 0 |
+| `cargo build --workspace --release --locked --offline` | 0 | |
+| `cargo deny --offline check licenses sources` | 0 | licenses ok, sources ok |
+| `cargo xtask package` and `cargo xtask abi-smoke --package dist/morphogenesis-0.1.0-linux-x86_64 --expect-version 0.1.0` | 0 | ABI smoke test passed |
+| `cargo xtask package --target x86_64-pc-windows-gnu` | 0 | the Windows package's ABI smoke test was **not rerun** (it needs the Windows build of `xtask`) |
+| `python3 scripts/test_release_scripts.py` | 0 | 51 tests |
+| `python3 scripts/mutation_check.py --check` | 0 | 324 mutations, all patterns found exactly once |
+| `cargo xtask bench --seconds 10 --package dist/morphogenesis-0.1.0-linux-x86_64 --target-minutes 10 --out docs/verification/bench.md` | 0 | TDD case: core p99 0.573 ms, p99.9 0.791 ms, CLAP p99 0.563 ms, 0 of 112 500 blocks over 5.333 ms (higher than the 0.435 / 0.597 ms recorded before motion; measured under that load, so whether motion's bookkeeping costs anything at the defaults is **not established**: rerun on a quiet machine); every motion control at full depth: tick p50 0.565 ms, p99 0.98 ms |
+| `cargo xtask models --out artifacts/models` | 0 | 87 runs in 29 s |
+| `bash scripts/windows_gnu_tests.sh` | 0 | 357 passed, 0 failed, 21 test targets as Windows (gnu build) executables (`docs/verification/logs/cargo-test-windows-gnu.txt`); not MSVC. A first run exited 1: the soak's own test failed (its fault drill did not expect a held note to inject during it; the drill was fixed in `6c42201`, the engine is unchanged) and `mor10_vst3_gui` exited 29 without output once, then passed three times alone and in this rerun; cause not established, the machine was under load 15–20 from another project's jobs |
+| `cargo xtask soak --minutes 30 --package dist/morphogenesis-0.1.0-linux-x86_64` | 0 | with motion in random patches: two core runners 2 046 852 002 frames, CLAP 513 871 242 and VST3 512 577 465 frames bit-identical to the reference engine, 0 faults, 0 rejected calls, resident set −1372 KiB after warm-up (`docs/verification/logs/soak.txt`) |
+
+What the motion work did **not** fix: Colony's level (ADR 0004, amendment 1, the owner's decision); the average
+tone of two presets is about as close as before; a new instance plays the default patch with motion off; deep
+Scan motion bends partials (ADR 0006, invariant 6).
 
 The exploration tool: `cargo run --release -p morphogenesis-core --example motion [-- --set key=value] [file]`.
 
 ## Next concrete action
 
-Agent: finish the motion slice in this order: `mor13_motion` and its mutations; the editor overlay of a bent,
-turned and cross-read path; the user guide and the other documents; rerun every gate and regenerate the listening
-set; then the FitzHugh–Nagumo and Brusselator investigation.
-Owner: listen again (`cargo xtask listen --out artifacts/listening`), decide 1–5 (Colony first).
+Owner: listen to the second preset set (`artifacts/held/` holds one-minute held notes of every preset;
+`cargo xtask listen --out artifacts/listening` regenerates the full set), and decide 1–5, Colony first.
+Agent: rerun the full mutation report and the rawDAWg journey on the final commit.
 Agent, once authorized: push the branch and read CI's Ubuntu (Xvfb) and Windows (MSVC) jobs.
