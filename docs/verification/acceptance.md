@@ -232,7 +232,7 @@ ported from Attractor are pinned (preset recognised after the normalized round t
 withdrawn; arrows step to the neighbour and a moving or long press still acts).
 
 Screenshots (real captures of the production window on WSLg with software OpenGL, a real engine thread playing):
-`screenshots/editor-1100x700-{scan,spectrum,colony,preview-before-audio,at-150-percent}.png`,
+`screenshots/editor-1100x840-{scan,spectrum,colony,preview-before-audio,at-150-percent}.png`,
 `editor-780x520-{scan,at-200-percent}.png`. Inspected: no clipping, overlap or unreadable text; at the minimum size
 the field and the shared controls are above the fold and the rest scrolls. Not captured: the U and Blend layers
 (covered by tests), 200 % at the default size (does not fit the 1920×1080 screen).
@@ -275,3 +275,27 @@ field bit for bit, pauses, counts once, and a Seed change, a load or a reset eac
 the last good tables; a voice fault in a chord costs one voice through a residual and nothing else. Instances are
 independent on any thread. The 30-minute soak of the core and both packaged adapters and the mutation run are
 recorded in [README.md](README.md).
+
+
+## After the first listening: motion (ADR 0006), measured on 2026-12-30
+
+Everything above this section about the *presets* (levels, the nearest-preset table, how much of each is the
+field) was measured on the first preset set, which the owner then heard as static and alike. The solver, the
+readouts at their defaults, the timeline, the state reader and the adapters are unchanged by motion (a patch with
+the thirteen new parameters at their defaults renders to the same bytes: the recorded Bioluminescence render kept
+its checksum `bb65a863…6711a` with the new code and the old preset).
+
+| What | Result |
+|---|---|
+| `mor13_motion` (12 tests) | each law against formulas written out in the test: 18 moved paths, largest difference from the reference 1.6e-13; the directional lobes against a direct weighted 2-D DFT, largest relative difference 9e-15, and their average over all angles equal to the radial power; the clock from the published SplitMix64; the pulse spiral; mass conserved by the pulses |
+| Partition invariance with every motion control on, three engines, a reseed and a freeze | bit-identical for blocks of 1, 7, 64, 511, 1024 and a mixed partition |
+| A flat field with every motion control up | exactly silent in all three engines |
+| Pitch under motion | Scan, deep motion: 99.72 % of the power within 6 Hz of the harmonics at Motion Rate 0.06 Hz (97.28 % at 0.5 Hz); the strongest low partial up to 1.17 Hz from its place (9.6 Hz at 0.5 Hz). Spectrum: 100.00 % and 0.0000 Hz. Factory Scan presets on A3: 0.05, 0.08, 0.12, 0.11, 0.18 Hz, and 8.1 Hz for Rupture |
+| The owner's acceptance measure (`mor11_factory`, one note held 60 s) | the table in ADR 0006: two-second flux 0.13…0.52 for the 12 Scan and Spectrum presets (first set: 0.00…0.43, eight below 0.10) |
+| Near-duplicates after loudness matching | closest pair 0.22 of 1.41 (Glass Germination and Symbiotic Pulse, both mostly their anchor's sine); first set 0.21 |
+| Colony on a held note | field-only presets −67…−85 dB(A); anchored ones about −45 dB(A), which is the anchor |
+| Mutation check of the new laws | 21 mutants (19 of the core, 2 of the editor) and 7 repaired older ones: all killed; one first survived and exposed a gap (a note in its release was not tested for pulses), now closed |
+| Cost ([bench.md](bench.md)) | every motion control at full depth: tick p50 0.565 ms against 0.449 ms, p99 0.98 ms, 0 blocks over the deadline |
+
+`cargo run --release -p morphogenesis-core --example motion` prints the acceptance measure for the factory set or
+for patches of your own.

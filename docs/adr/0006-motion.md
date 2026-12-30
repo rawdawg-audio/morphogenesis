@@ -213,4 +213,4 @@ These are measurements. Nobody has heard the new set.
 | Two probes | done (Scan only) |
 | Editor, adapters, state version 2 | done: the 13 controls, the overlay of the moved path and of the second probe from the published frame; both adapters are generic over the schema |
 | 60-second acceptance test, retuned presets | done (`mor11_factory`); Colony recorded as still faint |
-| FitzHugh–Nagumo and Brusselator investigation (ADR 0007) | planned |
+| FitzHugh–Nagumo and Brusselator investigation (ADR 0007) | done: `cargo xtask models`, `docs/verification/models.md`; nothing adopted |

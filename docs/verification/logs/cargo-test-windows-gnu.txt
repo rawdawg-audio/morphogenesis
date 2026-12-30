@@ -1,712 +1,109 @@
-   Compiling proc-macro2 v1.0.107
-   Compiling unicode-ident v1.0.27
-   Compiling quote v1.0.47
-   Compiling windows-link v0.2.1
+   Compiling num-traits v0.2.19
    Compiling serde_core v1.0.230
+   Compiling windows-link v0.2.1
+   Compiling zmij v1.0.23
    Compiling serde v1.0.230
    Compiling strength_reduce v0.2.4
-   Compiling memchr v2.8.4
+   Compiling serde_json v1.0.157
    Compiling itoa v1.0.19
+   Compiling memchr v2.8.4
    Compiling bitflags v2.13.2
    Compiling smallvec v1.16.7
    Compiling arrayvec v0.7.9
    Compiling foldhash v0.2.0
-   Compiling zmij v1.0.23
-   Compiling thiserror v2.0.27
-   Compiling num-traits v0.2.19
+   Compiling bytemuck v1.25.2
    Compiling cfg-if v1.0.5
    Compiling once_cell v1.21.4
-   Compiling version_check v0.9.5
-   Compiling polycool v0.4.0
-   Compiling hashbrown v0.17.2
+   Compiling thiserror v2.0.27
    Compiling linebender_resource_handle v0.1.1
-   Compiling zerocopy v0.8.66
    Compiling parking_lot_core v0.9.12
+   Compiling zerocopy v0.8.66
    Compiling windows-strings v0.5.1
    Compiling windows-result v0.4.1
-   Compiling log v0.4.35
    Compiling scopeguard v1.2.0
-   Compiling kurbo v0.13.2
-   Compiling ahash v0.8.17
-   Compiling uuid v1.30.0
+   Compiling hashbrown v0.17.2
    Compiling fearless_simd v0.4.1
+   Compiling polycool v0.4.0
+   Compiling uuid v1.30.0
+   Compiling log v0.4.35
+   Compiling color v0.3.3
+   Compiling font-types v0.12.7
+   Compiling windows-core v0.62.2
+   Compiling kurbo v0.13.2
+   Compiling emath v0.37.0
+   Compiling accesskit v0.25.2
    Compiling unicode-general-category v1.1.0
+   Compiling read-fonts v0.41.0
+   Compiling lock_api v0.4.14
+   Compiling ahash v0.8.17
    Compiling num-integer v0.1.47
    Compiling num-complex v0.4.6
    Compiling euclid v0.22.14
-   Compiling accesskit v0.25.2
+   Compiling parking_lot v0.12.5
+   Compiling ecolor v0.37.0
    Compiling transpose v0.2.3
    Compiling primal-check v0.3.4
-   Compiling syn v3.0.10
-   Compiling rustfft v6.4.1
-   Compiling syn v2.0.119
-   Compiling guillotiere v0.7.0
-   Compiling lock_api v0.4.14
    Compiling nohash-hasher v0.2.0
    Compiling self_cell v1.3.0
-   Compiling parking_lot v0.12.5
+   Compiling rustfft v6.4.1
    Compiling profiling v1.0.18
    Compiling unicode-segmentation v1.14.0
    Compiling epaint_default_fonts v0.37.0
    Compiling unicode-properties v0.1.5
    Compiling either v1.19.0
    Compiling windows-threading v0.2.1
-   Compiling itertools v0.15.0
+   Compiling guillotiere v0.7.0
+   Compiling peniko v0.6.1
+   Compiling windows-collections v0.3.2
+   Compiling windows-numerics v0.3.1
+   Compiling windows-future v0.3.2
    Compiling pin-project-lite v0.2.19
+   Compiling itertools v0.15.0
    Compiling error-code v3.4.0
    Compiling tracing-core v0.1.37
-   Compiling keyboard-types v0.8.3
    Compiling clipboard-win v5.5.0
+   Compiling tracing v0.1.45
+   Compiling keyboard-types v0.8.3
    Compiling windows-sys v0.61.2
    Compiling dpi v0.1.2
+   Compiling windows v0.62.2
    Compiling glow v0.17.0
    Compiling raw-window-handle v0.6.2
    Compiling copypasta v0.10.2
    Compiling open v5.4.5
    Compiling clap-sys v0.5.0
-   Compiling serde_json v1.0.157
-   Compiling clack-common v0.2.0
    Compiling windows-link v0.101.0
-   Compiling windows-sys v0.101.0
    Compiling libloading v0.8.9
+   Compiling windows-sys v0.101.0
    Compiling com-scrape-types v0.1.1
    Compiling winnow v1.0.5
    Compiling vst3 v0.3.0
-   Compiling clack-host v0.2.0
-   Compiling clack-plugin v0.2.0
-   Compiling toml_parser v1.1.7+spec-1.1.0
-   Compiling clack-extensions v0.2.0
-   Compiling serde_spanned v1.1.3
+   Compiling clack-common v0.2.0
    Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling morphogenesis-core v0.1.0 (/home/leonardo/GitHub/morphogenesis/crates/core)
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling serde_spanned v1.1.3
    Compiling accesskit_consumer v0.39.3
    Compiling typenum v1.20.1
-   Compiling toml v1.2.3+spec-1.1.0
    Compiling libloading v0.9.1
+   Compiling clack-plugin v0.2.0
+   Compiling clack-host v0.2.0
+   Compiling hybrid-array v0.4.16
+   Compiling vello_common v0.2.0
+   Compiling clack-extensions v0.2.0
+   Compiling kittest v0.5.0
+   Compiling toml v1.2.3+spec-1.1.0
    Compiling cpufeatures v0.3.2
+   Compiling block-buffer v0.12.3
+   Compiling crypto-common v0.2.2
    Compiling const-oid v0.10.3
    Compiling xtask v0.1.0 (/home/leonardo/GitHub/morphogenesis/xtask)
    Compiling hound v3.5.1
-   Compiling kittest v0.5.0
-   Compiling hybrid-array v0.4.16
-   Compiling windows-interface v0.59.3
-   Compiling windows-implement v0.60.2
-   Compiling crypto-common v0.2.2
-   Compiling block-buffer v0.12.3
-   Compiling bytemuck_derive v1.12.1
-   Compiling serde_derive v1.0.230
-   Compiling thiserror-impl v2.0.27
-   Compiling windows-core v0.62.2
-   Compiling tracing-attributes v0.1.32
+   Compiling vello_cpu v0.2.0
    Compiling digest v0.11.3
    Compiling sha2 v0.11.3
-   Compiling windows-future v0.3.2
-   Compiling windows-numerics v0.3.1
-   Compiling windows-collections v0.3.2
-   Compiling bytemuck v1.25.2
-   Compiling windows v0.62.2
-   Compiling color v0.3.3
-   Compiling font-types v0.12.7
-   Compiling emath v0.37.0
-   Compiling tracing v0.1.45
-   Compiling ecolor v0.37.0
-   Compiling read-fonts v0.41.0
-   Compiling peniko v0.6.1
-   Compiling vello_common v0.2.0
-   Compiling vello_cpu v0.2.0
-   Compiling morphogenesis-core v0.1.0 (/home/leonardo/GitHub/morphogenesis/crates/core)
-   Compiling baseview v0.4.2
    Compiling skrifa v0.44.0
    Compiling harfrust v0.12.0
+   Compiling baseview v0.4.2
    Compiling epaint v0.37.0
    Compiling egui v0.37.0
-   Compiling egui_glow v0.37.0
-   Compiling egui_kittest v0.37.0
-   Compiling egui-baseview v0.9.0
-   Compiling morphogenesis-editor v0.1.0 (/home/leonardo/GitHub/morphogenesis/crates/editor)
-   Compiling morphogenesis-vst3 v0.1.0 (/home/leonardo/GitHub/morphogenesis/crates/vst3)
-   Compiling morphogenesis-clap v0.1.0 (/home/leonardo/GitHub/morphogenesis/crates/clap)
-    Finished `test` profile [optimized + debuginfo] target(s) in 2m 26s
-     Running tests/mor04_audio.rs (/home/leonardo/GitHub/morphogenesis/target-win/x86_64-pc-windows-gnu/debug/deps/mor04_audio-228e0155f525fc5b.exe)
-
-running 15 tests
-test the_scope_is_the_output ... ok
-test the_fundamental_taper_scales_anchor_and_field_alike ... ok
-test the_default_patch_is_audible_immediately ... ok
-test scan_geometry_changes_timbre_not_pitch ... ok
-test silence_is_exact_while_the_field_evolves ... ok
-test colony_rings_at_its_ratios ... ok
-test width_zero_is_exact_dual_mono ... ok
-test the_output_is_bounded_and_the_default_does_not_reach_the_ceiling ... ok
-test the_three_engines_are_three_different_sounds ... ok
-test nothing_is_played_at_or_above_the_limit ... ok
-test alias_and_interpolation_error_against_direct_additive_synthesis ... ok
-test no_discontinuity_at_ticks_path_changes_or_reseeds ... ok
-test the_bend_is_two_semitones_either_way ... ok
-test the_pitch_reference_is_in_tune ... ok
-test field_only_scan_and_spectrum_are_harmonic_on_the_note ... ok
-
-test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.65s
-
-     Running tests/mor11_factory.rs (/home/leonardo/GitHub/morphogenesis/target-win/x86_64-pc-windows-gnu/debug/deps/mor11_factory-fa8cbd7c29b41662.exe)
-
-running 7 tests
-test eighteen_presets_six_per_engine_all_different ... ok
-test the_extinction_diagnostic_fades_to_exact_silence ... ok
-test blooming_glass_remembers_what_was_played ... ok
-test the_default_is_immediate_and_field_derived ... ok
-test colony_presets_are_faint_on_a_new_field_and_this_is_measured ... ok
-test every_preset_is_bounded_faultless_and_audible ... ok
-test presets_are_distinct_sounds ... ok
-
-test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.80s
-
-     Running tests/mor01_field.rs (/home/leonardo/GitHub/morphogenesis/target-win/x86_64-pc-windows-gnu/debug/deps/mor01_field-007c47ccfa97d60e.exe)
-
-running 15 tests
-test feed_and_removal_by_hand ... ok
-test diffusion_by_hand ... ok
-test the_grid_and_step_are_the_contract ... ok
-test reaction_by_hand ... ok
-test a_fault_keeps_the_last_good_field_and_pauses ... ok
-test the_envelope_check_names_each_violation ... ok
-test boundaries_are_periodic_and_x_y_are_not_swapped ... ok
-test the_initial_field_is_the_seeded_reference ... ok
-test constant_equilibria ... ok
-test mass_in_each_stage ... ok
-test production_matches_the_independent_step_on_the_actual_grid ... ok
-test an_extinct_field_reaches_exact_zero_without_subnormals ... ok
-test varied_regimes_including_extinction ... ok
-test step_halving_converges_at_first_order_to_the_rk4_reference ... ok
-test the_admitted_domain_never_faults_or_leaves_the_envelope ... ok
-
-test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.79s
-
-     Running tests/mor06_realtime.rs (/home/leonardo/GitHub/morphogenesis/target-win/x86_64-pc-windows-gnu/debug/deps/mor06_realtime-200d58d6f7477623.exe)
-
-running 8 tests
-test the_guard_itself_counts ... ok
-test faults_rejections_overflows_reseeds_and_resets_do_not_allocate_either ... ok
-test audio_path_sources_use_no_locks_io_formatting_threads_or_panics ... ok
-test a_tick_never_runs_more_than_sixteen_substeps_whatever_is_asked ... ok
-test the_heaviest_tick_with_all_three_engines_and_eight_voices_never_allocates_or_frees ... ok
-test the_audio_side_of_the_transport_never_allocates_or_frees ... ok
-test an_extinct_field_and_decayed_resonators_never_reach_subnormal_numbers ... ok
-test note_storms_automation_flushes_resets_and_restores_never_allocate_or_free ... ok
-
-test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.98s
-
-     Running tests/mor05_timeline.rs (/home/leonardo/GitHub/morphogenesis/target-win/x86_64-pc-windows-gnu/debug/deps/mor05_timeline-2300d14e2b309344.exe)
-
-running 15 tests
-test a_rejected_zero_frame_call_drops_the_notes_and_no_time_passes ... ok
-test an_offset_equal_to_the_block_length_is_offset_zero_of_the_next_call ... ok
-test malformed_single_events_are_dropped_and_counted_without_rejecting_the_call ... ok
-test events_on_one_frame_apply_in_buffer_order ... ok
-test a_zero_frame_call_is_a_parameter_flush_and_nothing_else ... ok
-test freeze_discards_pending_injections_and_ignores_notes_whatever_the_order_on_a_frame ... ok
-test a_seed_change_discards_the_injections_before_it_and_keeps_the_ones_after_it ... ok
-test a_note_on_at_offset_k_starts_on_sample_k_with_the_closed_form_sine ... ok
-test with_the_field_frozen_a_shifted_timeline_is_a_pure_delay_in_every_engine ... ok
-test a_malformed_call_is_rejected_as_a_whole_and_the_field_keeps_its_place_on_the_timeline ... ok
-test reseed_and_freeze_on_block_boundaries_and_on_tick_samples ... ok
-test a_call_far_longer_than_the_prepared_block_is_an_ordinary_call ... ok
-test events_take_effect_on_their_own_sample_not_at_the_block_boundary ... ok
-test the_field_ticks_on_exactly_the_samples_the_integer_clock_names_at_every_rate ... ok
-test audio_and_field_are_bit_identical_for_every_block_partition_at_every_named_rate ... ok
-
-test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.67s
-
-     Running tests/mor12_resilience.rs (/home/leonardo/GitHub/morphogenesis/target-win/x86_64-pc-windows-gnu/debug/deps/mor12_resilience-0b62d1f587bb80d5.exe)
-
-running 10 tests
-test a_readout_fault_keeps_the_last_good_tables ... ok
-test a_solver_fault_keeps_the_last_good_field_pauses_and_recovers_on_seed_load_or_reset ... ok
-test a_voice_fault_in_a_chord_costs_one_voice_through_a_residual_and_nothing_else ... ok
-test repeated_presses_restores_and_invalid_documents ... ok
-test instances_are_independent_and_can_run_on_any_thread ... ok
-test full_range_sweeps_of_every_control_while_eight_voices_sound ... ok
-test legal_extremes_of_every_control_with_full_polyphony ... ok
-test every_corner_of_the_chemistry_at_the_highest_rate_stays_inside_the_envelope ... ok
-test random_patches_events_and_block_sizes_at_every_rate_never_break_an_invariant ... ok
-test a_compressed_soak_at_192_khz_and_48_khz_never_breaks_an_invariant ... ok
-
-test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.76s
-
-     Running tests/mor03_sonification.rs (/home/leonardo/GitHub/morphogenesis/target-win/x86_64-pc-windows-gnu/debug/deps/mor03_sonification-4a8f12c101fcb3d7.exe)
-
-running 25 tests
-test resonator_ratios_follow_inharmonicity_and_activity ... ok
-test excitation_pulls_a_resonator_towards_its_tile_by_the_stated_total ... ok
-test colony_output_is_masked_panned_and_scaled_by_an_eighth ... ok
-test a_free_resonator_rotates_at_its_frequency_and_decays_at_its_rate ... ok
-test bilinear_sampling_wraps_across_both_seams ... ok
-test shell_phases_are_the_documented_hash ... ok
-test a_readout_that_is_not_finite_is_not_played ... ok
-test a_tick_ramps_from_the_previous_readout_to_the_new_one ... ok
-test q_is_the_bounded_blend_of_depletion_and_saturated_product ... ok
-test the_three_paths_are_closed_and_as_specified ... ok
-test a_nearly_flat_field_is_exactly_silent_and_a_faint_one_is_not ... ok
-test scan_removes_the_mean_bounds_the_peak_and_never_boosts ... ok
-test a_plane_wave_lands_in_its_shell_with_its_power_and_direction ... ok
-test scan_samples_are_the_centred_path_readings_of_each_channel ... ok
-test tiles_measure_the_saturated_product_of_their_sixteen_by_sixteen_cells ... ok
-test a_known_field_gives_the_expected_waveform ... ok
-test spectrum_amplitudes_tilt_stereo_and_phases ... ok
-test tables_hold_exactly_the_harmonics_up_to_their_cutoff ... ok
-test the_table_blend_follows_the_frequency_and_is_continuous ... ok
-test the_2d_transform_is_the_direct_dft_and_obeys_parseval ... ok
-test resonators_stay_inside_the_unit_disc ... ok
-test a_uniform_field_is_exactly_silent_without_the_anchor ... ok
-test colony_on_a_steady_field_is_one_strike_that_decays ... ok
-test a_colony_strike_reads_the_latest_readout ... ok
-test anchor_one_is_the_pure_reference_tone ... ok
-
-test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.01s
-
-     Running tests/mor02_interaction.rs (/home/leonardo/GitHub/morphogenesis/target-win/x86_64-pc-windows-gnu/debug/deps/mor02_interaction-8b084e960ea1ce47.exe)
-
-running 16 tests
-test every_key_has_its_place ... ok
-test zero_doses_and_discarding ... ok
-test the_transfer_preserves_mass_cell_by_cell ... ok
-test simultaneous_notes_compose_in_any_order_and_stay_bounded ... ok
-test the_kernel_matches_the_reference_for_every_radius_and_across_the_seams ... ok
-test rate_zero_keeps_injections ... ok
-test reset_rebuilds_the_field_immediately ... ok
-test a_state_load_restarts_the_field_and_orders_injections ... ok
-test the_transfer_lands_on_the_next_tick_before_the_substeps ... ok
-test different_keys_disturb_different_regions ... ok
-test velocity_amount_and_radius_are_the_notes_own ... ok
-test nothing_but_an_admitted_note_on_injects ... ok
-test seed_changes_and_notes_are_chronological ... ok
-test freeze_ignores_and_forgets_injections ... ok
-test the_field_does_not_know_the_wall_clock ... ok
-test earlier_notes_change_how_a_later_note_sounds ... ok
-
-test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.80s
-
-     Running tests/mor07_state.rs (/home/leonardo/GitHub/morphogenesis/target-win/x86_64-pc-windows-gnu/debug/deps/mor07_state-e74b5babe90b9e58.exe)
-
-running 15 tests
-test the_mailbox_delivers_whole_patches_latest_first_and_settles_what_was_not_taken ... ok
-test default_document_bytes_and_the_schema_are_pinned ... ok
-test every_parameter_round_trips_bit_exactly_at_extreme_and_awkward_values ... ok
-test presets_carry_a_name_and_an_optional_description_and_are_not_states ... ok
-test size_limit_is_enforced_before_parsing ... ok
-test a_load_supersedes_older_edits_and_later_edits_win ... ok
-test a_load_discards_the_injections_before_it_and_keeps_the_ones_after_it ... ok
-test rejects_malformed_truncated_duplicate_and_trailing_content ... ok
-test rejects_wrong_kind_and_version ... ok
-test rejects_missing_unknown_out_of_range_and_fractional_values_without_clamping ... ok
-test a_load_keeps_the_sounding_notes_and_crossfades_their_readout ... ok
-test a_load_rebuilds_the_seed_field_on_the_next_tick_even_when_the_seed_is_unchanged ... ok
-test after_a_load_the_field_replays_from_the_first_tick_and_the_audio_from_the_second ... ok
-test a_state_holds_the_patch_and_nothing_of_the_transient_world ... ok
-test instances_share_nothing ... ok
-
-test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.30s
-
-     Running unittests src/lib.rs (/home/leonardo/GitHub/morphogenesis/target-win/x86_64-pc-windows-gnu/debug/deps/mor_core-9d5895217eef9318.exe)
-
-running 46 tests
-test envelope::tests::stage_lengths_round_and_never_reach_zero ... ok
-test field::seed::tests::splitmix_matches_the_published_sequence ... ok
-test analysis::tests::rng_is_the_pinned_sequence ... ok
-test midi::tests::address_matching_honours_wildcards ... ok
-test field::clock::tests::sixty_ticks_per_second_at_every_rate_with_jitter_of_one_sample ... ok
-test engine::tests::ceiling_is_linear_then_bounded_odd_monotonic_and_smooth ... ok
-test midi::tests::midi1_controllers_and_bend ... ok
-test midi::tests::checked_constructors_reject_malformed_protocol_values ... ok
-test midi::tests::midi1_notes_follow_the_velocity_zero_rule ... ok
-test envelope::tests::sustain_moves_the_decay_target_and_the_sustain_level_continuously ... ok
-test envelope::tests::smoother_reaches_the_exact_target ... ok
-test field::clock::tests::step_credit_is_exact_bounded_and_carries_the_fraction ... ok
-test midi::tests::unsupported_and_malformed_midi_is_ignored ... ok
-test analysis::tests::tone_measures_amplitude_and_phase_of_a_known_sine ... ok
-test envelope::tests::exact_endpoints_of_every_stage ... ok
-test analysis::tests::timeline_orders_events_stably ... ok
-test envelope::tests::release_starts_from_the_current_value_in_any_stage_and_always_ends ... ok
-test params::tests::automation_is_clamped_rounded_or_refused ... ok
-test params::tests::patch_accessors ... ok
-test field::seed::tests::patches_stay_inside_their_jitter_and_radius_ranges ... ok
-test params::tests::stable_schema_snapshot ... ok
-test params::tests::text_formats_and_parses ... ok
-test params::tests::mappings_hit_their_ends_exactly_and_round_trip ... ok
-test rt::tests::edit_age_orders_generations_across_the_wrap ... ok
-test analysis::tests::fft_spectrum_finds_bin_centred_tones_at_their_amplitude ... ok
-test rt::tests::frames_cross_the_ring_whole_in_order_and_a_full_ring_refuses ... ok
-test rt::tests::backlog_pumps_in_order_into_the_queue ... ok
-test midi::tests::buffer_is_bounded_and_an_overflow_is_flagged_not_grown ... ok
-test midi::tests::sorting_orders_by_offset_then_rank_then_push_order ... ok
-test trig::tests::mask_is_flat_then_a_raised_cosine_then_zero ... ok
-test trig::tests::exact_points_and_unit_modulus ... ok
-test rt::tests::shared_params_and_meter ... ok
-test rt::tests::every_meter_field_crosses_exactly ... ok
-test rt::tests::mailbox_delivers_whole_tagged_sets_once ... ok
-test rt::tests::edit_events_cross_the_queue_exactly ... ok
-test rt::tests::queue_is_fifo_bounded_and_reports_full ... ok
-test rt::tests::backlog_is_bounded_coalesces_values_and_never_breaks_a_gesture ... ok
-test rt::tests::a_frame_is_never_torn_between_two_threads ... ok
-test trig::tests::matches_the_library_over_the_range_the_engine_uses ... ok
-test rt::tests::a_meter_reading_never_mixes_two_blocks ... ok
-test rt::tests::queue_survives_a_real_producer_and_consumer ... ok
-test engine::tests::tail_constants_and_pitch_reference ... ok
-test presets::tests::eighteen_distinct_valid_presets_six_per_engine ... ok
-test rt::tests::telemetry_publishes_the_real_field_and_marks_a_loss ... ok
-test engine::tests::prepare_accepts_whole_rates_in_range_only ... ok
-test rt::tests::ring_is_fifo_bounded_lossy_and_survives_two_threads ... ok
-
-test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.62s
-
-     Running tests/mor05_voices.rs (/home/leonardo/GitHub/morphogenesis/target-win/x86_64-pc-windows-gnu/debug/deps/mor05_voices-3048f7cac34673ce.exe)
-
-running 20 tests
-test ended_notes_wait_for_a_sink_that_refuses_and_are_never_reported_twice ... ok
-test a_stolen_voice_fades_linearly_over_thirty_two_samples_under_its_own_identity ... ok
-test a_burst_of_steals_evicts_the_oldest_residual_and_still_ends_every_note_once ... ok
-test native_note_ids_wildcards_and_chokes ... ok
-test a_key_up_only_ends_a_note_of_its_own_dialect ... ok
-test channel_mode_messages_do_what_they_say ... ok
-test repeated_keys_pair_first_in_first_out_and_a_late_off_never_releases_a_newer_note ... ok
-test polyphony_grows_to_eight_and_the_ninth_note_steals_the_oldest ... ok
-test a_release_during_the_attack_starts_from_where_the_envelope_is_and_ends_on_its_exact_sample ... ok
-test a_choke_cuts_the_voice_and_its_residual_but_never_the_field ... ok
-test a_steal_takes_the_quietest_releasing_voice_first_with_the_lowest_slot_on_ties ... ok
-test the_sustain_pedal_holds_its_own_channel_only ... ok
-test envelope_stage_lengths_are_latched_when_the_stage_is_entered ... ok
-test velocity_zero_follows_each_dialect ... ok
-test pitch_bend_belongs_to_its_channel_and_cc121_centres_it ... ok
-test the_engine_of_a_note_is_latched_when_it_starts ... ok
-test a_full_ledger_fails_closed_drops_the_pending_injection_and_keeps_the_committed_field ... ok
-test reset_leaves_nothing_behind_and_replays_like_a_new_engine ... ok
-test the_engine_is_exactly_silent_within_the_declared_tail ... ok
-test every_note_that_starts_ends_exactly_once_and_nothing_hangs ... ok
-
-test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.64s
-
-     Running unittests src/lib.rs (/home/leonardo/GitHub/morphogenesis/target-win/x86_64-pc-windows-gnu/debug/deps/morphogenesis_clap-1713b04dffdc606a.exe)
-
-running 0 tests
-
-test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
-
-     Running unittests src/lib.rs (/home/leonardo/GitHub/morphogenesis/target-win/x86_64-pc-windows-gnu/debug/deps/mor_editor-a022f11b4a963469.exe)
-
-running 16 tests
-test field_view::tests::layers_have_fixed_bounded_scales ... ok
-test views::tests::the_harmonic_mask_is_the_production_table_selection ... ok
-test port::tests::well_formed_accepts_whole_gestures_only ... ok
-test ui::tests::the_arrows_go_to_the_neighbour_in_a_list_of_any_length ... ok
-test views::tests::bars_tiles_and_scope_geometry ... ok
-test field_view::tests::the_palette_is_one_ramp_that_only_gets_lighter_and_can_be_read_back ... ok
-test views::tests::plots_are_drawn_at_a_stated_power_of_two_range ... ok
-test field_view::tests::labels_follow_the_flags ... ok
-test field_view::tests::the_picture_and_the_overlay_use_one_geometry ... ok
-test port::tests::loopback_records_and_can_refuse ... ok
-test ui::tests::every_parameter_has_exactly_one_place_and_it_is_its_groups ... ok
-test field_view::tests::a_path_that_crosses_an_edge_is_cut_there_and_one_that_does_not_is_closed ... ok
-test library::tests::names_are_sanitized_and_empty_names_refused ... ok
-test library::tests::save_list_load_roundtrip_without_leftovers ... ok
-test library::tests::never_overwrites_without_confirmation ... ok
-test library::tests::invalid_and_oversized_files_are_refused ... ok
-
-test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
-
-     Running unittests src/lib.rs (/home/leonardo/GitHub/morphogenesis/target-win/x86_64-pc-windows-gnu/debug/deps/morphogenesis_vst3-d55ef76447104068.exe)
-
-running 4 tests
-test util::tests::try_cell_never_gives_two_guards ... ok
-test util::tests::strings_are_bounded_and_terminated ... ok
-test tests::a_call_that_finds_the_engine_taken_is_silent_and_counted ... ok
-test tests::one_calls_input_is_merged_in_the_documented_order ... ok
-
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
-
-     Running tests/mor10_vst3_gui.rs (/home/leonardo/GitHub/morphogenesis/target-win/x86_64-pc-windows-gnu/debug/deps/mor10_vst3_gui-5f8a895937606701.exe)
-
-running 1 test
-test view_embeds_resizes_and_tears_down_in_a_native_parent ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.33s
-
-     Running tests/mor09_clap_gui.rs (/home/leonardo/GitHub/morphogenesis/target-win/x86_64-pc-windows-gnu/debug/deps/mor09_clap_gui-7995a41941ce9a6b.exe)
-
-running 1 test
-[CLAP_PLUGIN_ERROR] no editor window
-[CLAP_PLUGIN_ERROR] no editor window
-[CLAP_PLUGIN_ERROR] GUI not created
-[CLAP_PLUGIN_ERROR] GUI not created
-[CLAP_PLUGIN_ERROR] unsupported GUI configuration
-[CLAP_PLUGIN_ERROR] unsupported GUI configuration
-[CLAP_PLUGIN_ERROR] GUI already created
-[CLAP_PLUGIN_ERROR] unsupported scale
-[CLAP_PLUGIN_ERROR] unsupported scale
-[CLAP_PLUGIN_ERROR] parent already set
-[CLAP_PLUGIN_ERROR] floating windows are not supported
-[CLAP_PLUGIN_ERROR] size outside the supported range
-[CLAP_PLUGIN_ERROR] size outside the supported range
-[CLAP_PLUGIN_ERROR] no editor window
-[CLAP_PLUGIN_ERROR] GUI already created
-[CLAP_PLUGIN_ERROR] unsupported scale
-[CLAP_PLUGIN_ERROR] unsupported scale
-[CLAP_PLUGIN_ERROR] parent already set
-[CLAP_PLUGIN_ERROR] floating windows are not supported
-[CLAP_PLUGIN_ERROR] size outside the supported range
-[CLAP_PLUGIN_ERROR] size outside the supported range
-[CLAP_PLUGIN_ERROR] no editor window
-[CLAP_PLUGIN_ERROR] GUI already created
-[CLAP_PLUGIN_ERROR] unsupported scale
-[CLAP_PLUGIN_ERROR] unsupported scale
-[CLAP_PLUGIN_ERROR] parent already set
-[CLAP_PLUGIN_ERROR] floating windows are not supported
-[CLAP_PLUGIN_ERROR] size outside the supported range
-[CLAP_PLUGIN_ERROR] size outside the supported range
-[CLAP_PLUGIN_ERROR] no editor window
-test editor_embeds_resizes_takes_input_and_tears_down_in_a_native_parent ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.65s
-
-     Running tests/mor09_clap_editor_path.rs (/home/leonardo/GitHub/morphogenesis/target-win/x86_64-pc-windows-gnu/debug/deps/mor09_clap_editor_path-9a857d6a85be2e20.exe)
-
-running 18 tests
-test a_value_the_audio_thread_published_after_a_restore_was_posted_does_not_survive_it ... ok
-test a_restore_the_audio_thread_never_took_survives_deactivation ... ok
-test a_host_that_refuses_for_a_while_still_gets_every_gesture ... ok
-test many_restores_and_edits_interleaved_always_end_on_the_newest_writer ... ok
-test an_edit_queued_before_a_restore_cannot_override_it ... ok
-test an_edit_made_after_a_restore_waits_for_the_restore_to_arrive ... ok
-test an_editor_gesture_reaches_the_engine_and_the_host_exactly_once ... ok
-test a_value_the_full_backlog_refuses_is_not_published_either ... ok
-test a_host_that_keeps_refusing_reports_does_not_hold_back_the_edits ... ok
-test a_flood_of_edits_is_bounded_visible_and_never_breaks_a_gesture ... ok
-test what_the_host_refused_keeps_the_plugin_awake_until_it_is_delivered ... ok
-test a_full_host_output_queue_delays_events_but_loses_none_and_keeps_their_order ... ok
-test a_state_loaded_while_a_call_runs_keeps_the_plugin_awake_until_it_is_taken ... ok
-test the_panic_button_silences_sounding_notes_through_the_real_process_callback ... ok
-test a_reset_shows_the_editor_the_new_field_and_the_meter_at_once ... ok
-test an_editor_edit_wakes_a_sleeping_plugin_and_survives_a_rejected_call ... ok
-test the_field_frames_scope_and_meter_the_editor_reads_are_the_plugin_s_real_field_and_output ... ok
-test editor_threads_and_restores_running_concurrently_stay_consistent ... ok
-
-test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.25s
-
-     Running tests/mor08_editor.rs (/home/leonardo/GitHub/morphogenesis/target-win/x86_64-pc-windows-gnu/debug/deps/mor08_editor-5a297060505b7866.exe)
-
-running 31 tests
-test host_automation_and_restores_show_up_and_are_never_echoed ... ok
-test a_reopened_editor_shows_no_meter_until_it_has_a_complete_reading ... ok
-test diagnostics_from_the_engine_are_shown_not_hidden ... ok
-test closing_in_the_middle_of_a_drag_ends_the_gesture_and_stops_the_pictures ... ok
-test one_screen_shows_every_control_and_drawing_sends_nothing ... ok
-test dragging_a_slider_is_exactly_one_gesture ... ok
-test a_steady_level_is_shown_as_itself_and_the_ceiling_indicator_follows_the_knee ... ok
-test a_restore_during_a_drag_ends_the_gesture_and_wins ... ok
-test before_any_audio_the_field_is_the_labelled_preview_of_the_patch ... ok
-test a_pending_overwrite_question_does_not_outlive_the_sound_it_was_about ... ok
-test reseed_is_the_next_seed_through_one_host_gesture ... ok
-test the_engine_selector_is_latched_and_the_counts_are_the_engines ... ok
-test a_full_edit_queue_is_visible_and_breaks_nothing ... ok
-test meters_and_scope_show_real_engine_output_or_say_there_is_none ... ok
-test the_panic_button_asks_the_plugin_once_and_changes_no_value ... ok
-test presets_save_load_and_never_overwrite_silently ... ok
-test a_factory_preset_is_recognised_after_the_normalized_round_trip_and_nothing_else_is ... ok
-test the_three_switches_are_whole_gestures_from_pointer_and_keyboard_and_reset_by_their_names ... ok
-test the_readout_views_show_what_the_frame_measured_for_each_engine ... ok
-test at_the_initial_size_nothing_is_clipped_or_overlapping_at_any_scale ... ok
-test typed_values_take_units_clamp_and_reject_nonsense ... ok
-test a_button_pressed_with_a_moving_or_resting_pointer_still_acts ... ok
-test the_field_view_draws_the_production_field_and_nothing_else ... ok
-test choosing_presets_reports_exactly_the_changed_parameters_in_one_frame ... ok
-test the_status_labels_appear_exactly_when_the_frames_flags_say_so ... ok
-test the_status_line_is_the_frames_own_numbers ... ok
-test the_audio_is_bit_identical_whatever_the_editor_does ... ok
-test the_injection_overlay_the_seeds_and_the_scan_paths_match_the_frame ... ok
-test the_arrows_step_to_the_neighbour_also_after_an_edit ... ok
-test the_minimum_size_and_high_dpi_keep_every_control_reachable ... ok
-test every_slider_takes_drag_wheel_keys_text_and_reset_as_whole_gestures ... ok
-
-test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.96s
-
-     Running tests/mor09_clap_abi.rs (/home/leonardo/GitHub/morphogenesis/target-win/x86_64-pc-windows-gnu/debug/deps/mor09_clap_abi-ed2a29678fb8fb76.exe)
-
-running 22 tests
-test process_flush_and_reset_do_not_allocate_or_free_under_worst_case_load ... ok
-test entry_factory_and_descriptor_have_the_stable_instrument_identity ... ok
-[CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
-[CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
-[CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
-[CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
-[CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
-[CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
-[CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
-[CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
-[CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
-[CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
-[CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
-[CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
-[CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
-[CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
-[CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
-[CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
-[CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
-[CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
-[CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
-[CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
-[CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
-[CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
-[CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
-[CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
-[CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
-[CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
-[CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
-test ports_latency_and_parameters_match_the_schema ... ok
-test an_event_stamped_at_the_block_length_is_the_first_of_the_next_call ... ok
-[CLAP_PLUGIN_ERROR] not a valid document: EOF while parsing a value at line 1 column 0
-[CLAP_PLUGIN_ERROR] not a valid document: expected ident at line 1 column 2
-[CLAP_PLUGIN_ERROR] not a valid document: EOF while parsing a value at line 17 column 13
-[CLAP_PLUGIN_ERROR] document is 65537 bytes; the limit is 65536
-[CLAP_PLUGIN_ERROR] not a valid document: expected value at line 1 column 1
-[CLAP_PLUGIN_ERROR] unsupported document version (this build reads version 1)
-[CLAP_PLUGIN_ERROR] unsupported document version (this build reads version 1)
-[CLAP_PLUGIN_ERROR] not a Morphogenesis document of the expected kind
-[CLAP_PLUGIN_ERROR] not a Morphogenesis document of the expected kindtest note_ends_follow_steals_chokes_wildcards_and_note_ids ... 
-ok
-[CLAP_PLUGIN_ERROR] `params.evolutionn` is not part of version 1
-[CLAP_PLUGIN_ERROR] `params.extra` is not part of version 1
-[CLAP_PLUGIN_ERROR] not a valid document: duplicate key `evolution` at line 11 column 15
-[CLAP_PLUGIN_ERROR] `params.output_db` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] `params.feed` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] `params.feed` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] not a valid document: number out of range at line 28 column 20
-[CLAP_PLUGIN_ERROR] `params.mode` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] `params.mode` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] `params.freeze` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] `params.scan_path` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] `params.inject_radius` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] `params.seed` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] `params.seed` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] `params.mode` is missing
-[CLAP_PLUGIN_ERROR] not a valid document: trailing characters at line 34 column 1
-test reset_silences_everything_restarts_the_field_and_the_tail_follows_held_notes ... ok
-test instances_are_independent ... ok
-test malformed_and_unknown_events_are_dropped_without_touching_the_rest ... ok
-[CLAP_PLUGIN_ERROR] unsupported sample rate 0 Hz (supported: whole numbers of hertz from 32000 to 192000)
-[CLAP_PLUGIN_ERROR] not a valid document: EOF while parsing a value at line 1 column 0
-[CLAP_PLUGIN_ERROR] not a valid document: expected ident at line 1 column 2
-test a_zero_frame_flush_applies_parameters_only_and_is_visible_at_once ... ok
-test a_call_the_engine_rejects_is_silence_publishes_nothing_keeps_the_field_clock_and_the_next_call_plays ... ok
-[CLAP_PLUGIN_ERROR] not a valid document: EOF while parsing a value at line 17 column 13
-[CLAP_PLUGIN_ERROR] document is 65537 bytes; the limit is 65536
-[CLAP_PLUGIN_ERROR] not a valid document: expected value at line 1 column 1
-[CLAP_PLUGIN_ERROR] unsupported document version (this build reads version 1)
-[CLAP_PLUGIN_ERROR] unsupported document version (this build reads version 1)
-[CLAP_PLUGIN_ERROR] not a Morphogenesis document of the expected kind
-[CLAP_PLUGIN_ERROR] not a Morphogenesis document of the expected kind
-[CLAP_PLUGIN_ERROR] `params.evolutionn` is not part of version 1
-[CLAP_PLUGIN_ERROR] `params.extra` is not part of version 1
-[CLAP_PLUGIN_ERROR] not a valid document: duplicate key `evolution` at line 11 column 15
-[CLAP_PLUGIN_ERROR] `params.output_db` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] `params.feed` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] `params.feed` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] not a valid document: number out of range at line 28 column 20
-[CLAP_PLUGIN_ERROR] `params.mode` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] `params.mode` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] `params.freeze` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] `params.scan_path` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] `params.inject_radius` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] `params.seed` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] `params.seed` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] `params.mode` is missing
-[CLAP_PLUGIN_ERROR] not a valid document: trailing characters at line 34 column 1
-test state_is_the_core_document_round_trips_and_rejects_bad_input_untouched ... [CLAP_PLUGIN_ERROR] ok
-unsupported sample rate 8000 Hz (supported: whole numbers of hertz from 32000 to 192000)
-[CLAP_PLUGIN_ERROR] unsupported sample rate 31999 Hz (supported: whole numbers of hertz from 32000 to 192000)
-test instances_tear_down_cleanly_in_every_state_and_the_library_loads_again ... ok
-test note_ends_of_notes_without_ids_follow_the_header_one_voice_per_port_channel_and_key ... ok
-test events_at_the_edges_of_a_block_and_ties_keep_their_order ... [CLAP_PLUGIN_ERROR] ok
-unsupported sample rate 192001 Hz (supported: whole numbers of hertz from 32000 to 192000)
-[CLAP_PLUGIN_ERROR] unsupported sample rate 384000 Hz (supported: whole numbers of hertz from 32000 to 192000)
-test a_state_loaded_while_playing_replaces_the_patch_restarts_the_field_and_keeps_the_notes_sounding ... ok
-[CLAP_PLUGIN_ERROR] unsupported sample rate 44100.5 Hz (supported: whole numbers of hertz from 32000 to 192000)
-[CLAP_PLUGIN_ERROR] unsupported sample rate 47999.999 Hz (supported: whole numbers of hertz from 32000 to 192000)
-test the_allocation_guard_observes_the_statically_linked_adapter ... ok
-[CLAP_PLUGIN_ERROR] unsupported sample rate -48000 Hz (supported: whole numbers of hertz from 32000 to 192000)
-[CLAP_PLUGIN_ERROR] unsupported sample rate NaN Hz (supported: whole numbers of hertz from 32000 to 192000)
-[CLAP_PLUGIN_ERROR] unsupported sample rate inf Hz (supported: whole numbers of hertz from 32000 to 192000)
-test the_midi_dialect_plays_the_same_notes_with_midi_semantics_and_without_note_ends ... ok
-test single_sample_blocks_and_blocks_longer_than_announced_match_the_engine_too ... ok
-test an_evolving_field_keeps_the_plugin_awake_in_exact_silence_and_only_rest_lets_it_sleep ... ok
-test unsupported_configurations_are_refused_cleanly ... ok
-test each_engine_a_seed_change_and_a_freeze_match_the_engine_sample_for_sample ... ok
-test notes_automation_and_controllers_match_the_engine_at_every_rate_and_block_size ... ok
-
-test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.40s
-
-     Running unittests src/main.rs (/home/leonardo/GitHub/morphogenesis/target-win/x86_64-pc-windows-gnu/debug/deps/xtask-00dd0e8a3d9f3c4c.exe)
-
-running 25 tests
-test bench::tests::ticks_are_predicted_from_the_sample_count ... ok
-test png::tests::checksums_match_their_published_check_values ... ok
-test package::tests::names_and_layouts_are_the_documented_ones ... ok
-test png::tests::a_picture_is_a_well_formed_png_whose_stored_blocks_hold_the_pixels ... ok
-test host::tests::canonical_forms_are_what_each_adapter_computes ... ok
-test listen::tests::slugs_and_job_lists_are_what_the_manifest_documents ... ok
-test soak::tests::counters_that_start_over_are_still_summed ... ok
-test survey::tests::labels_follow_the_stated_thresholds ... ok
-test survey::tests::the_plans_cover_the_domain_and_the_named_regimes ... ok
-test tests::overrides_are_validated_and_applied_in_order ... ok
-test bench::tests::every_case_is_the_whole_instrument_and_feeds_are_partition_independent ... ok
-test tests::parallel_keeps_the_order_of_its_items ... ok
-test bench::tests::a_short_core_run_plays_the_stated_voices_at_the_stated_substeps ... ok
-test abi::tests::the_reference_performances_do_what_the_smoke_test_claims ... ok
-test package::tests::an_install_cleans_up_after_one_that_was_killed ... ok
-test package::tests::a_forced_install_that_cannot_write_one_folder_leaves_the_installed_plugins ... ok
-test survey::tests::solver_and_engine_runs_agree_and_notes_inject ... ok
-test package::tests::install_goes_only_where_told_verifies_first_and_never_overwrites_silently ... ok
-test scenario::tests::a_tail_of_zero_gives_exactly_the_nominal_length_and_a_load_restarts_the_field ... ok
-test package::tests::install_replaces_a_link_to_a_folder_without_touching_the_folder ... ok
-test package::tests::verification_fails_closed_on_any_deviation ... ok
-test listen::tests::differences_and_distances_are_zero_only_for_the_same_file ... ok
-test scenario::tests::every_fixture_builds_renders_and_is_deterministic ... ok
-test soak::tests::a_short_core_soak_covers_what_it_claims_and_the_fault_drill_passes ... ok
-test listen::tests::every_factory_preset_renders_finite_and_bounded ... ok
-
-test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.83s
-
-     Running tests/mor10_vst3_abi.rs (/home/leonardo/GitHub/morphogenesis/target-win/x86_64-pc-windows-gnu/debug/deps/mor10_vst3_abi-2f3039b054c04a20.exe)
-
-running 29 tests
-test class_ids_are_this_products_own_and_no_siblings ... ok
-test editor_edits_reach_the_host_as_gestures_and_a_restore_supersedes_queued_ones ... ok
-test buses_are_an_event_input_and_a_stereo_output_and_nothing_else ... ok
-test factory_exports_two_classes_with_the_stable_instrument_identity ... ok
-test midi_mapping_assigns_bend_pedal_and_channel_modes_on_every_channel ... ok
-test a_controller_without_a_processor_is_a_complete_parameter_store ... ok
-test parameters_are_the_schema_plus_hidden_midi_controllers ... ok
-test com_reference_counts_are_balanced_at_teardown ... ok
-test a_normalized_value_too_small_to_mean_anything_is_stored_as_zero ... ok
-test an_offset_equal_to_the_block_length_is_the_next_calls_first_sample ... ok
-test state_is_the_core_document_in_both_streams_and_rejections_change_nothing ... ok
-test malformed_events_are_dropped_and_over_budget_calls_are_rejected_whole ... ok
-test note_ids_the_legacy_key_fallback_and_the_mapped_controllers ... ok
-test state_and_automation_are_ordered_by_arrival ... ok
-test the_wire_conversion_is_the_schemas_and_survives_the_round_trip ... ok
-test telemetry_meter_and_panic_cross_the_processor_controller_link ... ok
-test a_state_set_while_playing_replaces_the_patch_at_the_next_call_without_cutting_notes ... ok
-test the_tie_order_between_queues_and_the_event_list_is_the_documented_one ... ok
-test the_allocation_guard_observes_the_statically_linked_adapter ... ok
-test instances_are_independent_and_release_cleanly ... ok
-test opening_the_editors_telemetry_does_not_change_the_audio ... ok
-test process_does_not_allocate_or_free_under_a_storm_of_events ... ok
-test loading_the_patch_it_already_has_still_starts_the_field_over ... ok
-test a_rejected_call_keeps_the_field_on_its_timeline ... ok
-test seed_freeze_and_reset_by_activation_follow_the_core_timeline ... ok
-test lifecycle_tail_latency_and_sample_rate_changes ... ok
-test process_does_not_allocate_or_free_at_the_largest_field_tick ... ok
-test notes_automation_and_mapped_controllers_match_the_engine_for_any_block_size ... ok
-test each_engine_plays_the_evolving_field_exactly_as_the_core_does ... ok
-
-test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.59s
-
-21 Windows test executables run, 0 failed (x86_64-pc-windows-gnu, a MinGW build run through WSL interop: not the MSVC build CI makes and releases ship)
-all 20 test targets ran and passed (339 tests in them)

@@ -26,11 +26,21 @@ authoritative status is [PROGRESS.md](PROGRESS.md). Items are added here when th
   band-limited table oscillator, a linear ramp between successive readouts, and an explicit sine Pitch Anchor that
   is fully off at 0.
 - Eight voices with residual fades for stolen voices, a 4096-entry note ledger, dialect-scoped note-offs, sustain
-  pedal, pitch bend (±2 semitones), CC120/121/123, sample-accurate automation of all 27 parameters, all-or-nothing
+  pedal, pitch bend (±2 semitones), CC120/121/123, sample-accurate automation of all 40 parameters, all-or-nothing
   admission of each processing call, zero latency, and an output ceiling at 0.99.
-- The parameter schema (IDs 100–126), the strict `morphogenesis-state` and `morphogenesis-preset` version 1
-  documents (a state is the recipe: the field is grown again from the seed), and eighteen factory presets, six per
-  engine, chosen from a survey of the solver and balanced by measurement (not yet auditioned).
+- The parameter schema (IDs 100–139), the strict `morphogenesis-state` and `morphogenesis-preset` version 2
+  documents (a state is the recipe: the field is grown again from the seed; version 1 documents with the first 27
+  parameters still load), and eighteen factory presets, six per engine.
+- **Motion** (ADR 0006), added after the owner heard the first presets as static and alike: a deterministic
+  motion clock counted on the audio clock; Feed, Kill and Diffusion that drift; a scan path that wanders, breathes,
+  bends towards the next shape and turns; a second probe that bends what the first one reads; a directional
+  reading of the spatial spectrum whose angle can turn; and held notes that keep disturbing the field on a spiral
+  around their key. Thirteen parameters, all off by default (a patch without them sounds exactly as before). The
+  factory presets were retuned with them and are held to a measured test: one note held for a minute must keep
+  changing its harmonic distribution, its spectral centroid and show spectral flux, and no two presets may be
+  near-duplicates after loudness matching. Not yet auditioned.
+- `cargo xtask models`: an offline investigation of FitzHugh–Nagumo and the Brusselator on the instrument's grid
+  (ADR 0007). Nothing of it is in the plugin.
 - Lock-free transport for parameters, editor edits, state restores, meters, and pictures of the field for the
   editor.
 - The shared editor, the CLAP and VST3 adapters, and the tools (`cargo xtask render`, `survey`, `listen`, `bench`,
@@ -41,4 +51,8 @@ authoritative status is [PROGRESS.md](PROGRESS.md). Items are added here when th
 ### Known shortcomings (recorded as proposed amendments, ADR 0004)
 
 - Colony is about 25 dB quieter than the other engines at the same Output, and faint on a freshly seeded field.
+  Motion changes its tone but not its level: on a held note its field part stays below −60 dB(A).
+- With deep or fast Scan motion the partials of a note are momentarily a little sharp or flat (a changing waveform
+  moves their phases): under 0.2 Hz in five Scan presets, several hertz in Rupture, which is meant to be unstable.
+- A new instance plays the default patch, in which every Motion control is off.
 - Bright Scan waveforms alias at up to about −35 dB (256-point tables with linear interpolation).
