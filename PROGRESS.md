@@ -266,8 +266,25 @@ Checks on this change: `cargo fmt --all -- --check` 0; clippy for Linux and for 
 `cargo test -p morphogenesis-core --lib` 49 passed; `cargo test -p xtask` 26 passed. The full gate set was not
 rerun: no code of the plugin changed.
 
+### Second round (2026-12-30): the excitable medium
+
+The owner auditioned the first round: **most interesting were `events--fitzhugh-nagumo-excitable.wav` and
+`coupled--fitzhugh-nagumo-excitable.wav`**, both of which my measures had ranked low. Direction: develop those
+two; pitch accuracy and steady level are not goals; silence, intermittency, inharmonicity and unpredictable
+transients are wanted; explore uneven excitability, refractory periods, spirals, collisions, obstacles,
+boundaries and two-way acoustic coupling; still nothing in the plugin.
+
+| Item | State |
+|---|---|
+| `cargo xtask excitable --out artifacts/excitable` (`xtask/src/excitable.rs`): an excitable medium with uneven recovery, obstacles, walls with gaps, pacemakers; 10 `events` and 7 `coupled` scenes, each with a frozen control in `controls/` | done: 34 files of 60 s, about 9 minutes to render; none clipped, all finite |
+| What each scene does, measured on the files | `docs/verification/excitable.md` and the table in ADR 0008; one scene did not do what it aimed at and says so |
+| Listening | **NOT RUN** for the second round |
+
+Checks: `cargo fmt --all -- --check` 0; clippy for Linux (workspace) and for `x86_64-pc-windows-gnu` (`xtask`) 0;
+`cargo test -p xtask` 26 passed. No code of the plugin changed.
+
 ## Next concrete action
 
-Owner: listen to `artifacts/dynamics/` (each experiment next to its `--frozen-control` file) and say which
-direction, if any, is worth building; ADR 0008 lists what each file is.
-Agent: nothing is to be integrated, retuned or extended before that.
+Owner: listen to `artifacts/excitable/` (controls are in `controls/`) and say which behaviours to keep, drop or
+push further; ADR 0008 has the table of what each render is.
+Agent: nothing is to be integrated, retuned or extended in the plugin before that.

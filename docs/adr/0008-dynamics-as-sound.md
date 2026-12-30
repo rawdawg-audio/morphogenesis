@@ -1,8 +1,10 @@
 # ADR 0008 — The dynamics as the sound: three offline experiments
 
 Status: exploratory; **nothing adopted, nothing in the plugin** · 2026-12-30
-Code: `xtask/src/dynamics.rs` (`cargo xtask dynamics`), `mor_core::analysis::pitch`. Evidence:
-`docs/verification/dynamics.md`, the files in `artifacts/dynamics/` (not committed; the command regenerates them).
+Code: `xtask/src/dynamics.rs` (`cargo xtask dynamics`, the first round), `xtask/src/excitable.rs` (`cargo xtask
+excitable`, the second), `mor_core::analysis::pitch`. Evidence: `docs/verification/dynamics.md`,
+`docs/verification/excitable.md`, the files in `artifacts/dynamics/` and `artifacts/excitable/` (not committed;
+the commands regenerate them).
 
 ## Why
 
@@ -87,6 +89,55 @@ has begun, written at the gain of its partner.
 Cost, for later: the production solver at one step per sample is about 0.7 of a core at 64×64 (14 µs a step);
 2400 steps a second is about 3 %; the membrane and the resonator banks are small. None of this was built for real
 time.
+
+## What the owner heard, and the second round (`xtask/src/excitable.rs`)
+
+The owner auditioned the first round and named two renders as the most interesting, both on the **excitable**
+FitzHugh–Nagumo medium: `events--fitzhugh-nagumo-excitable` and `coupled--fitzhugh-nagumo-excitable`. The
+measurements above had ranked both low (the first "not on the key", the second a "failure" because it goes
+quiet). **The measures were wrong about what matters**, and the owner then said so in terms: pitch accuracy and a
+steady level are not proxies for musical quality; silence, intermittent activity, inharmonicity and
+unpredictable transients are wanted. The direction for the second round: develop those two; investigate
+heterogeneous excitability, refractory periods, spiral formation, collisions, obstacles, boundary conditions and
+two-way acoustic coupling; a diverse set of offline renders (sustained textures, rhythmic bursts, isolated
+percussion, evolving resonances, emergent polyrhythms), each owing its behaviour to the simulated dynamics;
+nothing integrated yet.
+
+What is in the two chosen files, measured afterwards:
+
+* **Events.** The strongest thing in the spectrum is not the resonators' key but a harmonic series on 129.5 Hz:
+  a front crossing one column of cells after another, 18.53 steps apart at 2400 steps a second. It is the pitch
+  of the wave's own speed over the grid, filtered by the resonators of whichever key is down, with a pulse every
+  100 ms from the spirals' turning and a wide stereo image (a strike is panned by its column).
+* **Coupled.** Each note is a pluck of the membrane (a torus membrane: partials at 1, √2, 2, √5 … of the key)
+  whose first two seconds are almost the control's, followed by a tail that the control does not have: the
+  medium keeps pushing the membrane for another twelve seconds, 13 to 30 dB under the pluck, throbbing 13 times
+  a second.
+
+The second round (`cargo xtask excitable --out artifacts/excitable`, 17 renders of 60 s with a frozen control
+each in `controls/`; `docs/verification/excitable.md`) gives the medium a layout: recovery rate (the refractory
+time) that varies over the field; cells that do not conduct, as obstacles and as walls with gaps (no-flux edges,
+which in the coupled renders can clamp the membrane too); and pacemakers, patches of the same medium whose
+constant stimulus is above the oscillation threshold, which fire by themselves. Notes either send a ring from
+their key's place or plant a broken front there; one phrase is four long notes, the other thirty-one short ones
+at uneven distances, some too close together for the medium to have recovered. What the renders do, measured on
+the files (level over time, share of silence, repeating periods of the envelope):
+
+| Aim | Renders | What was found |
+|---|---|---|
+| Isolated percussion | `events--single-rings`, `events--rings-in-rooms`, `coupled--struck-membrane-wakes-the-medium`, `coupled--struck-in-rooms` | each note is one event that dies; the coupled pair is silent a fifth of the time; a hit soon after another meets refractory cells and comes out different |
+| Rhythmic bursts | `events--one-pacemaker`, `coupled--pacemakers-beat-the-membrane` | a pulse every 170 ms at 2400 steps a second, every 260 ms through the membrane at 800 |
+| Emergent polyrhythms | `events--two-pacemakers-two-rooms`, `events--three-pacemakers`, `events--spirals-on-obstacles` | two rooms: periods of 580 and 700 ms side by side; three pacemakers in one medium: 200, 250 and 380 ms, weaker, because rings annihilate where they meet and the fastest source takes ground |
+| Sustained textures | `events--uneven-medium`, `coupled--two-way-uneven`, `coupled--spirals-on-obstacles` | continuous, with no strong repeating period in the uneven medium (the most irregular of the set) |
+| Intermittent | `events--graded-medium-notes-plant-spirals` | silent half of the time: a planted front lives a few seconds and dies |
+| A pitch from the waves | `events--waves-at-the-key` | the medium's clock follows the key so that the front tone lands on the note |
+| Evolving resonances | `coupled--slow-medium-two-way` | **not what was aimed at:** it locks into a perfectly regular pulse every 50 ms |
+
+Not achieved or not examined in this round: spirals were not verified to pin to the obstacles (only that the
+render differs from the plain one); nothing here was searched, every scene was set once or twice; the coupled
+`as-chosen` is a rebuild (the medium now also runs between notes and its push is spread over the samples of a
+step), not the first round's file bit for bit, while the events `as-chosen` has the same strike count as the
+first round's.
 
 ## Accepted limits of this ADR
 
