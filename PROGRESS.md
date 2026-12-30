@@ -29,7 +29,7 @@ software OpenGL), no sound card, shared with other workloads. Everything below w
 | 5 | MOR-05/06/07 voices, events, real time, state; presets; benchmark | done |
 | 6 | MOR-09/10 adapters, packages | done on Linux and Windows (gnu build); MSVC and validators not run |
 | 7 | MOR-08 editor, MOR-11 presets | done; seven real screenshots; 238-file listening set |
-| 8 | MOR-12/13/14 | resilience tests, 30-minute soak (core and both packaged ABIs), mutation check, packages, ABI smoke, licence audit, Windows (gnu) run, a local release replay done; the rawDAWg journey: see below |
+| 8 | MOR-12/13/14 | resilience tests, 30-minute soak (core and both packaged ABIs), mutation check, packages, ABI smoke, licence audit, Windows (gnu) run, a local release replay and the rawDAWg journey (both formats, Linux) done |
 | 9 | MOR-15 owner listening | NOT RUN (owner) |
 
 The gate table is `docs/verification/README.md`; measured numbers are in `docs/verification/acceptance.md` and the
@@ -61,19 +61,21 @@ ADRs.
 
 ## Local packages (unsigned, not released; `dist/` is not committed)
 
-Built from the code of commit `0bc0e76` (later commits change documents only):
+Built from commit `0016694` (which differs from the code that was soaked, benchmarked, run on Windows and
+mutation-checked only by where the editor draws its message line; the whole suite and both ABI smoke tests were
+re-run on it):
 
 ```
 dist/morphogenesis-0.1.0-linux-x86_64
-41a54f81f85639ebc613917a4dda7dbe7382fa3137627d81f0d503461b5fcce6  Morphogenesis.clap
-e53cfae32607739b9eedbf3962eae1c0b90869ec3b9a7d9262e7bf4cd930cb00  Morphogenesis.vst3/Contents/x86_64-linux/Morphogenesis.so
+4c41c20a7b7a8774080ac960b3c0282699e6cb4a46154497ccb753480b5780be  Morphogenesis.clap
+9b991c22cfb3d569355dcc278667be3386f35b6a61308df37a8ec79aea087be7  Morphogenesis.vst3/Contents/x86_64-linux/Morphogenesis.so
 54e42219c56dda6e34e722457a69d1a0412feba302261746a05be45d7c8847b2  INSTALL.txt
 8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef  LICENSE
 80dc55eba9ba7ee4fb58c96f6f25c6c0ce1979045823cd03ca6066e9e3255bc3  THIRD-PARTY-NOTICES.md
 
 dist/morphogenesis-0.1.0-windows-x86_64   (Windows gnu build, not MSVC)
-60af09126c8c3eef36030ad24e0e28e16705a39ed341bcbf72e2e26479cf0a70  Morphogenesis.clap
-3aec5d939a7de6a4feeb878a4e1e9e19b065b44d7c6ae108445f824d462535b5  Morphogenesis.vst3/Contents/x86_64-win/Morphogenesis.vst3
+0905763319f1a65262ae921314979361a069c8d12ff8470c6dd9a6662072d066  Morphogenesis.clap
+473abc4b8b2a50188bb4a982826fba8f1dd041f3496738e03004168a30c38168  Morphogenesis.vst3/Contents/x86_64-win/Morphogenesis.vst3
 (INSTALL.txt, LICENSE, THIRD-PARTY-NOTICES.md alongside)
 ```
 
@@ -97,7 +99,7 @@ host: an instrument track with Morphogenesis; any effect after it (Mutation, Eve
 | MOR-06 timing on dedicated hardware | NOT RUN: only shared-machine indications exist (they are inside the target) |
 | MOR-09 / MOR-10 validators | NOT RUN: `clap-validator`, `pluginval`, Steinberg `validator` are not on the machine; running downloaded binaries needs the owner's approval. Commands in `docs/verification/hosts-and-validators.md` |
 | MOR-13 Windows MSVC, Ubuntu under Xvfb, CI and Release workflows, signing | **NOT RUN**: nothing is pushed, so CI has never built this repository. The workflows are checked statically and their script logic by 54 tests |
-| MOR-14 | the rawDAWg journey on Linux: see `docs/verification/rawdawg.md`. Windows, any other host: NOT RUN |
+| MOR-14 | PARTIAL: rawDAWg `9c4b8a0` (unmodified, isolated, built in a scratch clone) ran the journey in both formats, 48 of 48 script checks each (`docs/verification/rawdawg.md`). BLOCKED by the host: VST3 pedal and bend, the VST3 editor following automation, offline export. NOT RUN: Scan and Colony inside the host, rawDAWg on Windows, any other host. Nothing was heard |
 
 ## Known defects, shortcomings and risks
 
@@ -122,6 +124,18 @@ host: an instrument track with Morphogenesis; any effect after it (Mutation, Eve
 * A CLAP host sees `SLEEP` only about 0.75 s after the last smoothed-parameter change (the glide's exact arrival),
   and never while the field evolves.
 * The Release workflow has never executed anywhere.
+* **Fixed after the host journey (`0016694`):** the editor's message line ("The host restored a state", Panic,
+  preset errors) was cut off by the window's lower edge at the default size. It is now in the header. The journey
+  was not re-run with the fixed build; the embedding tests, the editor tests and the ABI smoke tests were.
+* **In rawDAWg** (host findings, not worked around): every host Undo or Redo restarts the field, because the host
+  undoes by reloading state and a state is a recipe; a click in the CLAP editor is sometimes not noticed by the
+  host before a save; the VST3 editor does not follow automation playback; no bend or pedal for the VST3 build; no
+  offline export of third-party instruments.
+* **What the journey touched outside its scratch directory:** nothing on disk (before/after snapshots of the
+  owner's rawDAWg profile, `~/.clap`, `~/.vst3` and all five sibling checkouts are byte-identical). While working
+  out a paced audio device it opened WSLg's `pulse` device (which leads to the Windows loudspeakers) for 27
+  one-second streams and 3 sessions, each multiplied by zero first (measured peak 0.0): silent, but the device was
+  opened. The recorded journey does not use it.
 
 ## Owner decisions needed
 

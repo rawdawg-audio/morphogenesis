@@ -212,7 +212,11 @@ Two things a user of rawDAWg will notice, both the design working as specified:
   control therefore also takes the field back to its beginning; the plugin says "The host restored a state".
 * After Stop the editor's level bars take a few seconds to fall back, while the output is already exactly zero.
 
-## A defect of the plugin's editor (not fixed here)
+## A defect of the plugin's editor (found here, fixed afterwards in `0016694`)
+
+*Fixed after the journey: the message is now drawn in the editor's header, shortened to the room on the row with
+the whole text as its tooltip, and `mor08_editor` checks that it lies inside the window. The journey was not
+re-run with the fixed build; the description below is what the journey saw.*
 
 **The editor's message line does not fit in its window at the default size.** At 1100×700 the line where the
 editor reports what happened ("The host restored a state", "Panic: every note was silenced", preset errors, stolen

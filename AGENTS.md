@@ -366,8 +366,12 @@ VST3 SDK validator; commands in `docs/verification/hosts-and-validators.md`).
 - **Colony is quiet** with the TDD's constants (ADR 0004). Do not "fix" it in code or by
   normalizing; presets use Output, fields with more product and long decays, and the amendment
   is the owner's decision.
-- **rawDAWg**, when the siblings were verified against it, rendered its offline export without
-  third-party plugins, read no plugin output events, sent controllers to CLAP plugins only as
-  MIDI, and had no VST3 `IMidiMapping`. Those are historical findings about other revisions:
-  recheck the current host before repeating any of them
-  (`docs/verification/rawdawg-host-findings.md`).
+- **rawDAWg** (rechecked at `9c4b8a0` on 2026-12-30, `docs/verification/rawdawg-host-findings.md`): its offline
+  export and `--headless-render` leave third-party plugins out; it has no VST3 `IMidiMapping` (no bend or pedal for
+  a VST3 instrument, confirmed in the audio); controllers reach CLAP plugins only as MIDI; it reads no plugin output
+  events; its `null` audio device is not paced (about forty times real time), which is why the journey gives it a
+  recording pseudo-device; it does not pass automation playback to a VST3 edit controller (the sound follows, the
+  editor does not); and a click in a CLAP plugin's own window is sometimes missed by its change detection, so a
+  save right after it can lack the edit. None of this is worked around in the plugin. It undoes by reloading
+  state, and a state load restarts the field from the seed: every host Undo restarts the field, by design. These
+  are findings about one revision: recheck the current host before repeating any of them.

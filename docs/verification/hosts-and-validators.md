@@ -56,6 +56,6 @@ A validator is not a host. Neither replaces the other.
 
 | Host | System | Result |
 |---|---|---|
-| rawDAWg, unmodified, built in a scratch clone, isolated | Linux | see [rawdawg.md](rawdawg.md) and [rawdawg-host-findings.md](rawdawg-host-findings.md) |
+| rawDAWg 0.1.0 (`9c4b8a0`), unmodified, built in a scratch clone, isolated | Linux | **Journey run for CLAP and VST3**: 48 of 48 script checks per format in the recorded run, the host paced to real time by a recording pseudo-device so that the live field, a pedal and a release could be observed and the audio measured: [rawdawg.md](rawdawg.md), [rawdawg-host-findings.md](rawdawg-host-findings.md). Blocked by the host: VST3 pedal and bend, the VST3 editor following automation, offline export |
 | rawDAWg | Windows | NOT RUN |
 | Any other host (REAPER, Bitwig, Ardour, …) | both | NOT RUN: none is installed; installing one needs the owner's approval |

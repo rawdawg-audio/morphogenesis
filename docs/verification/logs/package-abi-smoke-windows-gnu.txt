@@ -7,8 +7,8 @@ CLAP  dist/morphogenesis-0.1.0-windows-x86_64\Morphogenesis.clap
   ok  native notes on Scan, Spectrum and Colony, sample-offset automation, reseed, pedal, bend, freeze, release, idle: 48000 frames (three engines), peak 0.0813, bit-identical to the engine; silence, sleep and tail agree on all 100 blocks (61 silent, 14 idle, 33 with a held note)
   ok  tail: infinite while a key or the pedal holds a note, then 960033 frames; the last 4800 frames are exact silence
   ok  after the performance: the saved state is the canonical core document with the expected patch
-[CLAP_PLUGIN_ERROR] not a valid document: EOF while parsing an object at line 1 column 60
-  ok  after a rejected load: the saved state is the canonical core document with the expected patch
+[CLAP_PLUGIN_ERROR] not a valid document:   ok  after a rejected load: the saved state is the canonical core document with the expected patch
+EOF while parsing an object at line 1 column 60
   ok  after loading another state while inactive: the saved state is the canonical core document with the expected patch
   ok  a Colony note, a state load while it sounds, a Spectrum note of the loaded patch: 14400 frames (two engines), peak 0.0600, bit-identical to the engine; silence, sleep and tail agree on all 30 blocks (4 silent, 0 idle, 20 with a held note)
   ok  after the state load while a note sounded: the saved state is the canonical core document with the expected patch
