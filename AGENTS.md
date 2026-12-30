@@ -80,7 +80,7 @@ sequencers, MIDI output, audio inputs, macOS, other plugin formats.
 | `docs/adr/0001-*.md` | Scope, boundaries, identities, dependencies, licence, reference SHAs, provenance of adapted files |
 | `docs/adr/0002-*.md` | Invariants, failure model, accepted limitations, verification layers |
 | `docs/adr/0003-*.md` | The field: the split substep, the floor on `v`, the seed mixer, injection, the clock, tick order, measured accuracy |
-| `docs/adr/0004-*.md` | Sonification and budget: the two-bank ramp, tables and blend law, Colony, measured aliasing and cost, **proposed amendments** |
+| `docs/adr/0004-*.md` | Sonification and budget: the two-bank ramp, tables and blend law, Colony, measured aliasing and cost; **amendment 1** (Colony's output scale and re-excitation, approved and applied) and a proposed second |
 | `docs/adr/0005-*.md` | State, event and thread contract: the sample timeline, admission, tie order, note ownership, load and reset, transport |
 | `docs/adr/0006-*.md` | Motion: the owner's direction after the first listening, the motion clock and its ratios, drift, the moved scan path, the second probe, the directional spectrum, disturbances, the 13 parameters, state version 2, what was measured |
 | `docs/adr/0007-*.md` | FitzHugh–Nagumo and the Brusselator: an offline investigation and a recommendation; nothing adopted |
@@ -136,10 +136,11 @@ Requirements are not negotiable by implementation convenience:
   the substep and their order, `dt = ½`, the 64×64 grid, 60 Hz and 16 substeps, the seed mixer
   and patch law, the injection law and key map, `q` and its ¼ saturation, the three paths, the
   256-point tables with cutoffs 1…64 and the blend law, the 0.40/0.48 masks, the shell map and
-  the directional weights, Colony's ratios, its 2 ms excitation, the 0.2 cap and the `/8`, the
-  voice gain, the ceiling. A measured shortcoming goes into ADR 0003 or 0004 as a proposed
-  amendment for the owner (two are recorded in ADR 0004: Colony's level, table interpolation);
-  the code changes only after the owner approves.
+  the directional weights, Colony's ratios, its 2 ms excitation along the resonator's own phase,
+  the 0.2 cap and the `/2` (the last two as the owner amended them, ADR 0004 amendment 1; the
+  strike is still `z = a`), the voice gain, the ceiling. A measured shortcoming goes into
+  ADR 0003 or 0004 as a proposed amendment for the owner (one is open in ADR 0004: table
+  interpolation); the code changes only after the owner approves.
 
 Dependencies:
 
@@ -373,9 +374,13 @@ VST3 SDK validator; commands in `docs/verification/hosts-and-validators.md`).
 - **Scripts name UTF-8.** Every Python read, write and subprocess names its encoding; a Windows
   runner's default is the ANSI code page.
 - **`egui-baseview`** needs its `tracing` feature to compile. `rustfmt.toml` sets a width of 140.
-- **Colony is quiet** with the TDD's constants (ADR 0004). Do not "fix" it in code or by
-  normalizing; presets use Output, fields with more product and long decays, and the amendment
-  is the owner's decision.
+- **A held Colony note is fed only by a field that changes** (ADR 0004, amendment 1): after a
+  tick each resonator's level moves towards its region's activity, along its own phase, never
+  towards the real axis (that cancels above 500 Hz) and never additively (unbounded). On a
+  settled field a note is one strike that decays, by design: do not add a sustain or normalize.
+  Colony presets keep a held note alive with a chemistry that never settles, with drift, or with
+  disturbances; their average tone is set by Inharmonicity and by where the product is, and
+  none of them uses the Anchor (above the low register it would be the sound).
 - **rawDAWg** (rechecked at `9c4b8a0` on 2026-12-30, `docs/verification/rawdawg-host-findings.md`): its offline
   export and `--headless-render` leave third-party plugins out; it has no VST3 `IMidiMapping` (no bend or pedal for
   a VST3 instrument, confirmed in the audio); controllers reach CLAP plugins only as MIDI; it reads no plugin output

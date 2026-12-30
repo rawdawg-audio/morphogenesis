@@ -80,9 +80,9 @@ Not shown: long-horizon agreement with any reference (not expected); regimes at 
 | Tiles | equal to brute force within 1e-14; Field Blend does not affect them; one hot cell lights exactly its tile |
 | Ratios | the formula for three Inharmonicity values; harmonic at 0; `16·√2·1.2` at most |
 | Free resonator | after one decay time the modulus is `1/e` within 1e-9; phase equals `n` steps of `2π·x·ratio` within 1e-8 |
-| Excitation | the total pull over the 2 ms equals `clamp(4·excite·d, 0, 0.2)` within 1e-12; exactly 0 for no change; 96 / 89 / 384 samples at 48 / 44.1 / 192 kHz |
-| Unit disc | 12 trials of random fields, notes, decays and excitations: modulus and output never above 1 (worst above 0.5) |
-| Colony output | pans and the `/8`; one tile heard on its column's side; Width 0 identical channels; a mode at 0.6·f_s adds exactly nothing and stays bounded; an empty tile never sounds |
+| Excitation | the total pull over the 2 ms equals `clamp(4·excite·d, 0, 0.2)` within 1e-12; exactly 0 for no change; 96 / 89 / 384 samples at 48 / 44.1 / 192 kHz (the direction of the pull was amended later: last section) |
+| Unit disc | 12 trials of random fields, notes, decays and excitations: modulus and output never above 1 (worst above 0.5) (superseded: last section) |
+| Colony output | pans and the `/8` (now `/2`: last section); one tile heard on its column's side; Width 0 identical channels; a mode at 0.6·f_s adds exactly nothing and stays bounded; an empty tile never sounds |
 | Ramp | previous bank is the old target; ramp `j/L`; excitation only for the first 2 ms and only if a tile moved; an unchanged field excites nothing |
 | Readout fault | the last good tables are kept and the fault is counted |
 | Uniform field, Anchor 0 | **every output sample exactly 0** for Scan and Spectrum on three uniform fields, and for Colony on the empty field |
@@ -135,7 +135,8 @@ Measured levels (A-weighted, single note at velocity 0.8; first note on the new 
 (Figures from the first full run of the suite, 16 s renders; the committed suite renders 11 s. Colony averages
 include the decay of a struck sound, so its peaks are the better guide.)
 
-**The Colony rows are the measured form of ADR 0004's first proposed amendment:** the field-only strike on a freshly
+**The Colony rows are the measured form of ADR 0004's first proposed amendment** (since approved and applied; the
+six Colony presets were rebuilt and these rows are history: last section)**:** the field-only strike on a freshly
 seeded field is 18 to 23 dB below the same strike eight seconds later
 (`colony_presets_are_faint_on_a_new_field_and_this_is_measured`). Blooming Glass remembers: after four strikes on
 keys of its scan circle, a later note differs by 72 % rms from the same note without injection, and the injected
@@ -293,9 +294,35 @@ its checksum `bb65a863…6711a` with the new code and the old preset).
 | Pitch under motion | Scan, deep motion: 99.72 % of the power within 6 Hz of the harmonics at Motion Rate 0.06 Hz (97.28 % at 0.5 Hz); the strongest low partial up to 1.17 Hz from its place (9.6 Hz at 0.5 Hz). Spectrum: 100.00 % and 0.0000 Hz. Factory Scan presets on A3: 0.05, 0.08, 0.12, 0.11, 0.18 Hz, and 8.1 Hz for Rupture |
 | The owner's acceptance measure (`mor11_factory`, one note held 60 s) | the table in ADR 0006: two-second flux 0.13…0.52 for the 12 Scan and Spectrum presets (first set: 0.00…0.43, eight below 0.10) |
 | Near-duplicates after loudness matching | closest pair 0.22 of 1.41 (Glass Germination and Symbiotic Pulse, both mostly their anchor's sine); first set 0.21 |
-| Colony on a held note | field-only presets −67…−85 dB(A); anchored ones about −45 dB(A), which is the anchor |
+| Colony on a held note | field-only presets −67…−85 dB(A); anchored ones about −45 dB(A), which is the anchor (before ADR 0004's amendment 1: last section) |
 | Mutation check of the new laws | 21 mutants (19 of the core, 2 of the editor) and 7 repaired older ones: all killed; one first survived and exposed a gap (a note in its release was not tested for pulses), now closed |
 | Cost ([bench.md](bench.md)) | every motion control at full depth: tick p50 0.565 ms against 0.449 ms, p99 0.98 ms, 0 blocks over the deadline |
 
 `cargo run --release -p morphogenesis-core --example motion` prints the acceptance measure for the factory set or
 for patches of your own.
+
+## After the second listening: Colony amended (ADR 0004, amendment 1), measured on 2026-12-30
+
+The owner listened to one-minute held notes of the second preset set and reported several inaudible ones: the six
+Colony presets (three at −70 to −93 dBFS, three a steady anchor sine). The owner then approved the two changes of
+ADR 0004's first amendment: the output scale `1/2` and the re-excitation along each resonator's own phase. Nothing
+else of the engine changed; Scan and Spectrum render the same bytes as before.
+
+| What | Result |
+|---|---|
+| The law (`mor03_sonification`, now 28 tests) | against a reference that keeps a modulus and an angle and never forms the complex number: after the 96 samples of an excitation and 500 free ones, at 27.5, 55, 440 and 3520 Hz and four decays, every resonator within 1e-9; without decay the modulus gains exactly the stated total at 20, 250, 500, 1000, 5000 and 15 000 Hz (1e-12); the phase is the free rotation's; a tile that did not move leaves its resonator bit for bit |
+| An empty resonator | from exactly zero and from below `1e-30` it is excited on the real axis; from `1e-29` along its own phase; an empty tile stays exactly empty; no subnormal number |
+| Unit disc | three trials with every tile full and every excitation at its cap, nine random ones, 60 ticks each: the modulus checked on every sample, never above 1, reaching more than 0.9; one voice's output never above 4 |
+| Colony output | pans and the `/2`: sixteen full resonators in phase give 4 per channel; one tile on its column's side; the mask and the empty tile as before |
+| A held note on a changing field (`a_held_colony_note_is_fed_by_a_changing_field`) | default patch, quarter-second ring, keys 33, 57 and 93 held six seconds: the last half second is 9 to 12 % of the first (an unfed strike would be `2e-9` of it), the same for the three keys within 4 % |
+| A steady field | unchanged test: one strike, `1/e` per decay time, nothing later |
+| The three engines from one field (`mor04`) | Colony −32.4 dBFS, −31.7 dB(A) (was −45.6, −45.0); Scan −19.4, Spectrum −21.1 as before |
+| The six Colony presets, one key held 60 s (`mor11_factory`, now 9 tests) | −30.6 to −35.4 dB(A), quietest half second −38.5 to −42.3; flux at two seconds 0.11 to 0.78; the twelve others −29.1 to −38.2. **All eighteen pass one test with the same floors** |
+| Near-duplicates after loudness matching | closest pair of the eighteen 0.239 (Bioluminescence and Cellular Mist); closest pair with a Colony preset 0.280 (Spore Bells and Glass Germination) |
+| Colony strikes from the field alone | 0.14, 0.14, 0.14, 0.16, 0.07, 0.20 on the new field and 0.05, 0.04, 0.14, 0.06, 0.21, 0.37 three notes later, for Spore Bells, Metallic Habitat, Insectoid Cavern, Glass Germination, Crumbling Shell and Symbiotic Pulse; every Colony preset has Anchor 0 by test |
+| Every preset, first and third note, two keys | above −45 dB(A) and peak above 0.02 in all three engines now (the exception for Colony is gone); single-note peak below 0.85, no protection frame, no fault |
+| The `chord` and `repeat` fixtures (`cargo xtask render`) | Colony presets peak at 0.37 to 0.61 and 0.14 to 0.40; no protection frame, no fault |
+| The held files (`artifacts/held/`, A3, RMS from second 10 to 45) | Colony −31.5 to −36.5 dBFS (before: −70.4, −86.5, −92.9 and three anchor sines at −30.6 to −36.6); the others −25.7 to −35.4, unchanged |
+
+What a measurement cannot say: whether the six sound good, or different enough. That is the owner's listening.
+

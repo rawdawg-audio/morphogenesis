@@ -139,11 +139,9 @@ fn every_preset_is_bounded_faultless_and_audible() {
             );
             // Audible: a strike of at least −34 dBFS peak once the field has developed.
             assert!(third_peak > 0.02, "{} key {key}: third note peaks at {third_peak}\n{report}", p.name);
-            if p.mode() != Mode::Colony {
-                // Sustained engines: a steady level, at once.
-                assert!(third.a_weighted_db > -45.0 && first.a_weighted_db > -45.0, "{} key {key}\n{report}", p.name);
-                assert!(first_peak > 0.02, "{} key {key}: the first note peaks at {first_peak}\n{report}", p.name);
-            }
+            // In every engine: an audible level at once, on the new field too.
+            assert!(third.a_weighted_db > -45.0 && first.a_weighted_db > -45.0, "{} key {key}\n{report}", p.name);
+            assert!(first_peak > 0.02, "{} key {key}: the first note peaks at {first_peak}\n{report}", p.name);
         }
         // The field alone (Anchor forced to 0), on A3.
         let (field_first, field_third) = (window(&r.field_alone, 0.0, 2.5).peak(), window(&r.field_alone, 8.0, 10.5).peak());
@@ -159,12 +157,14 @@ fn every_preset_is_bounded_faultless_and_audible() {
     println!("{report}");
 }
 
-/// Recorded, not hidden: on a freshly seeded field a Colony strike is
-/// faint, because there is little product to strike on yet (ADR 0004). The
-/// same key a few seconds later is at least four times stronger.
+/// Colony's strike, from the field alone (ADR 0004, amendment 1, applied):
+/// audible on the freshly seeded field and on the field three notes later,
+/// in every Colony preset. No Colony preset leans on the pitch anchor:
+/// the owner heard the anchored ones of the earlier set as a bare sine.
 #[test]
-fn colony_presets_are_faint_on_a_new_field_and_this_is_measured() {
+fn colony_presets_strike_audibly_from_the_field_alone() {
     for (p, r) in FACTORY.iter().zip(rendered().iter()).filter(|(p, _)| p.mode() == Mode::Colony) {
+        assert_eq!(p.values().get(P::Anchor), 0.0, "{}: a Colony preset is the field", p.name);
         let audio = &r.field_alone;
         let (first, later) = (window(audio, 0.0, 2.5).peak(), window(audio, 8.0, 10.5).peak());
         println!(
@@ -175,8 +175,8 @@ fn colony_presets_are_faint_on_a_new_field_and_this_is_measured() {
             later,
             db(later as f64)
         );
-        assert!(later > 4.0 * first, "{}: {first} then {later}", p.name);
-        assert!(first > 0.0, "{}: faint, not absent", p.name);
+        // −30 dBFS; the earlier set's first strikes were at −38 to −41.
+        assert!(first > 0.03 && later > 0.03, "{}: {first} then {later}", p.name);
     }
 }
 
@@ -304,18 +304,19 @@ fn evolution_row(name: &str, m: &mor_core::analysis::Evolution) -> String {
 /// The acceptance measure the owner asked for after the first listening
 /// (ADR 0006): a note held for 60 seconds changes its harmonic
 /// distribution, moves its spectral centroid and shows spectral flux, in
-/// every Scan and Spectrum preset, and does not die away. The floors are
-/// what separates this set from the first one, which the owner heard as
-/// static: eight of its twelve Scan and Spectrum presets were below 0.10 at
-/// two seconds (four of them below 0.03).
+/// every preset, and does not die away. The floors are what separates this
+/// set from the first one, which the owner heard as static: eight of its
+/// twelve Scan and Spectrum presets were below 0.10 at two seconds (four of
+/// them below 0.03), and of its six Colony presets three were silent on a
+/// held note and three were their anchor's sine (ADR 0004, amendment 1).
 #[test]
-fn a_held_note_keeps_evolving_in_every_scan_and_spectrum_preset() {
+fn a_held_note_keeps_evolving_in_every_preset() {
     let mut report = String::new();
     for (p, m) in FACTORY.iter().zip(held().iter()) {
         report += &evolution_row(p.name, m);
     }
     println!("{report}");
-    for (p, m) in FACTORY.iter().zip(held().iter()).filter(|(p, _)| p.mode() != Mode::Colony) {
+    for (p, m) in FACTORY.iter().zip(held().iter()) {
         assert!(m.frames >= 110, "{}: {} frames", p.name, m.frames);
         // Spectral flux: half a second, two seconds and eight seconds apart.
         assert!(m.flux > 0.02 && m.flux_2s > 0.10 && m.flux_8s > 0.20, "{}: spectral flux\n{report}", p.name);
@@ -326,31 +327,15 @@ fn a_held_note_keeps_evolving_in_every_scan_and_spectrum_preset() {
         // Audible throughout: no frame more than 12 dB under the average, none inaudible.
         assert!(m.level_dba > -42.0 && m.quietest_dba > m.level_dba - 12.0, "{}: level\n{report}", p.name);
     }
-}
-
-/// Recorded, not hidden: Colony on a held note. The disturbances and the
-/// drifting chemistry move its tone as far as its re-excitation law lets
-/// them, but with the TDD's constants the field part stays far below the
-/// other engines (ADR 0004, amendment 1, the owner's decision). The three
-/// presets with a pitch anchor are mostly the anchor's sine. This pins the
-/// measured state so that a change of it is noticed.
-#[test]
-fn colony_on_a_held_note_is_measured_and_is_still_faint() {
-    let mut report = String::new();
-    let mut field_only = 0;
-    for (p, m) in FACTORY.iter().zip(held().iter()).filter(|(p, _)| p.mode() == Mode::Colony) {
-        report += &evolution_row(p.name, m);
-        if p.values().get(P::Anchor) == 0.0 {
-            field_only += 1;
-            // The field-only ones: moving, and below −60 dB(A).
-            assert!(m.flux_2s > 0.3 && m.level_dba < -60.0, "{}\n{report}", p.name);
-        } else {
-            // The anchored ones: the sine at the note, about −45 dB(A), hardly moving.
-            assert!(m.level_dba > -50.0 && m.level_dba < -40.0 && m.centroid_hz < 200.0, "{}\n{report}", p.name);
-        }
-    }
-    assert_eq!(field_only, 3);
-    println!("{report}");
+    // The three engines sit in one range of level: a Colony preset is not the quiet one any more.
+    let range = |mode: Mode| {
+        let levels: Vec<f64> = FACTORY.iter().zip(held().iter()).filter(|(p, _)| p.mode() == mode).map(|(_, m)| m.level_dba).collect();
+        (levels.iter().cloned().fold(f64::MAX, f64::min), levels.iter().cloned().fold(f64::MIN, f64::max))
+    };
+    let (scan, spectrum, colony) = (range(Mode::Scan), range(Mode::Spectrum), range(Mode::Colony));
+    println!("held level, dB(A): Scan {scan:.1?}, Spectrum {spectrum:.1?}, Colony {colony:.1?}");
+    let (low, high) = (scan.0.min(spectrum.0), scan.1.max(spectrum.1));
+    assert!(colony.0 > low - 3.0 && colony.1 < high + 3.0, "Colony {colony:?} against {low} … {high}");
 }
 
 /// No two presets are near-duplicates. The average band shape of the held

@@ -78,7 +78,8 @@ Each failure is bounded, counted and visible; none is hidden by normalization or
 * **Field interaction is global.** Notes are polyphonic; the field they disturb and read is one. A note's injection
   outlives its release, a steal and a choke.
 * **Some settings are quiet or silent.** A field that has gone flat or extinct has no Scan or Spectrum sound at
-  Anchor 0, by design; Colony on a steady field is one strike that decays.
+  Anchor 0, by design; Colony on a steady field is one strike that decays, and a held Colony note sounds only
+  while the field changes under it (ADR 0004, amendment 1).
 * **Pitch salience.** A Scan waveform may have little or no first harmonic; the note is then octave-ambiguous. The
   Anchor is the explicit reference; no detected f0 is claimed for field-only patches.
 * **Aliasing is mitigated, not removed.** Measured in `docs/verification/acceptance.md` (MOR-04); a proposed

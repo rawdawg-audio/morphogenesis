@@ -55,17 +55,21 @@ Tilt** darkens it.
 
 **Colony.** The field is divided into 4 × 4 regions. Each region has a resonator, a decaying sine. At the note-on
 every resonator is struck as hard as its region is full of product; after that it rings and fades (**Resonance
-Decay**). When a region's content changes, its resonator is struck again, gently (**Activity Excitation**).
+Decay**). Whenever a region's content changes, the level of its resonator is pulled towards how full the region is
+now (**Activity Excitation**): up when the region fills, down when it empties. Its pitch and phase are left alone.
 
-- On a field that is not changing, a Colony note is one strike that dies away, by design. On a restless field it
-  keeps being played by the chemistry.
+- On a field that is not changing, a Colony note is one strike that dies away, by design. **A held note keeps
+  sounding only while the field keeps changing under it**: with a chemistry that never settles (Feed 0.014 to
+  0.022), with the Motion drifts, or with Disturbances from the held key.
+- The top row of regions rings resonators 1 to 4, the next 5 to 8, and so on down the field. Where product is
+  decides which partials sound. In a chemistry where product dies out (Feed 0.010 to 0.014 with Kill about 0.052
+  to 0.055), the field holds only what your notes and their disturbances put there, so each key rings the partials
+  around its own place, and they change as the disturbances move outwards.
 - **Inharmonicity** stretches the sixteen resonators away from the harmonic series and lets each region's fullness
-  detune its own resonator. At 0 they are harmonics 1 to 16.
-- Colony needs product in the field. **On a freshly loaded or reseeded field the first strike is faint** (close to
-  inaudible without the Anchor); a second or two later, with a fast Evolution Rate, it is not. In a host that keeps
-  processing, the field has usually grown before you play; an offline render that starts on a note has not. Colony is also quieter overall than the other engines at the same
-  Output (about 25 dB in measurements); its presets sit at +6 dB. This is a known shortcoming recorded for the
-  owner's decision.
+  detune its own resonator. At 0 they are harmonics 1 to 16. It is the main tone control of this engine.
+- Colony needs product in the field: an empty field is silent, and a strike is as loud as the regions are full.
+- A Colony strike starts all sixteen partials in phase, so it is peakier than the other engines at the same
+  loudness; large chords reach the output ceiling sooner.
 - The regions are a coarse measure. Colony does not count or track colonies.
 
 ## The Pitch Anchor
@@ -121,7 +125,7 @@ seed and your notes move the borders):
 | 0.026 … 0.058 | 0.055 … 0.059 | stripes and labyrinths with strong contrast that settle within half a minute at the default rate |
 | 0.034 … 0.058 | 0.061 … 0.065 | sparse, sharp, still spots |
 | 0.035 | 0.060 (the default) | spots and worms that keep rearranging for some ten seconds, then slowly settle |
-| 0.03 and above | 0.053 and below | product floods the field evenly within a few seconds: silent in Scan and Spectrum, an even bell in Colony |
+| 0.03 and above | 0.053 and below | product floods the field evenly within a few seconds: silent in Scan and Spectrum; in Colony one even strike, then nothing until something moves the field |
 | low Feed with high Kill (for example 0.014 / 0.054) | | the pattern dies; the field stays empty |
 
 **Reseed** (a button next to Seed) adds 1 to the seed, as an ordinary automatable edit. To restart the field *with
@@ -192,7 +196,7 @@ Spectrum's partials never move in pitch: only their strengths change.
 |---|---|---|---|
 | **Resonance Decay** | 0.04 … 4 s | 0.7 s | Time for a resonator to fall to 37 % of its level |
 | **Inharmonicity** | 0 … 1 | 0.35 | Stretch and field-dependent detuning of the resonators |
-| **Activity Excitation** | 0 … 1 | 0.65 | How strongly a change in a region re-strikes its resonator |
+| **Activity Excitation** | 0 … 1 | 0.65 | How strongly a change in a region pulls its resonator's level towards the region's fullness. At 0 a note is its strike and nothing more |
 
 ### Stereo, anchor, output
 
@@ -268,11 +272,13 @@ partials that fade in and out one by one), Cellular Mist (soft; takes half a min
 Prismatic Colony (stereo shimmer, field only; left and right listen at right angles), Chemical Organ (for keys;
 changes gently), Crystal Lattice (a band of harmonics that slides up and down).
 
-**Colony:** Spore Bells (even bell), Metallic Habitat (inharmonic pluck, field only), Insectoid Cavern (re-struck by
-the chemistry, field only), Glass Germination (bell over a drifting chemistry), Crumbling Shell (percussion, field
-only), Symbiotic Pulse (modal drone). Held notes disturb the field in most of them. **Colony is still the quiet
-engine**: on a held note its field-only presets are far below the others and the presets with a pitch anchor are
-mostly the anchor's sine (Known limitations).
+**Colony** (all six are the field alone, Anchor 0): Spore Bells (a held key plants a spot a second on a field
+where product dies; each rings the bell partials of its region), Metallic Habitat (the same idea with full
+inharmonicity: clangs), Glass Germination (the same, almost harmonic, long ring: the tone grows outwards from the
+key's place), Insectoid Cavern (a field that never settles; sixteen partials flicker), Crumbling Shell (a dry
+crackle, eight disturbances a second; percussion on short notes), Symbiotic Pulse (a harmonic drone that swells and
+collapses with the field over half a minute). In the first three, different keys ring different partials, and what
+you played before is still in the field for a while.
 
 In every Scan and Spectrum preset a held note changes measurably within two seconds and keeps changing; the numbers
 are in `docs/adr/0006-motion.md`.
@@ -299,8 +305,11 @@ in the package says the same for copying by hand.
 
 - A project restores the recipe, not the grown field (above).
 - The field only advances while the host processes audio.
-- Colony is quiet, and faint on a new field (above). The Motion controls move its tone but not its level: on a
-  held note it stays far below Scan and Spectrum.
+- A held Colony note dies away on a field that has settled (above): that is the engine, not a fault. Its three
+  sparse presets (Spore Bells, Metallic Habitat, Glass Germination) are the quietest of the eighteen and already
+  sit at the top of the Output range.
+- Colony's average tone depends mostly on Inharmonicity; its presets differ more in how they move and in which
+  partials the field lets through. In the top two octaves the upper partials are masked and they sound more alike.
 - A new instance plays the default patch, in which every Motion control is off: a still pattern sounds still
   until you load a preset or turn Motion up.
 - Presets differ more in how they move than in their average tone: the Spectrum presets all emphasize harmonics

@@ -17,7 +17,7 @@ tone, about 0.5 a tone that turns over completely):
 | All six Spectrum presets peak in the same band | the 400 Hz band of a 110 Hz note (harmonic 4); nearest-neighbour shape distance 0.19…0.29 of a possible 1.41 |
 | The Anchor is not the cause for Scan and Spectrum, but it is the sound of three Colony presets | Anchor forced to 0: Scan/Spectrum numbers unchanged; Symbiotic Pulse −45 → −63 dB(A), Spore Bells and Glass Germination likewise |
 | The seed hardly matters to the tone | seeds 1, 2026, 40000: the same centroid and motion per preset within a few percent |
-| Four Colony presets are inaudible on a held note | −67 … −146 dB(A) after the first second (ADR 0004, amendment 1, still open) |
+| Four Colony presets are inaudible on a held note | −67 … −146 dB(A) after the first second (ADR 0004, amendment 1; applied later, on 2026-12-30) |
 
 The causes are in the design, not in the preset values: a pattern has one characteristic wavelength, so a radial
 spectrum of any pattern is one bump at harmonic 4…7; a settled pattern read at a fixed place is a fixed
@@ -153,8 +153,9 @@ refused at admission as before.
 - Motion is a sum of fixed sines: quasi-periodic and deterministic, not random and not synchronised to anything.
 - The readouts change on the 60 Hz tick and are ramped; a fast, deep motion is heard as a 60 Hz staircase
   smoothed by the ramp, measured in `mor13_motion`.
-- Colony gains nothing of its own here. It profits from drift and disturbances only as far as its
-  re-excitation law lets it (ADR 0004, amendment 1c, the owner's decision).
+- Colony gains nothing of its own here. It profits from drift and disturbances as far as its
+  re-excitation law lets it; that law was amended afterwards (ADR 0004, amendment 1, applied 2026-12-30), and
+  since then drift and disturbances are what keeps a held Colony note sounding on a field that would settle.
 - The directional reading has the angular resolution of a 64×64 transform: about 14° at shell 4.
 
 ## Verification
@@ -195,7 +196,8 @@ the average. Eight of the twelve were below the first floor before.
 
 **What did not improve.** (1) Colony: disturbances and drift move its tone (flux 2 s 0.37…1.09 for the
 field-only presets) but its field part stays at −67…−85 dB(A) on a held note; the three presets with a pitch
-anchor are the anchor's sine. This is ADR 0004's amendment 1, still the owner's decision. (2) The *average*
+anchor are the anchor's sine. This was ADR 0004's amendment 1; the owner approved it after hearing those
+presets, and the six were rebuilt (the numbers are in that ADR). (2) The *average*
 tone of two presets is about as close as before: nearest-neighbour distances 0.22…0.46 (were 0.21…0.47).
 What separates the presets now is how they move, not their time-averaged spectrum; the Spectrum presets still
 sit between harmonics 3 and 7 of the note because a pattern has one wavelength. (3) A new instance still
@@ -212,5 +214,5 @@ These are measurements. Nobody has heard the new set.
 | Directional spectrum | done |
 | Two probes | done (Scan only) |
 | Editor, adapters, state version 2 | done: the 13 controls, the overlay of the moved path and of the second probe from the published frame; both adapters are generic over the schema |
-| 60-second acceptance test, retuned presets | done (`mor11_factory`); Colony recorded as still faint |
+| 60-second acceptance test, retuned presets | done (`mor11_factory`); since ADR 0004's amendment 1 all eighteen presets pass the same floors |
 | FitzHugh–Nagumo and Brusselator investigation (ADR 0007) | done: `cargo xtask models`, `docs/verification/models.md`; nothing adopted |

@@ -643,7 +643,7 @@ pub static DESCRIPTORS: [ParamDesc; PARAM_COUNT] = [
         40.0,
         G::Colony,
         3,
-        "Colony only: how strongly a change of a region's activity re-strikes its resonator. At 0 a note rings once at its start and decays.",
+        "Colony only: how strongly a change of a region's activity pulls its resonator's level towards how full the region is. At 0 a note rings once at its start and decays.",
     ),
     p(
         P::Attack,

@@ -658,7 +658,7 @@ fn a_free_resonator_rotates_at_its_frequency_and_decays_at_its_rate() {
 }
 
 #[test]
-fn excitation_pulls_a_resonator_towards_its_tile_by_the_stated_total() {
+fn excitation_moves_a_resonators_modulus_towards_its_tile_by_the_stated_total() {
     assert_eq!(colony::excite_samples(48_000.0), 96);
     assert_eq!(colony::excite_samples(44_100.0), 89, "2 ms rounded up");
     assert_eq!(colony::excite_samples(192_000.0), 384);
@@ -673,10 +673,10 @@ fn excitation_pulls_a_resonator_towards_its_tile_by_the_stated_total() {
             assert_eq!(e, 0.0, "no change, exactly no excitation");
         }
     }
-    // Through the resonator, with no rotation (x = 0) and no decay, the pull is exactly that total.
-    let mut r = Resonators::default();
-    r.strike(&[0.2; TILES]);
-    r.im = [0.1; TILES];
+    // Through the resonator, with no rotation (x = 0) and no decay: the modulus moves by exactly
+    // that total towards the tile's activity, up or down, and the phase stays where it was.
+    let mut r = Resonators { re: [0.2; TILES], im: [0.1; TILES] };
+    let (start, angle) = (0.05f64.sqrt(), 0.1f64.atan2(0.2));
     let target: [f64; TILES] = std::array::from_fn(|i| i as f64 / 16.0);
     let steps: [f64; TILES] = std::array::from_fn(|i| colony::excite_step(1.0, 0.003 * i as f64, 96));
     let f = ColonyFrame { ratios: [1.0; TILES], rho: 1.0, excite: Some(steps), target, pans: colony::column_pans(0.0) };
@@ -685,13 +685,108 @@ fn excitation_pulls_a_resonator_towards_its_tile_by_the_stated_total() {
     }
     for i in 0..TILES {
         let total = (4.0 * 0.003 * i as f64).min(0.2);
-        assert!((r.re[i] - (0.2 + total * (target[i] - 0.2))).abs() < 1e-12, "resonator {i}");
-        assert!((r.im[i] - 0.1 * (1.0 - total)).abs() < 1e-12);
+        let modulus = start + total * (target[i] - start);
+        assert!((r.re[i] - modulus * angle.cos()).abs() < 1e-12 && (r.im[i] - modulus * angle.sin()).abs() < 1e-12, "resonator {i}");
+    }
+    assert!(target[1] < start && target[15] > start, "tiles below and above the resonators' level were both covered");
+    // No change in a tile: its resonator is left alone, bit for bit.
+    assert_eq!((r.re[0], r.im[0]), (0.2, 0.1));
+}
+
+/// The point of the amendment: the excitation follows the resonator round.
+/// Whatever its frequency, 2 ms of excitation move the modulus by the stated
+/// total, and the phase is the free rotation's. (Pulled towards the real
+/// axis instead, every mode that turns more than about once in 2 ms would
+/// receive next to nothing: the test's modes turn up to 31 times.)
+#[test]
+fn excitation_feeds_every_partial_alike_and_never_moves_a_phase() {
+    let fs = 48_000.0;
+    let len = colony::excite_samples(fs);
+    let mut rng = Lcg(77);
+    for (seconds, hz) in [(4.0, 27.5), (0.04, 440.0), (0.7, 3520.0), (2.0, 55.0)] {
+        let rho = colony::decay_factor(seconds, fs);
+        let x = hz / fs;
+        let ratios = colony::ratios(&colony::stretch(0.5), 0.5, &[0.4; TILES]);
+        let target: [f64; TILES] = std::array::from_fn(|_| rng.unit());
+        let steps: [f64; TILES] = std::array::from_fn(|_| colony::excite_step(1.0, 0.06 * rng.unit(), len));
+        let mut r = Resonators { re: std::array::from_fn(|_| 0.6 * rng.unit() - 0.3), im: std::array::from_fn(|_| 0.6 * rng.unit() - 0.3) };
+        // The reference keeps a modulus and an angle, and never forms the complex number.
+        let mut modulus: [f64; TILES] = std::array::from_fn(|i| r.re[i].hypot(r.im[i]));
+        let mut turns: [f64; TILES] = std::array::from_fn(|i| r.im[i].atan2(r.re[i]) / (2.0 * PI));
+        let f = ColonyFrame { ratios, rho, excite: Some(steps), target, pans: colony::column_pans(0.0) };
+        for _ in 0..len {
+            r.tick(x, &f);
+            for i in 0..TILES {
+                modulus[i] = (1.0 - steps[i]) * rho * modulus[i] + steps[i] * target[i];
+                turns[i] += x * ratios[i];
+            }
+        }
+        let free = frame(ratios, rho, 0.0);
+        for _ in 0..500 {
+            r.tick(x, &free);
+            for i in 0..TILES {
+                modulus[i] *= rho;
+                turns[i] += x * ratios[i];
+            }
+        }
+        for i in 0..TILES {
+            let angle = 2.0 * PI * turns[i].fract();
+            let want = (modulus[i] * angle.cos(), modulus[i] * angle.sin());
+            assert!(
+                (r.re[i] - want.0).abs() < 1e-9 && (r.im[i] - want.1).abs() < 1e-9,
+                "{hz} Hz, resonator {i}: {:?} vs {want:?}",
+                (r.re[i], r.im[i])
+            );
+        }
+        assert!(x * ratios[15] * len as f64 > 1.0 || hz < 100.0, "the top mode turned more than once during the excitation");
+    }
+    // Without decay the gain of every mode is the stated total, at any frequency.
+    for hz in [20.0, 250.0, 500.0, 1000.0, 5000.0, 15_000.0] {
+        let mut r = Resonators { re: [0.0; TILES], im: [-0.25; TILES] };
+        let step = colony::excite_step(1.0, 0.05, len); // the cap: E = 0.2
+        let f = ColonyFrame {
+            ratios: [1.0; TILES],
+            rho: 1.0,
+            excite: Some([step; TILES]),
+            target: [0.75; TILES],
+            pans: colony::column_pans(0.0),
+        };
+        for _ in 0..len {
+            r.tick(hz / fs, &f);
+        }
+        let modulus = r.re[5].hypot(r.im[5]);
+        assert!((modulus - (0.25 + 0.2 * (0.75 - 0.25))).abs() < 1e-12, "{hz} Hz: {modulus}");
     }
 }
 
-/// Both updates are contractions towards a value in [0, 1]: the modulus
-/// never passes 1, whatever the field, the note and the decay do.
+/// A resonator with nothing in it has no phase to follow: it starts on the
+/// real axis, as a strike does. One that only has an empty tile stays empty.
+#[test]
+fn excitation_restarts_an_empty_resonator_on_the_real_axis() {
+    let len = 96;
+    let step = colony::excite_step(1.0, 0.02, len); // E = 0.08
+    let mut target = [0.5; TILES];
+    target[9] = 0.0;
+    let f = ColonyFrame { ratios: [1.0; TILES], rho: 1.0, excite: Some([step; TILES]), target, pans: colony::column_pans(0.0) };
+    let mut r = Resonators::default();
+    r.im[3] = -1e-31; // below the floor: not a phase
+    r.im[4] = 1e-29; // above it: a phase, a quarter turn
+    r.tick(0.0, &f);
+    assert_eq!((r.re[0], r.im[0]), (step * 0.5, 0.0), "from exactly zero");
+    assert!(r.re[3] == step * 0.5 && r.im[3].abs() < 1e-31, "from below the floor: {:?}", (r.re[3], r.im[3]));
+    assert!(r.re[4] == 0.0 && (r.im[4] - step * 0.5).abs() < 1e-28, "from just above it, along its own phase: {:?}", (r.re[4], r.im[4]));
+    assert_eq!((r.re[9], r.im[9]), (0.0, 0.0), "an empty tile");
+    for _ in 1..len {
+        r.tick(0.0, &f);
+    }
+    assert!((r.re[0] - 0.08 * 0.5).abs() < 1e-12 && r.im[0] == 0.0);
+    assert!(r.re.iter().chain(r.im.iter()).all(|x| x.is_finite() && !x.is_subnormal()));
+}
+
+/// The modulus is rotated (kept), damped (shrunk) and pulled towards an
+/// activity in [0, 1] along its own direction (a convex combination): it
+/// never passes 1, whatever the field, the note and the decay do. The
+/// output of one voice is then at most 16·½·½ = 4 per channel.
 #[test]
 fn resonators_stay_inside_the_unit_disc() {
     let mut rng = Lcg(21);
@@ -704,8 +799,9 @@ fn resonators_stay_inside_the_unit_disc() {
         let len = colony::excite_samples(fs);
         for tick in 0..60 {
             let inharm = rng.unit();
-            let a: [f64; TILES] = std::array::from_fn(|_| rng.unit());
-            let steps: [f64; TILES] = std::array::from_fn(|_| colony::excite_step(1.0, rng.unit(), len));
+            // The hardest case in the first trials: every tile full and every excitation at its cap.
+            let a: [f64; TILES] = std::array::from_fn(|_| if trial < 3 { 1.0 } else { rng.unit() });
+            let steps: [f64; TILES] = std::array::from_fn(|_| colony::excite_step(1.0, if trial < 3 { 1.0 } else { rng.unit() }, len));
             let ratios = colony::ratios(&colony::stretch(inharm), inharm, &a);
             let x = (20.0 + 14_000.0 * rng.unit()) / fs;
             for n in 0..(fs as usize / 60) {
@@ -717,17 +813,18 @@ fn resonators_stay_inside_the_unit_disc() {
                     pans: colony::column_pans(rng.unit()),
                 };
                 let (l, rr) = r.tick(x, &f);
-                assert!(l.abs() <= 1.0 + 1e-12 && rr.abs() <= 1.0 + 1e-12, "trial {trial} tick {tick}: output {l} {rr}");
+                assert!(l.abs() <= 4.0 + 1e-12 && rr.abs() <= 4.0 + 1e-12, "trial {trial} tick {tick}: output {l} {rr}");
+                assert!(r.max_modulus() <= 1.0 + 1e-12, "trial {trial} tick {tick} sample {n}: {}", r.max_modulus());
             }
             worst = worst.max(r.max_modulus());
         }
     }
     assert!(worst <= 1.0 + 1e-12, "{worst}");
-    assert!(worst > 0.5, "the bound was approached: {worst}");
+    assert!(worst > 0.9, "the bound was approached: {worst}");
 }
 
 #[test]
-fn colony_output_is_masked_panned_and_scaled_by_an_eighth() {
+fn colony_output_is_masked_panned_and_scaled_by_a_half() {
     // All sixteen at 1, in phase, well below the mask: the left and right sums at each width.
     for width in [0.0, 0.5, 1.0] {
         let mut r = Resonators::default();
@@ -737,11 +834,11 @@ fn colony_output_is_masked_panned_and_scaled_by_an_eighth() {
         let (mut wl, mut wr) = (0.0, 0.0);
         for column in 0..4 {
             let p = ((column as f64 + 0.5) / 4.0 * 2.0 - 1.0) * width;
-            wl += 4.0 * (1.0 - p) / 2.0 / 8.0;
-            wr += 4.0 * (1.0 + p) / 2.0 / 8.0;
+            wl += 4.0 * (1.0 - p) / 2.0 / 2.0;
+            wr += 4.0 * (1.0 + p) / 2.0 / 2.0;
         }
-        assert!((l - wl).abs() < 1e-15 && (rr - wr).abs() < 1e-15, "width {width}: {l} {rr}");
-        assert!((l - 1.0).abs() < 1e-15 && (rr - 1.0).abs() < 1e-15, "the symmetric sum is the full scale of 1");
+        assert!((l - wl).abs() < 1e-14 && (rr - wr).abs() < 1e-14, "width {width}: {l} {rr}");
+        assert!((l - 4.0).abs() < 1e-14 && (rr - 4.0).abs() < 1e-14, "the symmetric sum of sixteen full resonators is 4");
     }
     // One tile: it is heard on the side of its column, and Width 0 is exact dual mono.
     for tile in 0..TILES {
@@ -751,7 +848,7 @@ fn colony_output_is_masked_panned_and_scaled_by_an_eighth() {
         r.strike(&a);
         let (l, rr) = r.tick(1e-4, &frame([1.0; TILES], 1.0, 1.0));
         let p = ((tile % 4) as f64 + 0.5) / 4.0 * 2.0 - 1.0;
-        assert!((l - 0.8 * (1.0 - p) / 16.0).abs() < 1e-15 && (rr - 0.8 * (1.0 + p) / 16.0).abs() < 1e-15, "tile {tile}");
+        assert!((l - 0.8 * (1.0 - p) / 4.0).abs() < 1e-15 && (rr - 0.8 * (1.0 + p) / 4.0).abs() < 1e-15, "tile {tile}");
         let mut r = Resonators::default();
         r.strike(&a);
         let (l, rr) = r.tick(1e-4, &frame([1.0; TILES], 1.0, 0.0));
@@ -765,8 +862,8 @@ fn colony_output_is_masked_panned_and_scaled_by_an_eighth() {
     ratios[7] = 14.0; // 0.42: inside the taper
     let x = 0.03;
     let (l, _) = r.tick(x, &frame(ratios, 0.999, 0.0));
-    let want = (14.0 + nyquist_mask(0.42)) * 0.5 / 8.0;
-    assert!((l - want).abs() < 1e-15, "{l} vs {want}");
+    let want = (14.0 + nyquist_mask(0.42)) * 0.5 / 2.0;
+    assert!((l - want).abs() < 1e-14, "{l} vs {want}");
     assert!(r.re[3] != 1.0 && (r.re[3] * r.re[3] + r.im[3] * r.im[3]).sqrt() <= 1.0, "the masked mode still rotates and decays");
     // An empty tile never sounds, with or without excitation towards its (zero) activity.
     let mut a = [0.5; TILES];
@@ -941,6 +1038,45 @@ fn colony_on_a_steady_field_is_one_strike_that_decays() {
     let want = (-(57_000.0 - 2400.0) / (decay * FS)).exp();
     assert!((late / want - 1.0).abs() < 0.05, "after 4.5 decay times: {late} vs {want}");
     assert_eq!(audio.l, audio.r, "Width 0");
+}
+
+/// The other half: while the field keeps changing, a held Colony note is fed
+/// by it and does not die after its strike, in every register. Key 93 is
+/// 1760 Hz: each of its modes turns at least three and a half times during
+/// the 2 ms of an excitation.
+#[test]
+fn a_held_colony_note_is_fed_by_a_changing_field() {
+    let decay = 0.25;
+    let values = ParamValues::default()
+        .with(P::Mode, 2.0)
+        .with(P::Anchor, 0.0)
+        .with(P::ColonyDecay, decay)
+        .with(P::ColonyExcite, 1.0)
+        .with(P::ColonyInharm, 0.0)
+        .with(P::Evolution, 240.0)
+        .with(P::Attack, 2.0)
+        .with(P::Sustain, 1.0)
+        .with(P::Width, 0.0);
+    let mut lates = Vec::new();
+    for key in [33u8, 57, 93] {
+        let mut e = Engine::new(PrepareSpec { sample_rate: FS, max_block: 1024 }, &values).unwrap();
+        let mut t = Timeline::new();
+        let frames = 6 * 48_000;
+        t.note(0, frames as u64, 0, key, 1.0);
+        let (audio, _) = render_into(&mut e, &mut t, frames, &[256]);
+        let level = |from: usize| (audio.l[from..from + 24_000].iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / 24_000.0).sqrt();
+        let (strike, late) = (level(0), level(frames - 24_000));
+        assert!(e.readouts().measured().tile_delta.iter().any(|d| *d > 0.0), "the field is still changing at the end");
+        // Left alone the strike would be 20 decay times down by then: nothing.
+        let unfed = (-5.0 / decay).exp();
+        println!("key {key}: first half second {strike:.5}, last half second {late:.5} (unfed: {:.1e} of the strike)", unfed);
+        assert!(late > 0.05 * strike && late > 1e7 * unfed * strike, "key {key}: {late} after {strike}");
+        assert!(audio.peak() < 0.99);
+        lates.push(late);
+    }
+    // The same field feeds the three registers alike (measured: within 4 %).
+    let (low, high) = (lates.iter().cloned().fold(f64::MAX, f64::min), lates.iter().cloned().fold(0.0, f64::max));
+    assert!(high < 1.25 * low, "{lates:?}");
 }
 
 /// Anchor 1 is the sine alone, on any field and in any engine.

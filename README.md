@@ -30,7 +30,7 @@ after any instrument. None needs another.
   size, is the note's harmonic spectrum (45 harmonics). It measures how much structure there is
   at each size, not where it is.
 - **Colony.** Sixteen regions of the field each ring a damped resonator: struck at the note-on
-  as hard as the region is full, and again whenever the region changes. A coarse regional
+  as hard as the region is full, and fed for as long as the region keeps changing. A coarse regional
   measure and a reduced modal model, not colony detection and not an acoustic simulation.
 
 The **Pitch Anchor** blends in a plain sine at the note's pitch. It is the only source that does

@@ -69,8 +69,9 @@ in `PROGRESS.md` and `docs/verification/README.md`, from runs that actually happ
 * **Invariants.** Spectrum amplitudes come from measured shell power only (Parseval holds); Colony states are bounded
   contractions towards measured activities; the three engines read the same field; Engine is latched per note.
 * **Failure model.** As slice 3.
-* **Accepted limitations.** Spectrum forgets arrangement; Colony is a coarse proxy, one strike on a steady field, and
-  much quieter than the others with the TDD's constants (ADR 0004, proposed amendment).
+* **Accepted limitations.** Spectrum forgets arrangement; Colony is a coarse proxy and one strike on a steady field.
+  (It was also much quieter than the others with the TDD's constants; the owner amended its output scale and its
+  re-excitation on 2026-12-30, ADR 0004 amendment 1.)
 * **Verification.** `mor03_sonification` (direct 2-D DFT of every bin, Parseval, plane waves, quarter turn, phases,
   tiles, ratios, decay, excitation, the unit-disc bound, uniform-field silence); `mor04_audio` (ratios and decay on a
   real field, exact dual mono, distances between the engines).

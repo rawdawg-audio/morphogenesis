@@ -1,5 +1,5 @@
-//! Colony (TDD §5.4): sixteen regions of the field ring sixteen damped
-//! complex resonators.
+//! Colony (TDD §5.4, with the two changes of ADR 0004's first amendment):
+//! sixteen regions of the field ring sixteen damped complex resonators.
 //!
 //! The field is cut into 4×4 tiles of 16×16 cells, row-major. The activity
 //! of tile `i` is `a_i = mean(v/(v + ¼))` over its cells, a number in
@@ -12,12 +12,23 @@
 //!                    ratio_0 = 1
 //!                    ratio_i = (i+1)·√(1 + I·(i+1)²/256)·(1 + 0.2·I·(2a_i − 1))
 //! after a tick, for L = ⌈2 ms·f_s⌉ samples, when a tile's activity moved by d_i:
-//!                    z_i ← (1 − e_i)·z_i + e_i·a_i
+//!                    z_i ← (1 − e_i)·z_i + e_i·a_i·z_i/|z_i|
 //!                    e_i = 1 − (1 − E_i)^(1/L),  E_i = clamp(4·excite·d_i, 0, 0.2)
 //! ```
 //!
-//! Both updates are contractions towards a value in `[0, 1]`, so `|z_i| ≤ 1`.
-//! The output is `Σ Re(z_i)·mask(f_i/f_s)·pan_i / 8`.
+//! The re-excitation acts along the resonator's own phase (the amendment;
+//! the TDD pulled towards the real axis, which cancels over 2 ms for every
+//! mode that turns more than about once in that time, so that a held note
+//! was not fed by the field at all above 500 Hz). It leaves the phase alone
+//! and moves the modulus: `|z_i| ← (1 − e_i)·|z_i| + e_i·a_i`, a convex
+//! combination of the modulus and an activity in `[0, 1)`. Rotation keeps
+//! the modulus and `ρ < 1` shrinks it, so `|z_i| ≤ 1` for ever. A resonator
+//! below the floor has no phase to keep: it restarts on the real axis, as a
+//! strike does (`|z| ≤ (1 − e)·|z| + e·a` there by the triangle inequality).
+//!
+//! The output is `Σ Re(z_i)·mask(f_i/f_s)·pan_i / 2` (the amendment; the
+//! TDD divided by 8). All sixteen at modulus 1 and in phase would be 4 per
+//! channel before the voice gain; the engine's ceiling bounds the sum.
 //!
 //! This is a coarse regional proxy and a reduced modal model. It does not
 //! count colonies, track connected components, or simulate an acoustic body.
@@ -39,10 +50,11 @@ pub const EXCITE_MS: f64 = 2.0;
 pub const EXCITE_MAX: f64 = 0.2;
 /// Activity change that gives the full excitation at Activity Excitation 1: `0.2/4`.
 pub const EXCITE_GAIN: f64 = 4.0;
-/// Fixed output scale of the sixteen resonators.
-pub const OUTPUT_SCALE: f64 = 1.0 / 8.0;
+/// Fixed output scale of the sixteen resonators (ADR 0004, amendment 1; the TDD's was `1/8`).
+pub const OUTPUT_SCALE: f64 = 1.0 / 2.0;
 /// A resonator below this modulus squared is set to exactly zero on a tick
-/// (it would otherwise decay into subnormal numbers).
+/// (it would otherwise decay into subnormal numbers), and has no phase for
+/// the re-excitation to follow.
 pub const FLOOR_SQ: f64 = 1.0e-60;
 
 /// The saturating activity of one cell.
@@ -167,7 +179,8 @@ impl Resonators {
     }
 
     /// One sample for a note at `x = f/f_s`: the stereo output of the
-    /// current states, then their rotation, decay and re-excitation.
+    /// current states, then their rotation, decay and re-excitation
+    /// (along each resonator's own phase, see the module's notes).
     #[inline(always)]
     pub fn tick(&mut self, x: f64, f: &ColonyFrame) -> (f64, f64) {
         let mut columns = [0.0f64; TILE_AXIS];
@@ -181,8 +194,18 @@ impl Resonators {
         }
         if let Some(e) = &f.excite {
             for i in 0..TILES {
-                self.re[i] = (1.0 - e[i]) * self.re[i] + e[i] * f.target[i];
-                self.im[i] *= 1.0 - e[i];
+                let (re, im) = (self.re[i], self.im[i]);
+                let squared = re * re + im * im;
+                if squared >= FLOOR_SQ {
+                    // Along its own phase: the modulus moves towards the activity.
+                    let k = (1.0 - e[i]) + e[i] * f.target[i] / squared.sqrt();
+                    self.re[i] = k * re;
+                    self.im[i] = k * im;
+                } else {
+                    // Nothing to follow: it starts on the real axis, as a strike does.
+                    self.re[i] = (1.0 - e[i]) * re + e[i] * f.target[i];
+                    self.im[i] = (1.0 - e[i]) * im;
+                }
             }
         }
         let (mut l, mut r) = (0.0, 0.0);

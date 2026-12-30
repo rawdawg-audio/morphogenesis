@@ -1028,7 +1028,7 @@ impl EditorUi {
                     resp.clone().on_hover_text_at_pointer(text);
                 }
                 ui.label(small(COLONY_NOTE)).on_hover_text(
-                    "The field in 4 × 4 regions, laid out as in the picture of the field. a: mean saturated product in the region (green bar). Δ: how far it moved on the last tick (white bar), which is what re-strikes the region's resonator. ×: that resonator's frequency as a multiple of the note, for the Inharmonicity set now.",
+                    "The field in 4 × 4 regions, laid out as in the picture of the field. a: mean saturated product in the region (green bar). Δ: how far it moved on the last tick (white bar), which is what feeds the region's resonator: its level is pulled towards a. ×: that resonator's frequency as a multiple of the note, for the Inharmonicity set now.",
                 );
             }
         }
