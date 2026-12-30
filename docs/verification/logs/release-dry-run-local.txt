@@ -1,0 +1,269 @@
+# Release dry run: LOCAL REPLAY, not the workflow
+
+This is a replay on the development machine of the steps .github/workflows/release.yml runs for a
+manual dispatch with bump=patch and dry_run=true, in a disposable clone. It is NOT a run of the
+workflow: GitHub's runners, the Windows job, the check for a green CI run on the commit (GitHub API)
+and the publish job were not exercised. No tag was created, nothing was pushed or published.
+
+date: 2026-12-30T10:58:34Z
+build directory: CARGO_TARGET_DIR=/home/leonardo/GitHub/morphogenesis/target-pkg (the clone has no target/ of its own except what archive.sh writes), CARGO_NET_OFFLINE=true
+
+$ git clone --quiet --no-hardlinks /home/leonardo/GitHub/morphogenesis morphogenesis && cd morphogenesis && git rev-parse HEAD && git status --short | wc -l
+e72305e566417ff7b76ad4a7442a2e44f75928a3
+0
+[exit status 0]
+
+$ EVENT_NAME=workflow_dispatch INPUT_BUMP=patch INPUT_DRY_RUN=true SHA=$(git rev-parse HEAD) GITHUB_OUTPUT=/tmp/claude-1000/-home-leonardo-GitHub-morphogenesis/19a9db1d-66f5-472c-b199-3ab6660d3de7/scratchpad/release-replay/out.txt bash scripts/release/resolve_version.sh && cat /tmp/claude-1000/-home-leonardo-GitHub-morphogenesis/19a9db1d-66f5-472c-b199-3ab6660d3de7/scratchpad/release-replay/out.txt
+Base 0.1.0, bump patch -> 0.1.1; building e72305e566417ff7b76ad4a7442a2e44f75928a3 (dry run: true).
+tag=v0.1.1
+version=0.1.1
+ref=e72305e566417ff7b76ad4a7442a2e44f75928a3
+sha=e72305e566417ff7b76ad4a7442a2e44f75928a3
+prerelease=false
+dry_run=true
+[exit status 0]
+
+$ echo '[]' | python3 scripts/release/check_ci.py --sha $(git rev-parse HEAD); echo "exit status $? of check_ci.py with no CI run for this commit: a real release stops here until CI is green on the commit"
+::error::no CI run for e72305e566417ff7b76ad4a7442a2e44f75928a3. Push the commit (or wait for its CI run) and release once CI is green.
+exit status 1 of check_ci.py with no CI run for this commit: a real release stops here until CI is green on the commit
+[exit status 0]
+
+$ cp Cargo.lock /tmp/claude-1000/-home-leonardo-GitHub-morphogenesis/19a9db1d-66f5-472c-b199-3ab6660d3de7/scratchpad/release-replay/Cargo.lock.before && bash scripts/release/stamp_version.sh 0.1.1 && git diff --stat -- Cargo.toml Cargo.lock
+     Locking 5 packages to highest compatible versions
+    Updating morphogenesis-clap v0.1.0 (/tmp/claude-1000/-home-leonardo-GitHub-morphogenesis/19a9db1d-66f5-472c-b199-3ab6660d3de7/scratchpad/release-replay/morphogenesis/crates/clap) -> v0.1.1
+    Updating morphogenesis-core v0.1.0 (/tmp/claude-1000/-home-leonardo-GitHub-morphogenesis/19a9db1d-66f5-472c-b199-3ab6660d3de7/scratchpad/release-replay/morphogenesis/crates/core) -> v0.1.1
+    Updating morphogenesis-editor v0.1.0 (/tmp/claude-1000/-home-leonardo-GitHub-morphogenesis/19a9db1d-66f5-472c-b199-3ab6660d3de7/scratchpad/release-replay/morphogenesis/crates/editor) -> v0.1.1
+    Updating morphogenesis-vst3 v0.1.0 (/tmp/claude-1000/-home-leonardo-GitHub-morphogenesis/19a9db1d-66f5-472c-b199-3ab6660d3de7/scratchpad/release-replay/morphogenesis/crates/vst3) -> v0.1.1
+    Updating xtask v0.1.0 (/tmp/claude-1000/-home-leonardo-GitHub-morphogenesis/19a9db1d-66f5-472c-b199-3ab6660d3de7/scratchpad/release-replay/morphogenesis/xtask) -> v0.1.1
+note: pass `--verbose` to see 1 unchanged dependencies behind latest
+Cargo.lock: only the workspace crates' versions changed (now 0.1.1).
+Stamped version 0.1.1.
+ Cargo.lock | 10 +++++-----
+ Cargo.toml |  2 +-
+ 2 files changed, 6 insertions(+), 6 deletions(-)
+[exit status 0]
+
+$ python3 scripts/release/verify_lock.py --help 2>&1 | head -5
+usage: verify_lock.py <before> <after> <version>
+[exit status 0]
+
+$ cargo xtask package
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling cfg-if v1.0.5
+   Compiling bitflags v2.13.2
+   Compiling autocfg v1.5.2
+   Compiling once_cell v1.21.4
+   Compiling libc v0.2.192
+   Compiling smallvec v1.16.7
+   Compiling rustix v1.1.7
+   Compiling log v0.4.35
+   Compiling arrayvec v0.7.9
+   Compiling linux-raw-sys v0.12.1
+   Compiling thiserror v2.0.27
+   Compiling version_check v0.9.5
+   Compiling linebender_resource_handle v0.1.1
+   Compiling libloading v0.8.9
+   Compiling parking_lot_core v0.9.12
+   Compiling zerocopy v0.8.66
+   Compiling polycool v0.4.0
+   Compiling fearless_simd v0.4.1
+   Compiling unicode-general-category v1.1.0
+   Compiling foldhash v0.2.0
+   Compiling scopeguard v1.2.0
+   Compiling ahash v0.8.17
+   Compiling lock_api v0.4.14
+   Compiling serde_core v1.0.230
+   Compiling as-raw-xcb-connection v1.0.1
+   Compiling num-traits v0.2.19
+   Compiling hashbrown v0.17.2
+   Compiling pkg-config v0.3.34
+   Compiling xcursor v0.3.12
+   Compiling kurbo v0.13.2
+   Compiling x11rb-protocol v0.13.2
+   Compiling profiling v1.0.18
+   Compiling tracing-core v0.1.37
+   Compiling unicode-properties v0.1.5
+   Compiling zmij v1.0.23
+   Compiling x11-dl v2.21.0
+   Compiling either v1.19.0
+   Compiling syn v3.0.10
+   Compiling unicode-segmentation v1.14.0
+   Compiling epaint_default_fonts v0.37.0
+   Compiling nohash-hasher v0.2.0
+   Compiling uuid v1.30.0
+   Compiling pin-project-lite v0.2.19
+   Compiling self_cell v1.3.0
+   Compiling itertools v0.15.0
+   Compiling accesskit v0.25.2
+   Compiling euclid v0.22.14
+   Compiling num-integer v0.1.47
+   Compiling dlib v0.5.3
+   Compiling parking_lot v0.12.5
+   Compiling is-docker v0.2.0
+   Compiling typenum v1.20.1
+   Compiling serde v1.0.230
+   Compiling xkeysym v0.2.1
+   Compiling slab v0.4.12
+   Compiling strength_reduce v0.2.4
+   Compiling guillotiere v0.7.0
+   Compiling serde_json v1.0.157
+   Compiling is-wsl v0.4.0
+   Compiling transpose v0.2.3
+   Compiling primal-check v0.3.4
+   Compiling xkbcommon-dl v0.4.2
+   Compiling num-complex v0.4.6
+   Compiling hybrid-array v0.4.16
+   Compiling keyboard-types v0.8.3
+   Compiling dpi v0.1.2
+   Compiling glow v0.17.0
+   Compiling raw-window-handle v0.6.2
+   Compiling percent-encoding v2.3.2
+   Compiling itoa v1.0.19
+   Compiling memchr v2.8.4
+   Compiling rustfft v6.4.1
+   Compiling open v5.4.5
+   Compiling clap-sys v0.5.0
+   Compiling cpufeatures v0.3.2
+   Compiling crypto-common v0.2.2
+   Compiling block-buffer v0.12.3
+   Compiling clack-common v0.2.0
+   Compiling const-oid v0.10.3
+   Compiling com-scrape-types v0.1.1
+   Compiling xtask v0.1.1 (/tmp/claude-1000/-home-leonardo-GitHub-morphogenesis/19a9db1d-66f5-472c-b199-3ab6660d3de7/scratchpad/release-replay/morphogenesis/xtask)
+   Compiling vst3 v0.3.0
+   Compiling digest v0.11.3
+   Compiling clack-host v0.2.0
+   Compiling sha2 v0.11.3
+   Compiling libloading v0.9.1
+   Compiling hound v3.5.1
+   Compiling morphogenesis-core v0.1.1 (/tmp/claude-1000/-home-leonardo-GitHub-morphogenesis/19a9db1d-66f5-472c-b199-3ab6660d3de7/scratchpad/release-replay/morphogenesis/crates/core)
+   Compiling clack-extensions v0.2.0
+   Compiling bytemuck_derive v1.12.1
+   Compiling thiserror-impl v2.0.27
+   Compiling tracing-attributes v0.1.32
+   Compiling gethostname v1.1.0
+   Compiling polling v3.12.0
+   Compiling tracing v0.1.45
+   Compiling bytemuck v1.25.2
+   Compiling calloop v0.14.4
+   Compiling color v0.3.3
+   Compiling font-types v0.12.7
+   Compiling emath v0.37.0
+   Compiling read-fonts v0.41.0
+   Compiling ecolor v0.37.0
+   Compiling peniko v0.6.1
+   Compiling vello_common v0.2.0
+   Compiling vello_cpu v0.2.0
+   Compiling x11rb v0.13.2
+   Compiling x11-clipboard v0.9.3
+   Compiling baseview v0.4.2
+   Compiling copypasta v0.10.2
+   Compiling skrifa v0.44.0
+   Compiling harfrust v0.12.0
+   Compiling epaint v0.37.0
+   Compiling egui v0.37.0
+   Compiling egui_glow v0.37.0
+   Compiling egui-baseview v0.9.0
+   Compiling morphogenesis-editor v0.1.1 (/tmp/claude-1000/-home-leonardo-GitHub-morphogenesis/19a9db1d-66f5-472c-b199-3ab6660d3de7/scratchpad/release-replay/morphogenesis/crates/editor)
+   Compiling morphogenesis-vst3 v0.1.1 (/tmp/claude-1000/-home-leonardo-GitHub-morphogenesis/19a9db1d-66f5-472c-b199-3ab6660d3de7/scratchpad/release-replay/morphogenesis/crates/vst3)
+    Finished `release` profile [optimized] target(s) in 1m 10s
+     Running `/home/leonardo/GitHub/morphogenesis/target-pkg/release/xtask package`
+   Compiling clap-sys v0.5.0
+   Compiling clack-common v0.2.0
+   Compiling clack-plugin v0.2.0
+   Compiling clack-extensions v0.2.0
+   Compiling morphogenesis-clap v0.1.1 (/tmp/claude-1000/-home-leonardo-GitHub-morphogenesis/19a9db1d-66f5-472c-b199-3ab6660d3de7/scratchpad/release-replay/morphogenesis/crates/clap)
+    Finished `release` profile [optimized] target(s) in 2.62s
+packaged /tmp/claude-1000/-home-leonardo-GitHub-morphogenesis/19a9db1d-66f5-472c-b199-3ab6660d3de7/scratchpad/release-replay/morphogenesis/dist/morphogenesis-0.1.1-linux-x86_64
+54e42219c56dda6e34e722457a69d1a0412feba302261746a05be45d7c8847b2  INSTALL.txt
+8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef  LICENSE
+38b4b151460d9c7a9a75ef2ba4ae922a5680383124aadf51f14089d9fa62fb4c  Morphogenesis.clap
+4af4f57d30f6e9a13ecd91a0c3b389bb6a2bc641447afba75ae34e13017175d5  Morphogenesis.vst3/Contents/x86_64-linux/Morphogenesis.so
+80dc55eba9ba7ee4fb58c96f6f25c6c0ce1979045823cd03ca6066e9e3255bc3  THIRD-PARTY-NOTICES.md
+[exit status 0]
+
+$ bash scripts/release/archive.sh 0.1.1 linux
+total 6660
+-rw-r--r-- 1 leonardo leonardo 6816900 Dec 30 07:59 morphogenesis-0.1.1-linux-x86_64.tar.gz
+INSTALL.txt: OK
+LICENSE: OK
+Morphogenesis.clap: OK
+Morphogenesis.vst3/Contents/x86_64-linux/Morphogenesis.so: OK
+THIRD-PARTY-NOTICES.md: OK
+    Finished `release` profile [optimized] target(s) in 0.15s
+     Running `/home/leonardo/GitHub/morphogenesis/target-pkg/release/xtask abi-smoke --package target/release-smoke/morphogenesis-0.1.1-linux-x86_64 --expect-version 0.1.1`
+PACKAGE target/release-smoke/morphogenesis-0.1.1-linux-x86_64
+  ok  exactly the payload, every checksum matches, named for version 0.1.1
+CLAP  target/release-smoke/morphogenesis-0.1.1-linux-x86_64/Morphogenesis.clap
+  ok  clap_entry exported and initialised
+  ok  one plugin, id com.leo-aa88.morphogenesis, name Morphogenesis, vendor leo-aa88, version 0.1.1, features ["instrument", "synthesizer", "stereo"]
+  ok  no audio input, one note input (CLAP + MIDI), no note output, one stereo output, 27 schema parameters, latency 0 frames
+  ok  native notes on Scan, Spectrum and Colony, sample-offset automation, reseed, pedal, bend, freeze, release, idle: 48000 frames (three engines), peak 0.0813, bit-identical to the engine; silence, sleep and tail agree on all 100 blocks (61 silent, 14 idle, 33 with a held note)
+  ok  tail: infinite while a key or the pedal holds a note, then 960033 frames; the last 4800 frames are exact silence
+  ok  after the performance: the saved state is the canonical core document with the expected patch
+[CLAP_PLUGIN_ERROR] not a valid document: EOF while parsing an object at line 1 column 60
+  ok  after a rejected load: the saved state is the canonical core document with the expected patch
+  ok  after loading another state while inactive: the saved state is the canonical core document with the expected patch
+  ok  a Colony note, a state load while it sounds, a Spectrum note of the loaded patch: 14400 frames (two engines), peak 0.0600, bit-identical to the engine; silence, sleep and tail agree on all 30 blocks (4 silent, 0 idle, 20 with a held note)
+  ok  after the state load while a note sounded: the saved state is the canonical core document with the expected patch
+VST3  target/release-smoke/morphogenesis-0.1.1-linux-x86_64/Morphogenesis.vst3/Contents/x86_64-linux/Morphogenesis.so
+  ok  module entry and exit exported, GetPluginFactory returns a factory, processor and controller created and initialized
+  ok  2 classes with the recorded class IDs, name Morphogenesis, vendor leo-aa88, version 0.1.1, sub-categories Instrument|Synth
+  ok  no audio input, one event input, one stereo 32-bit output, 27 parameters + 80 hidden MIDI controllers, IMidiMapping, latency 0 samples
+  ok  native notes on Scan, Spectrum and Colony, sample-offset automation, reseed, pedal, bend, freeze, release, idle: 48000 frames (three engines), peak 0.0813, bit-identical to the engine; silence, sleep and tail agree on all 100 blocks (61 silent, 14 idle, 33 with a held note)
+  ok  tail: infinite while a key or the pedal holds a note, then 960033 frames; the last 4800 frames are exact silence
+  ok  after the performance: the saved state is the canonical core document with the expected patch
+  ok  after a rejected load: the saved state is the canonical core document with the expected patch
+  ok  after loading another state while inactive: the saved state is the canonical core document with the expected patch
+  ok  a Colony note, a state load while it sounds, a Spectrum note of the loaded patch: 14400 frames (two engines), peak 0.0600, bit-identical to the engine; silence, sleep and tail agree on all 30 blocks (4 silent, 0 idle, 20 with a held note)
+  ok  after the state load while a note sounded: the saved state is the canonical core document with the expected patch
+ABI smoke test passed
+Archive target/release-archives/morphogenesis-0.1.1-linux-x86_64.tar.gz passed its smoke test.
+[exit status 0]
+
+$ sha256sum target/release-archives/*.tar.gz && tar -tzf target/release-archives/*.tar.gz
+d1f770e9ae6b5f48440613ec4ef05cf9791f84a9bd40cdab100ea47d89077689  target/release-archives/morphogenesis-0.1.1-linux-x86_64.tar.gz
+morphogenesis-0.1.1-linux-x86_64/
+morphogenesis-0.1.1-linux-x86_64/Morphogenesis.clap
+morphogenesis-0.1.1-linux-x86_64/SHA256SUMS
+morphogenesis-0.1.1-linux-x86_64/LICENSE
+morphogenesis-0.1.1-linux-x86_64/INSTALL.txt
+morphogenesis-0.1.1-linux-x86_64/THIRD-PARTY-NOTICES.md
+morphogenesis-0.1.1-linux-x86_64/Morphogenesis.vst3/
+morphogenesis-0.1.1-linux-x86_64/Morphogenesis.vst3/Contents/
+morphogenesis-0.1.1-linux-x86_64/Morphogenesis.vst3/Contents/x86_64-linux/
+morphogenesis-0.1.1-linux-x86_64/Morphogenesis.vst3/Contents/x86_64-linux/Morphogenesis.so
+[exit status 0]
+
+$ bash scripts/release/notes.sh 0.1.1 v0.1.1 rawdawg-audio/morphogenesis | head -30
+**Morphogenesis 0.1.1**: a reaction-diffusion synthesizer (an instrument), as CLAP and VST3.
+
+> Packages are **unsigned**. Release gates that need real audio hardware, manual
+> listening or independent hosts are tracked as open in
+> [PROGRESS.md](https://github.com/rawdawg-audio/morphogenesis/blob/v0.1.1/PROGRESS.md).
+
+| Platform | File |
+|---|---|
+| Ubuntu (x86-64) | `morphogenesis-0.1.1-linux-x86_64.tar.gz` |
+| Windows (x64) | `morphogenesis-0.1.1-windows-x86_64.zip` |
+
+Each archive holds `Morphogenesis.clap`, the `Morphogenesis.vst3` bundle, the licence,
+the third-party notices and `INSTALL.txt`. No administrator rights are needed:
+
+| | CLAP | VST3 |
+|---|---|---|
+| Ubuntu | `~/.clap/` | `~/.vst3/` |
+| Windows | `%LOCALAPPDATA%\Programs\Common\CLAP\` | `%LOCALAPPDATA%\Programs\Common\VST3\` |
+
+Copy the two items there, rescan plugins in your host and add Morphogenesis as an instrument.
+Verify the downloads with `sha256sum -c SHA256SUMS.txt`. See the
+[user guide](https://github.com/rawdawg-audio/morphogenesis/blob/v0.1.1/docs/USER_GUIDE.md).
+[exit status 0]
+
+$ git tag --list | wc -l; git -C /home/leonardo/GitHub/morphogenesis tag --list | wc -l
+0
+0
+[exit status 0]
+

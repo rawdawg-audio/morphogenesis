@@ -30,7 +30,9 @@ What it does (`--steps` chooses; the numbers are the headings of the log), for t
  6. pedal, bend   a short note under a held sustain pedal; a held note with a pitch bend: what the host
               delivers is measured in the audio (a host finding per format, not a check of the plugin);
  7. auto      a host automation curve on Output: measured in the audio, and seen in the editor;
- 8. chain     with --mutation and --event-horizon: Morphogenesis through both as insert effects.
+ 8. chain     with --mutation and --event-horizon: Morphogenesis through both as insert effects;
+ 9. lostedit  (only when named in --steps) one click in the editor, then File › Save, `--trials` times: counts
+              how often the saved project lacks the click (a host finding).
 
 **The audio device.** rawDAWg's only usable device on a machine without a sound card is ALSA's `null`, which
 takes samples as fast as they are made: the host then renders some forty times faster than real time and
@@ -51,6 +53,7 @@ import argparse
 import array
 import base64
 import copy
+import hashlib
 import json
 import math
 import os
@@ -108,7 +111,7 @@ CLAP_ID = "com.leo-aa88.morphogenesis"
 VST3_CLASS = "29DADC96D6A74DADAFBB299077E6F839"  # crates/vst3/src/lib.rs, PROCESSOR_CID
 OUTPUT_PARAM = 126  # the host-visible ID of Output in both formats (crates/core/src/params.rs)
 OUTPUT_RANGE = (-60.0, 6.0)
-ALL_STEPS = "scan,offline,live,reopen,inject,pedal,bend,auto,chain"
+ALL_STEPS = "scan,offline,live,reopen,inject,pedal,bend,auto,chain"  # and, only when asked for: lostedit
 
 failures = []
 disturbances = []
@@ -298,6 +301,7 @@ def main():
     ap.add_argument("--event-horizon", help="path to an Event Horizon.clap to use as the last insert effect")
     ap.add_argument("--formats", default="clap,vst3", help="which builds to take through steps 3 to 8 (default: clap,vst3)")
     ap.add_argument("--steps", default=ALL_STEPS, help=f"which steps to run (default: {ALL_STEPS}); scan always runs")
+    ap.add_argument("--trials", type=int, default=12, help="how many times the lostedit step repeats (default: 12)")
     ap.add_argument("--allow-uncalibrated", action="store_true", help="run although the positions have not been measured (to take the first screenshots)")
     args = ap.parse_args()
     if not CALIBRATED and not args.allow_uncalibrated:
@@ -341,6 +345,7 @@ def main():
         for old in os.listdir(captures):
             os.remove(os.path.join(captures, old))
         denv = dict(os.environ, RAWDAWG_BIN=binary, RAWDAWG_SCRATCH=scratch, RAWDAWG_DEVICE=f"alsa:{DEVICE}")
+        began = time.monotonic()
         done = subprocess.run(
             [sys.executable, os.path.join(HERE, "rawdawg_drive.py"), project, preset, *steps_], env=denv, capture_output=True, encoding="utf-8", errors="replace", check=False
         )
@@ -351,13 +356,17 @@ def main():
             if line.startswith("disturbed:"):
                 print("  " + line)
                 disturbances.append(line)
+        wall = time.monotonic() - began
         time.sleep(0.5)  # the reader at the end of the audio pipe finishes after the host
         capture = Capture(captures)
         name = os.path.basename(project).replace(".rawdawg", "")
+        # One stream, and no more audio than time went by: the host ran in real time. (Half a second of
+        # tolerance: the reader still empties the pipe after the host is gone. Through ALSA's `null` the
+        # host would have made some forty times as much.)
         check(
-            f"rawDAWg driven through {os.path.basename(project)} ({preset}), its audio stream kept",
-            done.returncode in (0, 3) and not problems and capture.pieces == 1 and capture.seconds > 3.0,
-            "; ".join(problems) or f"{capture.seconds:.1f} s of audio in {capture.pieces} piece(s)",
+            f"rawDAWg driven through {os.path.basename(project)} ({preset}), its audio stream kept, in real time",
+            done.returncode in (0, 3) and not problems and capture.pieces == 1 and 3.0 < capture.seconds <= wall + 0.5,
+            "; ".join(problems) or f"{capture.seconds:.1f} s of audio in {wall:.1f} s, {capture.pieces} stream(s)",
         )
         if capture.frames:
             capture.save_wav(os.path.join(audio, f"{name}-{len(os.listdir(audio)):02d}.wav"))
@@ -371,6 +380,12 @@ def main():
     dirty = run(["git", "-C", source, "status", "--porcelain"], env=dict(os.environ, GIT_OPTIONAL_LOCKS="0")).stdout.strip()
     print(f"host: {version}, built from {sha}{' with uncommitted changes' if dirty else ' (clean checkout)'}")
 
+    def sha256(path):
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+
+    print(f"host binary SHA-256 {sha256(binary)}")
+
     print("\n== 1. copy the bundles into the scratch plugin folders, define the audio device, scan")
     os.makedirs(f"{home}/.clap", exist_ok=True)
     os.makedirs(f"{home}/.vst3", exist_ok=True)
@@ -379,6 +394,8 @@ def main():
     effects_wanted = [p for p in (args.mutation, args.event_horizon) if p]
     for path in effects_wanted:
         shutil.copy(path, f"{home}/.clap/")
+    for path in (f"{home}/.clap/Morphogenesis.clap", f"{home}/.vst3/Morphogenesis.vst3/Contents/x86_64-linux/Morphogenesis.so", *(os.path.join(home, ".clap", os.path.basename(p)) for p in effects_wanted)):
+        print(f"  SHA-256 {sha256(path)}  {show(path)}")
     with open(f"{home}/.asoundrc", "w", encoding="utf-8") as f:
         f.write(
             f"# Written by rawdawg_journey.py: the host's audio goes to a reader that paces it in real time and keeps it.\n"
@@ -390,6 +407,11 @@ def main():
     devices = [d["id"] for d in json.loads(done.stdout)["devices"]] if done.returncode == 0 else []
     print(f"  audio devices the host offers: {', '.join(devices)}")
     check(f"the host offers the paced device alsa:{DEVICE} defined in the scratch home", f"alsa:{DEVICE}" in devices)
+    # Why that device: how fast the host's own one-second test tone goes through ALSA's `null`.
+    began = time.monotonic()
+    done = run([binary, "--audio-smoke", "--device", "alsa:null"], env=env)
+    frames = int(done.stdout.split(" frames ")[1].split()[0]) if " frames " in done.stdout else 0
+    print(f"  observed: on alsa:null the host's test tone ran {frames} frames at 48000 Hz in {time.monotonic() - began:.1f} s (a second of tone is 48000 frames): the null device is not paced")
     done = run([binary, "--scan-plugins", "--catalog", catalog], env=env)
     report = json.loads(done.stdout) if done.returncode == 0 else {"plugins": [], "quarantined": -1}
     found = {(p["format"], p["id"]): p for p in report["plugins"]}
@@ -520,6 +542,9 @@ def main():
         opening = ("wait:5", f"origin:{MAIN}")
         editor = (f"open:{OPEN_PLUGIN}={EDITOR_WINDOW}", "wait:1.5", f"movewin:{EDITOR_WINDOW}=860,250", "wait:1", f"origin:{EDITOR_CHILD}", f"move:{EDITOR_AWAY}", "wait:0.5")
         save = (f"click:{FILE_MENU}", "wait:1", f"click:{FILE_SAVE}", "wait:2")
+        # The pointer leaves a control a moment after the release, never in the same frame: the editor reads a
+        # release and a move that arrive together as a drag that ended where the pointer went.
+        away = ("wait:0.3", f"move:{EDITOR_AWAY}")
         live = os.path.join(scratch, "projects", f"live-{fmt}.rawdawg")
 
         if "live" in steps:
@@ -528,17 +553,17 @@ def main():
             capture = drive(
                 live, "advanced", *opening, f"grab:{MAIN}={s('01-host-opened')}", *editor,
                 f"grab:{EDITOR_CHILD}={s('02-editor-opened')}", "wait:1", f"grab:{EDITOR_CHILD}={s('02b-editor-a-second-later')}",
-                f"click:{EDITOR_FREEZE}", f"move:{EDITOR_AWAY}", "wait:0.7", f"grab:{EDITOR_CHILD}={s('03-editor-frozen')}", "wait:1",
+                f"click:{EDITOR_FREEZE}", *away, "wait:0.7", f"grab:{EDITOR_CHILD}={s('03-editor-frozen')}", "wait:1",
                 f"grab:{EDITOR_CHILD}={s('03b-editor-frozen-a-second-later')}", f"grab:{MAIN}={s('03c-host-after-freeze')}",
-                f"click:{EDITOR_FREEZE}", f"move:{EDITOR_AWAY}", "wait:0.7", f"click:{EDITOR_RESEED}", f"move:{EDITOR_AWAY}", "wait:0.5",
+                f"click:{EDITOR_FREEZE}", *away, "wait:1", f"click:{EDITOR_RESEED}", *away, "wait:0.5",
                 f"grab:{EDITOR_CHILD}={s('04-editor-reseeded')}", "wait:1", f"grab:{EDITOR_CHILD}={s('04b-editor-reseeded-a-second-later')}",
-                f"drag:{EDITOR_PARAM_DRAG}", f"move:{EDITOR_AWAY}", "wait:1", f"grab:{EDITOR_CHILD}={s('05-editor-edited')}", f"grab:{MAIN}={s('05b-host-after-editor-edits')}",
+                f"drag:{EDITOR_PARAM_DRAG}", *away, "wait:1", f"grab:{EDITOR_CHILD}={s('05-editor-edited')}", f"grab:{MAIN}={s('05b-host-after-editor-edits')}",
                 f"origin:{MAIN}", f"click:{UNDO}", "wait:1", f"grab:{EDITOR_CHILD}={s('06-editor-after-undo')}", f"grab:{MAIN}={s('06a-host-after-undo')}",
                 f"click:{REDO}", "wait:1", f"grab:{EDITOR_CHILD}={s('06b-editor-after-redo')}",
                 f"click:{PLAY}", "wait:1.5", f"grab:{EDITOR_CHILD}={s('07-editor-playing')}", f"grab:{MAIN}={s('07b-host-playing')}", "wait:1.2",
                 f"grab:{EDITOR_CHILD}={s('07c-editor-playing-later')}",
-                f"click:{STOP}", "wait:2", f"grab:{MAIN}={s('08-host-stopped')}", f"grab:{EDITOR_CHILD}={s('08b-editor-stopped')}",
-                *save, f"grab:{MAIN}={s('09-host-saved')}", "kill",
+                f"click:{STOP}", "wait:2", f"grab:{MAIN}={s('08-host-stopped')}",
+                *save, f"grab:{MAIN}={s('09-host-saved')}", f"grab:{EDITOR_CHILD}={s('09b-editor-after-stop-and-save')}", "kill",
             )  # fmt: skip
             check(f"the editor opened as a {EDITOR_SIZE[0]}x{EDITOR_SIZE[1]} child of the host's window", len(read_png(s("02-editor-opened"))) == EDITOR_SIZE[1])
             n, _ = changed(s("02-editor-opened"), s("02b-editor-a-second-later"), EDITOR_FIELD)
@@ -552,13 +577,17 @@ def main():
             check(f"the editor's value of `{DRAGGED}` changed with the drag", differ(s("04b-editor-reseeded-a-second-later"), s("05-editor-edited"), EDITOR_PARAM_VALUE))
             check("the host's parameter list followed the editor's edits", differ(s("03c-host-after-freeze"), s("05b-host-after-editor-edits"), HOST_LIST))
             check(f"the host's Undo takes the editor's last edit back (the editor shows the value of `{DRAGGED}` it opened with)", same(s("06-editor-after-undo"), s("02-editor-opened"), EDITOR_PARAM_VALUE))
-            print("  observed: after that Undo the editor's Seed value is " + ("still the reseeded one (the Undo took back one edit)" if same(s("06-editor-after-undo"), s("04-editor-reseeded"), EDITOR_SEED_VALUE) else "not the reseeded one any more (the Undo took back more than the drag)"))
+            # Not a check: whether the host recorded each click in the editor as an undo step of its own is the
+            # host's bookkeeping, and with CLAP it misses about one click in six (step 9, the host findings).
+            alone = same(s("06-editor-after-undo"), s("04-editor-reseeded"), EDITOR_SEED_VALUE)
+            print("  observed: that Undo took back " + ("the drag alone (the Seed is still the reseeded one)" if alone else "more than the drag (the Seed is not the reseeded one any more): the host had not recorded the Reseed as a step of its own"))
             check("the host's Redo brings the edit back", same(s("06b-editor-after-redo"), s("05-editor-edited"), EDITOR_PARAM_VALUE))
             idle, playing, stopped = (meter_pixels(s(n), STATUS_METER) for n in ("01-host-opened", "07b-host-playing", "08-host-stopped"))
             check("master meter is dark before playback", idle == 0, f"{idle} lit pixels")
             check("master meter shows level while the pattern plays Morphogenesis", playing > 40, f"{playing} lit pixels")
-            lit = [bright_pixels(s(n), EDITOR_BARS) for n in ("06b-editor-after-redo", "07-editor-playing", "08b-editor-stopped")]
-            check("the editor's own level bars: dark, lit while playing, dark again 2 s after Stop", lit[0] == 0 and lit[1] > 100 and lit[2] == 0, f"bright pixels {lit[0]}, {lit[1]}, {lit[2]}")
+            # The editor's bars fall back slowly (a meter's decay, some 16 dB a second): looked at again after the save.
+            lit = [bright_pixels(s(n), EDITOR_BARS) for n in ("06b-editor-after-redo", "07-editor-playing", "09b-editor-after-stop-and-save")]
+            check("the editor's own level bars: dark, lit while playing, dark again 5 s after Stop", lit[0] == 0 and lit[1] > 100 and lit[2] == 0, f"bright pixels {lit[0]}, {lit[1]}, {lit[2]}")
             check("2 s after Stop the master meter is dark again (the notes ended with the host's note-offs)", stopped == 0, f"{stopped} lit pixels")
             bursts = sound(capture, "the chord")
             if bursts:
@@ -588,10 +617,14 @@ def main():
             check("after reopening, the editor's Seed is the reseeded one (pixel-identical)", same(s("11-editor-reopened"), s("04-editor-reseeded"), EDITOR_SEED_VALUE))
             # Not a check: a state is a recipe, so the reopened field starts again from its seed and is not the
             # picture that was on screen before the save.
-            print(f"  observed: the reopened editor's field view is {'pixel-identical to' if same(s('11-editor-reopened'), s('08b-editor-stopped'), EDITOR_FIELD) else 'not pixel-identical to'} the one before the save (a state is a recipe: the field starts again from the seed)")
+            print(f"  observed: the reopened editor's field view is {'pixel-identical to' if same(s('11-editor-reopened'), s('09b-editor-after-stop-and-save'), EDITOR_FIELD) else 'not pixel-identical to'} the one before the save (a state is a recipe: the field starts again from the seed)")
             check(f"the editor's value of `{DRAGGED}` follows the host's parameter change", differ(s("12-editor-after-host-edit"), s("11-editor-reopened"), EDITOR_PARAM_VALUE))
             check("the host's Undo of its own parameter edit reaches the editor", same(s("13-editor-after-host-undo"), s("11-editor-reopened"), EDITOR_PARAM_VALUE))
-            check("the host's Redo of it reaches the editor", same(s("13b-editor-after-host-redo"), s("12-editor-after-host-edit"), EDITOR_PARAM_VALUE))
+            check("the host's Redo of it reaches the editor", differ(s("13b-editor-after-host-redo"), s("13-editor-after-host-undo"), EDITOR_PARAM_VALUE))
+            # Not a check: the value the host recorded for its own drag is the host's bookkeeping; with CLAP it can
+            # be the one of the drag's last step but one (the host findings).
+            exact = same(s("13b-editor-after-host-redo"), s("12-editor-after-host-edit"), EDITOR_PARAM_VALUE)
+            print("  observed: the value that Redo brought back is " + ("the one the drag ended on" if exact else "NOT the one the drag ended on: the host had recorded another (read the screenshots 12 and 13b)"))
             again, after = meter_pixels(s("14-host-playing-again"), STATUS_METER), meter_pixels(s("14b-host-stopped-again"), STATUS_METER)
             check("the reopened project plays again, and Stop ends it again (master meter)", again > 40 and after == 0, f"{again} lit pixels playing, {after} after Stop")
             sound(capture, "the reopened project")
@@ -658,7 +691,10 @@ def main():
                 check("the level of a held note follows the curve", -24.0 < db(late / early) < -16.0, f"{db(early):.1f} dBFS at 0.6 s, {db(late):.1f} dBFS at 2.6 s: {db(late / early):+.1f} dB, the curve says -20 dB")
             else:
                 check("the level of a held note follows the curve", False, f"no note of 3.5 s in the audio: {bursts}")
-            check("the editor's Output value moves with the automation", differ(s("31-editor-automation-early"), s("32-editor-automation-late"), EDITOR_OUTPUT_VALUE))
+            # Not a check of the plugin: with VST3 the host has to tell the edit controller (setParamNormalized)
+            # what it sends to the processor; with CLAP the plugin sees the events itself.
+            follows = differ(s("31-editor-automation-early"), s("32-editor-automation-late"), EDITOR_OUTPUT_VALUE)
+            print(f"  FINDING: {fmt}: while the automation plays, the editor's Output control {'moves with it' if follows else 'does NOT move (its meters do: read the screenshots)'}")
 
         if "chain" in steps and effects:
             names = " → ".join(e["name"] for e in effects)
@@ -674,6 +710,21 @@ def main():
             bursts = capture.bursts()
             peak = capture.peak()
             check("the chain's output holds sound, below full scale", bool(bursts) and 0.01 < peak <= 1.0, f"peak {peak:.3f} ({db(peak):.1f} dBFS)" + (f", sounding {bursts[0][0]:.2f}-{bursts[-1][1]:.2f} s of {capture.seconds:.2f} s" if bursts else ""))
+
+        if "lostedit" in steps:
+            print(f"\n== 9. {fmt}: one click in the editor (Reseed: Seed {STATE['params']['seed']} becomes {STATE['params']['seed'] + 1}), two seconds, File › Save: is the click in the saved project? {args.trials} times (a host finding)")
+            outcomes = []
+            for trial in range(args.trials):
+                clicked = project(f"click-{fmt}-{trial:02d}", fmt, pattern="chord")
+                drive(clicked, "advanced", *opening, *editor, "wait:0.5", f"click:{EDITOR_RESEED}", *away, "wait:2", f"origin:{MAIN}", *save, "kill")
+                revision, states = saved(clicked)
+                seeds = sorted({seed for _, seed, _, _ in states.values()})
+                outcomes.append((revision, seeds))
+                print(f"  trial {trial + 1}: saved revision {revision}, seed {seeds}")
+            valid = all(seeds in ([STATE["params"]["seed"]], [STATE["params"]["seed"] + 1]) for _, seeds in outcomes)
+            check("every trial saved the old seed or the new one", valid)
+            lost = sum(1 for _, seeds in outcomes if seeds == [STATE["params"]["seed"]])
+            print(f"  FINDING: {fmt}: the click was missing from the saved project in {lost} of {len(outcomes)} trials")
 
     print("\ntally (ok / failed): " + ", ".join(f"{k} {v[0]}/{v[1]}" for k, v in tally.items()))
     if disturbances:
