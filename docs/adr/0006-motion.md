@@ -1,6 +1,6 @@
 # ADR 0006 — Motion: owner-directed amendments after the first listening
 
-Status: accepted as direction by the owner on 2026-12-30; implemented in slices (the table at the end says which) · 2026-12-30
+Status: accepted as direction by the owner on 2026-12-30; implemented except the investigation of other models (the table at the end) · 2026-12-30
 
 ## Why
 
@@ -81,10 +81,14 @@ a load. At most eight pulses per tick. A released note stops disturbing; what it
 ### Directional spectrum
 
 `Spectral Focus f` blends the radial average with a directional reading along `Spectral Angle α` (0…180°):
-the power of bin `k` is weighted by `(1 − f)·w_W(k) + f·(128/35)·cos⁸(ψ_k − α_c)`, `w_W` the existing Width
-weight, `ψ_k` the bin's direction, `α_L = α − 45°·W`, `α_R = α + 45°·W`. `128/35 = 1/mean(cos⁸)`: an isotropic
+the power of bin `k` is weighted by `(1 − f)·w_W(k) + f·K·cos⁶⁴(ψ_k − α_c)`, `w_W` the existing Width
+weight, `ψ_k` the bin's direction, `α_L = α − 45°·W`, `α_R = α + 45°·W`. `K = 2⁶⁴/C(64, 32) ≈ 10.066 =
+1/mean(cos⁶⁴)`: an isotropic
 field has the same shell powers at every focus and angle; an anisotropic one (stripes, a lattice) changes with
-the angle, and `Spectral Spin` turns the angle on the motion clock. The 1/max(1, ΣA) scale is unchanged, so
+the angle, and `Spectral Spin` turns the angle on the motion clock. The lobe is about 17° wide at half power.
+A first version with `cos⁸` (46°) was measured and rejected: on a labyrinth it averaged the anisotropy away
+(two-second flux 0.06 against 0.05 without focus; with `cos⁶⁴` 0.13 at the same settings, and 0°, 45° and 90°
+read 0.26…0.36 apart from the radial spectrum of the same field). The 1/max(1, ΣA) scale is unchanged, so
 nothing is boosted beyond the existing bound.
 
 ### Two probes
@@ -127,7 +131,15 @@ Nothing was released with version 1; the reader exists so that what the owner sa
    weighted pass over the 4096 bins, at most eight pulses).
 4. The solver is untouched: the split substep, the envelope check, the fault latch.
 5. No normalization and no fallback: a flat field is still exactly silent with every motion control up.
-6. Pitch: the oscillator still plays a harmonic series on the key's pitch; no motion control detunes it.
+6. Pitch: the oscillator still reads one cycle of the table per period of the key, so the sound is a harmonic
+   series on the key's frequency at every instant. **A waveform that changes moves the phases of its partials,
+   and a partial whose phase moves is momentarily sharp or flat** by the speed of that movement: this is what
+   any morphing waveform does, and it grows with the Motion Rate and the depths. Measured on A3
+   (`mor13_motion`): the strongest low partial stays within 0.05…0.18 Hz of its place in five of the six Scan
+   presets and wanders up to 8 Hz in Rupture, which is meant to be unstable; with every Scan control deep it is
+   up to 1.2 Hz at Motion Rate 0.06 Hz and up to 10 Hz at 0.5 Hz. Spectrum's phases are fixed by the seed and
+   only its amplitudes change: its partials do not move at all (0.0000 Hz). A circle is never rotated, because
+   that would be a steady detune of every partial.
 7. The state stays a recipe: no phase, counter or field cell is saved.
 
 ## Failure model
@@ -155,14 +167,50 @@ above measured floors, must not go silent, and no two presets may be near-duplic
 The floors and the measured values are in `docs/verification/listening-manifest.md`. Measurements are not
 listening: MOR-15 stays the owner's.
 
+## Measured (commit after `01c33e4`; one key, A2, held 60 s on a field one second old)
+
+`mor_core::analysis::evolution`: every shape is scaled to unit energy first (loudness-matched); a distance is
+0 for the same shape and 1.41 for nothing in common. *Flux 2 s*: band shapes two seconds apart. *Harmonics*:
+the distribution over harmonics 1…64 two seconds apart. *Range*: 5th to 95th percentile of the centroid.
+
+| Preset | Flux 2 s before → after | Harmonics before → after | Centroid range before → after (semitones) |
+|---|---|---|---|
+| Bioluminescence | 0.086 → 0.516 | 0.092 → 0.540 | 7.2 → 8.5 |
+| Living Reed | 0.064 → 0.430 | 0.070 → 0.499 | 5.6 → 8.4 |
+| Labyrinth Choir | 0.112 → 0.341 | 0.177 → 0.531 | 4.9 → 10.1 |
+| Blooming Glass | 0.009 → 0.352 | 0.014 → 0.497 | 0.4 → 6.3 |
+| Pulsing Coral | 0.434 → 0.515 | 0.435 → 0.517 | 12.2 → 19.0 |
+| Rupture | 0.409 → 0.227 | 0.667 → 0.316 | 4.6 → 9.1 |
+| Harmonic Garden | 0.065 → 0.197 | 0.066 → 0.202 | 6.1 → 6.3 |
+| Ionic Cathedral | 0.001 → 0.196 | 0.001 → 0.229 | 0.0 → 2.5 |
+| Cellular Mist | 0.000 → 0.147 | 0.000 → 0.150 | 0.0 → 4.6 |
+| Prismatic Colony | 0.201 → 0.258 | 0.206 → 0.266 | 1.8 → 2.5 |
+| Chemical Organ | 0.023 → 0.127 | 0.024 → 0.132 | 2.5 → 5.5 |
+| Crystal Lattice | 0.042 → 0.211 | 0.047 → 0.230 | 1.5 → 5.4 |
+
+Rupture's number fell because its second probe at full depth spreads the energy over more bands, which change
+less in proportion; its centroid range doubled. The acceptance floors (`mor11_factory`): flux 2 s above 0.10,
+flux 8 s above 0.20, harmonics above 0.10, centroid range above 2 semitones, no frame more than 12 dB under
+the average. Eight of the twelve were below the first floor before.
+
+**What did not improve.** (1) Colony: disturbances and drift move its tone (flux 2 s 0.37…1.09 for the
+field-only presets) but its field part stays at −67…−85 dB(A) on a held note; the three presets with a pitch
+anchor are the anchor's sine. This is ADR 0004's amendment 1, still the owner's decision. (2) The *average*
+tone of two presets is about as close as before: nearest-neighbour distances 0.22…0.46 (were 0.21…0.47).
+What separates the presets now is how they move, not their time-averaged spectrum; the Spectrum presets still
+sit between harmonics 3 and 7 of the note because a pattern has one wavelength. (3) A new instance still
+plays the default patch, in which every motion control is off.
+
+These are measurements. Nobody has heard the new set.
+
 ## Status of the slices
 
 | Slice | State |
 |---|---|
-| Motion clock, modulated chemistry, moving scan path | in progress |
-| Disturbances | planned |
-| Directional spectrum | planned |
-| Two probes | planned |
-| Editor, adapters, state version 2 | planned |
-| 60-second acceptance test, retuned presets | planned |
+| Motion clock, modulated chemistry, moving scan path | done (`mor13_motion`, 12 tests; mutations in `scripts/mutation_check.py`) |
+| Disturbances | done |
+| Directional spectrum | done |
+| Two probes | done (Scan only) |
+| Editor, adapters, state version 2 | done: the 13 controls, the overlay of the moved path and of the second probe from the published frame; both adapters are generic over the schema |
+| 60-second acceptance test, retuned presets | done (`mor11_factory`); Colony recorded as still faint |
 | FitzHugh–Nagumo and Brusselator investigation (ADR 0007) | planned |

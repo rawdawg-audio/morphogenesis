@@ -18,10 +18,14 @@ There is one field per plugin instance; all eight voices read it, and every note
 2. **The field has its own time.** It advances while the host is processing audio, at the Evolution Rate, whether
    or not a note sounds. Nothing sounds without a note. When the host stops processing (transport stopped in some
    hosts, a bypassed or suspended track), the field stops too and continues where it was.
-3. **A saved project stores the recipe, not the field.** Saving stores the 27 controls, including the Seed.
+3. **A saved project stores the recipe, not the field.** Saving stores the 40 controls, including the Seed.
    Loading starts the field again from that seed: you get the same instrument, not the grown field you had when you
    saved. Bouncing a passage from the start of a note timeline is repeatable; "resume this mature colony" is not
    something version 0.1 does.
+4. **A pattern that stands still sounds still.** Many chemistries settle into a fixed pattern, and a fixed pattern
+   read at a fixed place is a fixed tone. The **Motion** controls are what keeps a held note changing: they let
+   the chemistry drift, move the scan path over the field, turn the direction Spectrum listens along, and let a
+   held note keep disturbing the field. All of them are off in the default patch and on in the factory presets.
 
 ## The three engines
 
@@ -88,7 +92,7 @@ press **Reseed**, or turn up the Anchor. The plugin never invents a pattern or b
 
 ## Controls
 
-All 27 parameters are automatable in both plugin formats. Ranges and defaults are exact.
+All 40 parameters are automatable in both plugin formats. Ranges and defaults are exact.
 
 ### Engine
 
@@ -123,12 +127,31 @@ seed and your notes move the borders):
 **Reseed** (a button next to Seed) adds 1 to the seed, as an ordinary automatable edit. To restart the field *with
 the same seed*: reload the preset, use the host's reset, or press Reseed and set the seed back.
 
+### Motion
+
+Everything here moves by itself on the audio clock, like the field: it runs while the host processes audio and stops
+with it. Each moving thing has its own fixed fraction of the **Motion Rate**, so their combination does not repeat.
+It is not random: the same seed and the same notes give the same performance, and a Seed change, a reset or loading
+a project starts the motion over together with the field.
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| **Motion Rate** | 0.005 … 2 Hz | 0.05 Hz | The base speed of all motion. At 0.05 Hz the fastest of them takes twenty seconds for a cycle |
+| **Feed Drift** | 0 … 1 | 0 | Feed swings around its setting, by up to 0.012 either way |
+| **Kill Drift** | 0 … 1 | 0 | Kill swings around its setting, by up to 0.005 either way, at its own pace |
+| **Diffusion Drift** | 0 … 1 | 0 | Diffusion U swings around its setting, by up to 0.08 either way: structures grow and shrink, which moves the harmonics Spectrum emphasizes |
+
+The drifts never leave the controls' ranges. A drift that carries Feed and Kill into a region where patterns die
+will kill the pattern (see the map above); the field then stays empty until it is reseeded or a note disturbs it.
+The status line under the field shows the values the chemistry is using right now.
+
 ### Injection
 
 | Control | Range | Default | What it does |
 |---|---|---|---|
 | **Injection** | 0 … 1 | 0.35 | How much of the reactant a note-on converts at its key's place, scaled by velocity. 0 plays the field without changing it |
 | **Injection Radius** | 2 … 6 cells | 4 | The size of the disturbance |
+| **Disturbance Rate** | 0 … 8 per second | 0 | How often a **held** note disturbs the field again, each time a little further from its key's place (a spiral), with the note's velocity and the current Injection and Radius. Stops when the note is released; nothing happens while the field is frozen |
 
 Velocity always scales the injection, whatever the Velocity control (which only concerns loudness) says. With the
 default Scan circle, A4 and D4 sit almost exactly on the path: playing them changes the default waveform directly.
@@ -141,12 +164,27 @@ default Scan circle, A4 and D4 sit almost exactly on the path: playing them chan
 | **Scan Path** | Circle, Figure Eight, Trefoil Trace | Circle | The path's shape. Scan only |
 | **Scan Center X**, **Scan Center Y** | 0 … 1 | 0.5 | Where the path is. The field wraps around: 0 and 1 are the same place. Scan only |
 | **Scan Radius** | 0.08 … 0.45 of the field | 0.32 | The path's size. Scan only |
+| **Path Orbit** | 0 … 1 | 0 | The path's centre wanders around its setting, up to a quarter of the field: the waveform changes even on a pattern that stands still. Scan only |
+| **Path Spin** | −1 … 1 | 0 | Turns the Figure Eight and the Trefoil about their centre, one way or the other. Does nothing to a circle, which is the same whichever way it is turned. Scan only |
+| **Path Breathe** | 0 … 1 | 0 | The path grows and shrinks around its radius, by up to half: brighter when larger. Scan only |
+| **Path Morph** | 0 … 1 | 0 | Bends the path towards the next shape (Circle → Figure Eight → Trefoil → Circle) and back. Scan only |
+| **Probe Cross** | 0 … 1 | 0 | A second probe, half the field away, bends where the first one reads along its path: two regions interact in one waveform. Changes the tone even without motion. Scan only |
+
+The editor draws the path where the audio engine is reading it at that moment, and the second probe's path as a thin
+line. Scan motion never changes which note you hear, but a waveform that is changing has partials that are
+momentarily a little sharp or flat: in five of the six Scan presets by less than 0.2 Hz, in Rupture (which is meant
+to be unstable) by several hertz. Turn Motion Rate or the depths down for a steadier pitch.
 
 ### Spectrum
 
 | Control | Range | Default | What it does |
 |---|---|---|---|
 | **Spectral Tilt** | 0 … 1.5 | 0.25 | Harmonic n is scaled by n to the power of minus this. 0 leaves the field's spectrum as measured. Spectrum only |
+| **Spectral Focus** | 0 … 1 | 0 | At 0 structures of every direction are averaged. Towards 1 only those lying across the Spectral Angle count (a lobe about 17° wide), so the same field sounds different from different angles. Spectrum only |
+| **Spectral Angle** | 0 … 180° | 0° | The direction Spectral Focus listens along. With Stereo Width, left and right listen up to 45° to either side of it. Spectrum only |
+| **Spectral Spin** | −1 … 1 | 0 | Turns the Spectral Angle by itself. Needs Spectral Focus above 0 to be heard. Spectrum only |
+
+Spectrum's partials never move in pitch: only their strengths change.
 
 ### Colony
 
@@ -192,10 +230,10 @@ the signal exceed 0.99; the editor shows when it is working.
 
 ## The editor
 
-The window opens at 1100 × 700 and can be resized down to 780 × 520 (the lower panels then scroll) and up to twice
-the default. Top row: preset arrows and menu, Save / Load for your own preset files, the engine the next note will
-use, and Panic (silences every note; the patch and the field are not touched). Left: the field. Middle: Engine,
-Field, Note injection, Stereo and pitch. Right: the readout view and the three engines' own controls, each labelled
+The window opens at 1100 × 840 and can be resized down to 780 × 520 (the lower panels then scroll) and up to
+2200 × 1400. Top row: preset arrows and menu, Save / Load for your own preset files, the engine the next note will
+use, and Panic (silences every note; the patch and the field are not touched). Left: the field and, under it, the readout view. Middle: Engine,
+Field, Motion, Note injection, Stereo and pitch. Right: the three engines' own controls, each labelled
 with the notes it affects. Bottom: envelope, level, the output scope and meters, and the counters. Real captures
 are in `docs/verification/screenshots/`.
 
@@ -216,23 +254,32 @@ are in `docs/verification/screenshots/`.
 
 ## Presets
 
-Eighteen factory presets, six per engine. Each one is a starting chemistry with a way of reading it; none has been
-auditioned by a person yet.
+Eighteen factory presets, six per engine. Each one is a starting chemistry, a way of reading it and a way of
+moving. The first set was heard by the owner as static and alike; this second set was made in answer and **has not
+been auditioned yet**. What is claimed below is measured on one note held for a minute, not heard.
 
-**Scan:** Bioluminescence (warm pad), Living Reed (low lead), Labyrinth Choir (dense sustained, field only),
-Blooming Glass (struck, remembers notes), Pulsing Coral (bass that turns over), Rupture (harsh restless drone, field
-only).
+**Scan:** Bioluminescence (warm pad; a small circle that wanders and breathes), Living Reed (low lead; a turning,
+bending figure eight), Labyrinth Choir (dense sustained, field only; a drifting trefoil with a second probe),
+Blooming Glass (struck, remembers notes; a held note keeps planting spots), Pulsing Coral (bass on a field that
+swells and collapses by itself), Rupture (harsh restless drone, field only; everything at full depth).
 
-**Spectrum:** Harmonic Garden (organ that re-registers), Ionic Cathedral (broad upper partials), Cellular Mist (soft,
-still), Prismatic Colony (stereo shimmer, field only), Chemical Organ (stable, for keys), Crystal Lattice (dense
-high band).
+**Spectrum:** Harmonic Garden (organ that re-registers as the listening direction turns), Ionic Cathedral (upper
+partials that fade in and out one by one), Cellular Mist (soft; takes half a minute to become something else),
+Prismatic Colony (stereo shimmer, field only; left and right listen at right angles), Chemical Organ (for keys;
+changes gently), Crystal Lattice (a band of harmonics that slides up and down).
 
 **Colony:** Spore Bells (even bell), Metallic Habitat (inharmonic pluck, field only), Insectoid Cavern (re-struck by
-the chemistry, field only), Glass Germination (bell that evens out), Crumbling Shell (percussion, field only),
-Symbiotic Pulse (modal drone).
+the chemistry, field only), Glass Germination (bell over a drifting chemistry), Crumbling Shell (percussion, field
+only), Symbiotic Pulse (modal drone). Held notes disturb the field in most of them. **Colony is still the quiet
+engine**: on a held note its field-only presets are far below the others and the presets with a pitch anchor are
+mostly the anchor's sine (Known limitations).
+
+In every Scan and Spectrum preset a held note changes measurably within two seconds and keeps changing; the numbers
+are in `docs/adr/0006-motion.md`.
 
 Fourteen of the eighteen have the Anchor at 0.1 or below: what you hear is the field. Your own presets are saved as
-`.morphogenesispreset` files, which hold the same 27 values and can be exchanged.
+`.morphogenesispreset` files, which hold the same 40 values and can be exchanged. Preset files and projects
+saved before the Motion controls existed (27 values) still load, with Motion off, and sound as they did.
 
 ## Installing
 
@@ -252,7 +299,13 @@ in the package says the same for copying by hand.
 
 - A project restores the recipe, not the grown field (above).
 - The field only advances while the host processes audio.
-- Colony is quiet, and faint on a new field (above).
+- Colony is quiet, and faint on a new field (above). The Motion controls move its tone but not its level: on a
+  held note it stays far below Scan and Spectrum.
+- A new instance plays the default patch, in which every Motion control is off: a still pattern sounds still
+  until you load a preset or turn Motion up.
+- Presets differ more in how they move than in their average tone: the Spectrum presets all emphasize harmonics
+  3 to 7 of the note, because a chemical pattern has one characteristic size.
+- Motion is a sum of fixed slow sines: it never repeats exactly, but it is not random and not tempo-synced.
 - Bright Scan waveforms carry some aliasing (measured at about 35 dB below the signal in the worst case found, 50 dB
   and more typically).
 - Windows packages built on the development machine are GNU builds; MSVC builds come from CI.

@@ -21,7 +21,7 @@ use mor_core::field::N;
 use mor_core::params::{ParamValues, ScanPath};
 use mor_core::readout::colony::TILES;
 use mor_core::readout::q_of;
-use mor_core::readout::scan::{PathShapes, STEREO_OFFSET};
+use mor_core::readout::scan::{next_path, MovedShape, PathMotion, PathShapes, STEREO_OFFSET};
 use mor_core::readout::telemetry::{at, flags, FieldFrame};
 use mor_core::rt::{Telemetry, SCOPE_RING};
 use std::collections::VecDeque;
@@ -238,14 +238,51 @@ pub fn mark_views(frame: &FieldFrame) -> Vec<MarkView> {
     out
 }
 
+/// How the audio thread bent, turned and cross-read the path on the frame's tick (ADR 0006).
+pub fn path_motion(frame: &FieldFrame) -> PathMotion {
+    PathMotion {
+        morph: frame.f(at::PATH_MORPH) as f64,
+        angle: frame.f(at::PATH_ANGLE) as f64,
+        cross: frame.f(at::PROBE_CROSS) as f64,
+        probe_x: frame.f(at::PROBE_X) as f64,
+        probe_y: frame.f(at::PROBE_Y) as f64,
+    }
+}
+
+/// The 256 points of the frame's path around `(x, y)`, in field fractions
+/// (not wrapped): the shape as the audio thread moved it, by the same
+/// code the readout uses.
+fn path_around(shapes: &PathShapes, frame: &FieldFrame, x: f64, y: f64) -> Vec<(f64, f64)> {
+    let path = ScanPath::from_plain(frame.word(at::PATH) as f64);
+    let r = frame.f(at::SCAN_RADIUS) as f64;
+    let moved = MovedShape::new(path, &path_motion(frame));
+    let (from, to) = (shapes.of(path), shapes.of(next_path(path)));
+    from.iter()
+        .zip(to.iter())
+        .map(|(a, b)| {
+            let p = moved.blend(*a, *b);
+            (x + r * p.0, y + r * p.1)
+        })
+        .collect()
+}
+
 /// The two closed scan paths of `frame`, left then right, as 256 points in
 /// field fractions (not wrapped): the frame's path, centre and radius, the
-/// centres `STEREO_OFFSET · Width` apart either way (TDD §5.1).
+/// centres `STEREO_OFFSET · Width` apart either way (TDD §5.1), bent and
+/// turned as the frame says (ADR 0006). The centre and the radius in a
+/// frame are already the moved ones.
 pub fn scan_paths(shapes: &PathShapes, frame: &FieldFrame) -> [Vec<(f64, f64)>; 2] {
-    let path = ScanPath::from_plain(frame.word(at::PATH) as f64);
-    let (x, y, r) = (frame.f(at::SCAN_X) as f64, frame.f(at::SCAN_Y) as f64, frame.f(at::SCAN_RADIUS) as f64);
+    let (x, y) = (frame.f(at::SCAN_X) as f64, frame.f(at::SCAN_Y) as f64);
     let shift = STEREO_OFFSET * frame.f(at::WIDTH) as f64;
-    [-shift, shift].map(|s| shapes.of(path).iter().map(|(sx, sy)| (x + s + r * sx, y + r * sy)).collect())
+    [-shift, shift].map(|s| path_around(shapes, frame, x + s, y))
+}
+
+/// The path of the second probe (ADR 0006), when Probe Cross is above 0:
+/// the same shape around its own centre (the left and right probes are the
+/// same `STEREO_OFFSET · Width` apart; the middle one is drawn).
+pub fn probe_path(shapes: &PathShapes, frame: &FieldFrame) -> Option<Vec<(f64, f64)>> {
+    let m = path_motion(frame);
+    (m.cross > 0.0).then(|| path_around(shapes, frame, m.probe_x, m.probe_y))
 }
 
 /// A closed path given in field fractions as polylines in the picture
@@ -292,6 +329,8 @@ pub struct Overlay {
     /// The scan paths, left and right, as polylines. `None` when Scan is
     /// neither selected nor sounding.
     pub paths: Option<[Vec<Vec<Pos2>>; 2]>,
+    /// The second probe's path, when Scan is shown and Probe Cross is above 0.
+    pub probe: Option<Vec<Vec<Pos2>>>,
 }
 
 /// The overlay of `frame` for the picture at `rect`.
@@ -303,6 +342,7 @@ pub fn overlay(rect: Rect, frame: &FieldFrame, shapes: &PathShapes, with_paths: 
             .map(|m| (cell_pos(rect, m.x as f64, m.y as f64), cells_px(rect, m.radius as f64), m))
             .collect(),
         paths: with_paths.then(|| scan_paths(shapes, frame).map(|p| path_runs(rect, &p))),
+        probe: if with_paths { probe_path(shapes, frame).map(|p| path_runs(rect, &p)) } else { None },
     }
 }
 

@@ -54,7 +54,7 @@ performance events are ignored and counted, no time passes.
 * **CLAP** delivers one ordered list; it is taken as is.
 * **VST3** delivers one queue per parameter and one event list. The adapter pushes every point and event with a rank
   and sorts once (`EventBuffer::sort`, in place, in preallocated memory) by `(offset, rank, push order)`: patch
-  parameters by ascending ID (100…126), then the mapped controllers by their parameter ID (1000…1079), then notes in
+  parameters by ascending ID (100…139), then the mapped controllers by their parameter ID (1000…1079), then notes in
   list order.
 
 **(field)** The order matters more here than in the siblings: "Seed, then note" keeps the note's injection for the
@@ -94,7 +94,7 @@ is atomics, bounded, and wait-free on the audio side.
 
 | Type | Direction | Semantics |
 |---|---|---|
-| `SharedParams` | any → any | the patch as 27 atomics: what the host reads back and what a state save writes |
+| `SharedParams` | any → any | the patch as 40 atomics: what the host reads back and what a state save writes |
 | `EditBacklog` → `EditQueue` | editor → audio (and host) | bounded, ordered edits with begin/value/end; gesture pairs are never broken; the backlog is behind a mutex the audio thread never touches, the queue is a lock-free SPSC |
 | `RestoreMailbox` | main → audio | a whole validated patch plus a tag under a sequence lock over atomics; the audio thread reads one complete post or nothing; the latest post wins |
 | `SharedMeter` | audio → editor | 27 words under a sequence lock; peaks accumulate until read; the reader never waits |
@@ -126,8 +126,8 @@ to anything: the rings, mailbox and stores are owned by the plugin instance for 
 
 ## State and preset documents (`state.rs`)
 
-Canonical UTF-8 JSON, at most 64 KiB, version 1, strict: exactly `kind`, `version`, `params` (and `name`, optional
-`description` for a preset); all 27 keys; finite numbers in range; whole numbers for the five discrete parameters
+Canonical UTF-8 JSON, at most 64 KiB, version 2 (version 1 is read with the same strictness over its 27 keys: ADR 0006), strict: exactly `kind`, `version`, `params` (and `name`, optional
+`description` for a preset); all 40 keys; finite numbers in range; whole numbers for the five discrete parameters
 (written as integers); no unknown, missing or duplicate key at any level; nothing clamped, rounded or defaulted.
 Parsing builds a new value before anything is applied. Numbers are written in their shortest exact form and read
 with `float_roundtrip`, so a document round-trips bit for bit across formats and systems. A document holds the
@@ -174,7 +174,7 @@ straight to the engine.
   `sort`: by sample offset, then patch parameters in ascending ID, then the hidden MIDI-controller parameters in
   ascending ID, then note events in list order. The bindings give no cross-stream order, so this is the adapter's
   definition (TDD §8).
-* *Budget.* At most 107 parameter queues (27 parameters and 80 controller parameters) and 4097 examined points and
+* *Budget.* At most 120 parameter queues (40 parameters and 80 controller parameters) and 4097 examined points and
   events per call; beyond that the call is rejected. A negative sample offset is outside the block.
 * *Setup.* A refused `setupProcessing` (a fractional, non-finite or out-of-range rate, 64-bit samples, a block size
   below 1) **blocks activation**: `setActive(1)` fails and `process` renders flagged silence until a supported setup

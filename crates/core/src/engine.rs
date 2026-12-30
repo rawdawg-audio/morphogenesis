@@ -1153,7 +1153,14 @@ impl Engine {
             put(at::U + i, f(u[i]));
             put(at::V + i, f(v[i]));
         }
-        const { assert!(at::V + crate::field::CELLS == FRAME_WORDS) };
+        put(at::PATH_MORPH, f(input.motion.morph));
+        put(at::PATH_ANGLE, f(input.motion.angle));
+        put(at::PROBE_CROSS, f(input.motion.cross));
+        put(at::PROBE_X, f(input.motion.probe_x));
+        put(at::PROBE_Y, f(input.motion.probe_y));
+        put(at::SPECTRAL_FOCUS, f(input.focus));
+        put(at::SPECTRAL_AXIS, f(input.axis));
+        const { assert!(at::SPECTRAL_AXIS + 1 == FRAME_WORDS) };
     }
 
     /// The picture of the field as it is now, into a frame the caller owns.

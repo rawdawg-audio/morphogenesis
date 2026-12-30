@@ -80,6 +80,12 @@ pub fn paint_field(painter: &egui::Painter, rect: Rect, texture: egui::TextureId
             clipped.circle_stroke(c, *radius, Stroke::new(1.5, theme::INJECTION.gamma_multiply(strength.max(0.25))));
         }
     }
+    // The second probe (ADR 0006): thin and dimmed, under the paths it bends.
+    if let Some(runs) = &overlay.probe {
+        for run in runs {
+            clipped.add(egui::Shape::line(run.clone(), Stroke::new(1.0, theme::OVERLAY.gamma_multiply(0.55))));
+        }
+    }
     // Where Scan reads: left solid, right dashed.
     if let Some(paths) = &overlay.paths {
         for (channel, runs) in paths.iter().enumerate().rev() {

@@ -87,10 +87,10 @@ One core, one editor, two thin adapters. No plugin framework is written or adopt
 | VST3 processor class ID | `29DADC96D6A74DADAFBB299077E6F839` |
 | VST3 controller class ID | `9A3AD32F71CC4D95A2309DB152DEE1E7` |
 | VST3 sub-categories | `Instrument\|Synth` |
-| Parameter IDs / keys | 100–126, the table below (append-only; pinned by `params::tests::stable_schema_snapshot`) |
+| Parameter IDs / keys | 100–126, the table below, and 127–139, appended by ADR 0006 and listed there (append-only; pinned by `params::tests::stable_schema_snapshot`) |
 | VST3 MIDI-controller parameter IDs | `1000 + 5·channel + k`, channel 0–15, k: 0 pitch bend, 1 sustain (CC64), 2 all sound off (CC120), 3 reset controllers (CC121), 4 all notes off (CC123); 1000…1079. Hidden, not automatable, never serialized (Attractor's scheme, kept) |
-| State document | kind `morphogenesis-state`, version 1, the same bytes for CLAP and both VST3 streams |
-| Preset document | kind `morphogenesis-preset`, version 1, extension `.morphogenesispreset` |
+| State document | kind `morphogenesis-state`, version 2 (version 1, the first 27 parameters, is still read: ADR 0006), the same bytes for CLAP and both VST3 streams |
+| Preset document | kind `morphogenesis-preset`, version 2 (version 1 still read), extension `.morphogenesispreset` |
 | Bundles and packages | `Morphogenesis.clap`, `Morphogenesis.vst3`, `morphogenesis-<version>-<linux\|windows>-x86_64` |
 | Latency | 0 frames in both formats |
 

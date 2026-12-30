@@ -286,6 +286,7 @@ impl Readouts {
             }
             if c == 1 && mono {
                 self.measured.amplitudes[1] = self.measured.amplitudes[0];
+                self.measured.lobes[1] = self.measured.lobes[0];
                 self.measured.spectrum_scale[1] = self.measured.spectrum_scale[0];
                 let (left, right) = bank.spectrum.split_at_mut(1);
                 right[0].copy_from(&left[0]);

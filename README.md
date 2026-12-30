@@ -54,8 +54,8 @@ Engine is read when a note starts; sounding notes keep theirs and all read the s
   disturbance outlives the note.
 - **Eight voices**, ADSR and velocity, pitch bend, sustain pedal, zero latency, a protective
   output ceiling at 0.99, exact silence when nothing sounds (whatever the field does).
-- **A strict, versioned patch format** (`morphogenesis-state` version 1, preset files
-  `.morphogenesispreset`) shared by both plugin formats. A state is the **recipe** (27 controls
+- **A strict, versioned patch format** (`morphogenesis-state` version 2, preset files
+  `.morphogenesispreset`) shared by both plugin formats. A state is the **recipe** (40 controls
   including the Seed), not a snapshot of the grown field.
 - **An editor that shows the engine's own field**, about 30 times a second, with the seed
   places, the places of recent notes and the scan paths; it never simulates anything itself.

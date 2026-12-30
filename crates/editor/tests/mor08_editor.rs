@@ -1335,6 +1335,73 @@ fn the_injection_overlay_the_seeds_and_the_scan_paths_match_the_frame() {
         let (fx, fy) = (0.5 + 0.3 * (2.0 * t).cos(), 0.5 + 0.3 * (3.0 * t).sin());
         assert!(close(*p, screen(rect, fx * 64.0, fy * 64.0)), "trefoil point {m}: {p:?}");
     }
+    // A path the audio thread moves (ADR 0006): wandering, breathing, bent towards the trefoil, turned, and
+    // cross-read by a second probe. The overlay draws what the frame says, point for point, by the path's
+    // formula; the second probe's path is drawn around its own centre.
+    assert!(h.state().ui.field_overlay().unwrap().probe.is_none(), "no second probe without Probe Cross");
+    for (id, v) in [
+        (P::ScanPath, 1.0),
+        (P::MotionRate, 0.8),
+        (P::ScanOrbit, 0.5),
+        (P::ScanSpin, 1.0),
+        (P::ScanMorph, 0.7),
+        (P::ScanBreathe, 0.5),
+        (P::ProbeCross, 0.4),
+    ] {
+        port.host_sets(id, v);
+        rig.param(id, v);
+    }
+    let mut seen: Vec<(f32, f32, f32, f32)> = Vec::new();
+    for round in 0..3 {
+        rig.run(&mut h, 150);
+        let frame = h.state().ui.field_frame().unwrap().clone();
+        let (x, y, r) = (frame.f(at::SCAN_X) as f64, frame.f(at::SCAN_Y) as f64, frame.f(at::SCAN_RADIUS) as f64);
+        let (morph, angle) = (frame.f(at::PATH_MORPH) as f64, frame.f(at::PATH_ANGLE) as f64);
+        let (px, py) = (frame.f(at::PROBE_X) as f64, frame.f(at::PROBE_Y) as f64);
+        assert_eq!((frame.word(at::PATH), frame.f(at::PROBE_CROSS)), (1, 0.4));
+        assert!((0.0..=0.7).contains(&morph) && (0.0..1.0).contains(&angle), "round {round}: morph {morph}, angle {angle}");
+        // The Figure Eight and the Trefoil, each turned by the angle, blended by the morph.
+        let point = |cx: f64, cy: f64, m: usize| -> egui::Pos2 {
+            let t = std::f64::consts::TAU * (m % 256) as f64 / 256.0;
+            let (sin, cos) = (std::f64::consts::TAU * angle).sin_cos();
+            let turn = |(a, b): (f64, f64)| (a * cos - b * sin, a * sin + b * cos);
+            let (eight, trefoil) = (turn((t.sin(), (2.0 * t).sin())), turn(((2.0 * t).cos(), (3.0 * t).sin())));
+            let shape = (eight.0 + morph * (trefoil.0 - eight.0), eight.1 + morph * (trefoil.1 - eight.1));
+            screen(rect, (cx + r * shape.0) * 64.0, (cy + r * shape.1) * 64.0)
+        };
+        let path = path_points(&h, 0);
+        assert_eq!(path.len(), 257, "round {round}");
+        for (m, p) in path.iter().enumerate() {
+            assert!(close(*p, point(x, y, m)), "round {round}, point {m}: {p:?}");
+        }
+        let probe: Vec<egui::Pos2> = h
+            .state()
+            .ui
+            .field_overlay()
+            .unwrap()
+            .probe
+            .as_ref()
+            .expect("Probe Cross is up: the second probe is drawn")
+            .iter()
+            .flatten()
+            .copied()
+            .filter(|p| rect.expand(0.01).contains(*p))
+            .collect();
+        assert_eq!(probe.len(), 257, "round {round}");
+        for (m, p) in probe.iter().enumerate() {
+            assert!(close(*p, point(px, py, m)), "round {round}, probe point {m}: {p:?}");
+        }
+        // The second probe is about half the field away on both axes (its own wandering aside).
+        assert!((px - x - 0.5).abs() < 0.26 && (py - y - 0.5).abs() < 0.26, "round {round}: probe at ({px}, {py}), path at ({x}, {y})");
+        seen.push((frame.f(at::SCAN_X), frame.f(at::SCAN_RADIUS), frame.f(at::PATH_MORPH), frame.f(at::PATH_ANGLE)));
+    }
+    assert!(seen[0] != seen[1] && seen[1] != seen[2], "the path on screen moves with the audio thread's clock: {seen:?}");
+    for id in [P::ScanOrbit, P::ScanSpin, P::ScanMorph, P::ScanBreathe, P::ProbeCross] {
+        port.host_sets(id, 0.0);
+        rig.param(id, 0.0);
+    }
+    rig.run(&mut h, 200);
+    assert!(h.state().ui.field_overlay().unwrap().probe.is_none());
     // The paths belong to Scan: with another engine selected and no Scan note sounding there are none.
     rig.events.push(0, EventKind::AllSoundOff { channel: 0 });
     rig.run(&mut h, 40);

@@ -206,18 +206,7 @@ pub fn sample_moved_path(
             sum += s;
         }
     }
-    let mean = sum / TABLE as f64;
-    let mut peak = 0.0f64;
-    for s in out.iter_mut() {
-        *s -= mean;
-        let a = s.abs();
-        peak = if a > peak { a } else { peak };
-    }
-    if peak < FLAT {
-        out.fill(0.0);
-        return false;
-    }
-    true
+    centre(out, sum)
 }
 
 /// `q` at field fraction `(fx, fy)`: bilinear between the four cells around
@@ -239,18 +228,11 @@ pub fn bilinear(q: &[f64], fx: f64, fy: f64) -> f64 {
 /// readout is exactly silent (TDD §4.2: a uniform field has no field audio).
 pub const FLAT: f64 = 1.0e-9;
 
-/// Reads the 256 path samples of `geometry` with its centre moved by
-/// `shift` on x, and removes their mean. Returns `false` for a flat path
-/// (every centred sample below [`FLAT`]): `out` is then all zeros.
-pub fn sample_path(q: &[f64], shapes: &PathShapes, geometry: &ScanGeometry, shift: f64, out: &mut [f64; TABLE]) -> bool {
-    let shape = shapes.of(geometry.path);
-    let (cx, cy, r) = (geometry.x + shift, geometry.y, geometry.radius);
-    let mut sum = 0.0;
-    for m in 0..TABLE {
-        let s = bilinear(q, cx + r * shape[m].0, cy + r * shape[m].1);
-        out[m] = s;
-        sum += s;
-    }
+/// Removes the mean (`sum / 256`) from the path samples. Returns `false`
+/// for a flat reading (every centred sample below [`FLAT`]): `out` is then
+/// all zeros.
+#[inline]
+fn centre(out: &mut [f64; TABLE], sum: f64) -> bool {
     let mean = sum / TABLE as f64;
     let mut peak = 0.0f64;
     for s in out.iter_mut() {
@@ -263,6 +245,21 @@ pub fn sample_path(q: &[f64], shapes: &PathShapes, geometry: &ScanGeometry, shif
         return false;
     }
     true
+}
+
+/// Reads the 256 path samples of `geometry` with its centre moved by
+/// `shift` on x, and removes their mean. Returns `false` for a flat path
+/// (every centred sample below [`FLAT`]): `out` is then all zeros.
+pub fn sample_path(q: &[f64], shapes: &PathShapes, geometry: &ScanGeometry, shift: f64, out: &mut [f64; TABLE]) -> bool {
+    let shape = shapes.of(geometry.path);
+    let (cx, cy, r) = (geometry.x + shift, geometry.y, geometry.radius);
+    let mut sum = 0.0;
+    for m in 0..TABLE {
+        let s = bilinear(q, cx + r * shape[m].0, cy + r * shape[m].1);
+        out[m] = s;
+        sum += s;
+    }
+    centre(out, sum)
 }
 
 /// The Scan coefficients of centred `samples`: `C_n = DFT/256` for

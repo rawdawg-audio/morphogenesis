@@ -404,6 +404,26 @@ fn cases() -> Vec<Case> {
     v.push(at("Colony alone, 8 voices", [0, 0, 8], worst_patch(), Load::Steady));
     v.push(at("field only, no voices", [0, 0, 0], worst_patch(), Load::Steady));
     v.push(at("frozen field, 8 voices on three engines", [3, 2, 3], worst_patch().with(P::Freeze, 1.0), Load::Steady));
+    // ADR 0006: the moved path with the second probe, the directional spectrum of both channels, the
+    // drifting chemistry and eight pulses a second from every held note, all at once.
+    let mut motion = worst_patch();
+    for (id, value) in [
+        (P::MotionRate, 2.0),
+        (P::DriftFeed, 1.0),
+        (P::DriftKill, 1.0),
+        (P::DriftDiffusion, 1.0),
+        (P::ScanOrbit, 1.0),
+        (P::ScanSpin, 1.0),
+        (P::ScanBreathe, 1.0),
+        (P::ScanMorph, 1.0),
+        (P::ProbeCross, 1.0),
+        (P::SpectrumFocus, 1.0),
+        (P::SpectrumSpin, 1.0),
+        (P::DisturbRate, 8.0),
+    ] {
+        motion = motion.with(id, value);
+    }
+    v.push(at("every motion control at full depth, 8 voices on three engines", [3, 2, 3], motion, Load::Steady));
     v
 }
 

@@ -79,7 +79,24 @@ pub mod at {
     /// `u` then `v`, row-major, as `f32`.
     pub const U: usize = MARKS_AT + MARKS * MARK_WORDS;
     pub const V: usize = U + CELLS;
-    pub const END: usize = V + CELLS;
+    /// What the motion clock did to the readout on the last tick (ADR 0006).
+    /// The moved centre and radius are in `SCAN_X`, `SCAN_Y`, `SCAN_RADIUS`,
+    /// the drifted chemistry in `FEED`, `KILL`, `DU`, `DV`.
+    pub const MOTION: usize = V + CELLS;
+    /// How far the path is bent towards the next shape, `0..=1`.
+    pub const PATH_MORPH: usize = MOTION;
+    /// Turns by which the Figure Eight and the Trefoil are rotated.
+    pub const PATH_ANGLE: usize = MOTION + 1;
+    /// Probe Cross.
+    pub const PROBE_CROSS: usize = MOTION + 2;
+    /// Centre of the second probe, field fractions (meaningful with Probe Cross above 0).
+    pub const PROBE_X: usize = MOTION + 3;
+    pub const PROBE_Y: usize = MOTION + 4;
+    /// Spectral Focus.
+    pub const SPECTRAL_FOCUS: usize = MOTION + 5;
+    /// The spectral angle in half turns, spin included (meaningful with Spectral Focus above 0).
+    pub const SPECTRAL_AXIS: usize = MOTION + 6;
+    pub const END: usize = MOTION + 7;
 }
 
 /// Words per frame.

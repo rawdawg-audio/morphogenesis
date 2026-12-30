@@ -96,7 +96,7 @@ distinct is the owner's listening (MOR-15).
 ## Work budget (TDD §8, §14)
 
 Per tick: ≤ 16 substeps × 4096 cells × 2 species; 1 analysis pass; 2 path readings; 2 + 28 FFTs of 256 points; 128
-FFTs of 64 points; 16 tile means. Per sample: 27 smoothers while a control glides; 8 voices (eight table reads each: two
+FFTs of 64 points; 16 tile means. Per sample: 40 smoothers while a control glides; 8 voices (eight table reads each: two
 cutoffs × two banks × two channels; or 16 rotations for Colony), 16 residuals. Per note-on: ≤ 196 cells.
 
 First measurement, core only, on the development machine (12th Gen Intel i7-12650H, WSL2, shared with six other

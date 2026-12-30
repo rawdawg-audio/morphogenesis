@@ -29,7 +29,7 @@ limitations is not. The "Evidence" column names the test that proves each line; 
 | Determinism | SplitMix64 of the seed for the initial patches and the spectral phases; the scalar FFT planner; the pure-arithmetic sine; no clock, OS randomness or keyed hash | `mor01_field`, `mor05_timeline` |
 | One parameter, state and DSP implementation | `mor_core`; adapters translate events and values only | ABI tests compare both formats with the engine |
 | Complete, ordered note lifecycle; a late note-off never releases another note | ledger of logical note-ons with FIFO release per dialect and tombstones; every voice and residual reports its end exactly once | `mor05_voices` |
-| State is transactional and holds the recipe only | whole document validated into a new value before anything is applied; 27 parameters, no field, no voices | `mor07_state`, ABI tests |
+| State is transactional and holds the recipe only | whole document validated into a new value before anything is applied; 40 parameters, no field, no voices, no motion phase | `mor07_state`, ABI tests |
 | Honest telemetry | the editor's field is a copy of the audio thread's own arrays with the tick it was taken at; meters come from the audio thread; a preview is labelled as one | `rt` unit tests, `mor08_editor` |
 | The editor never changes the audio | telemetry is lossy, wait-free and one-way; nothing is published while no editor is open | `rt` unit tests, `mor08_editor` |
 | No silent degradation | steals, evictions, solver, readout, voice and output faults, ledger overflows, rejected calls, malformed events, dropped note ends and protection activity are counted and shown | `mor05`, `mor06`, `mor08` |
