@@ -335,13 +335,20 @@ fn play_round(
 fn fault_drill(host: &mut CoreHost, rate: f64) -> Res<()> {
     let tick = (rate / 60.0).ceil() as usize + 1;
     let (mut l, mut r) = (vec![0.0f32; tick], vec![0.0f32; tick]);
-    // Make sure the solver runs on the next tick, whatever the round left behind.
+    // Make sure the solver runs on the next tick, whatever the round left behind, and that no held
+    // note disturbs the field during the drill (ADR 0006): an injection applied on the tick whose
+    // candidate is refused is part of the last good field, and the comparison below would not know it.
     host.process(
-        &[(0, EventKind::Param { id: P::Freeze, plain: 0.0 }), (0, EventKind::Param { id: P::Evolution, plain: 480.0 })],
+        &[
+            (0, EventKind::Param { id: P::Freeze, plain: 0.0 }),
+            (0, EventKind::Param { id: P::Evolution, plain: 480.0 }),
+            (0, EventKind::Param { id: P::DisturbRate, plain: 0.0 }),
+        ],
         &mut l,
         &mut r,
     )?;
-    for _ in 0..8 {
+    // A second: the Disturbance Rate glides to exactly 0 (40 ms time constant) and the last pulse is applied.
+    for _ in 0..64 {
         host.process(&[], &mut l, &mut r)?;
     }
     let before = host.engine.take_meter();
