@@ -1,0 +1,253 @@
+# Morphogenesis — user guide
+
+> **Written while the plugin is being finished.** Everything described here is implemented and tested, but the
+> plugin is not released and **nobody has auditioned it**: statements about sound are design intent or measurements
+> until the owner's listening gate (MOR-15) is done. Status: [PROGRESS.md](../PROGRESS.md).
+
+Morphogenesis is an instrument: put it on an instrument track and play it with MIDI. Inside it a small chemical
+world is simulated: a square of 64 × 64 cells in which two substances diffuse, react, are fed and removed (the
+Gray–Scott model). Spots, stripes and labyrinths grow in it, move, settle or die. **That field is the sound source.**
+There is one field per plugin instance; all eight voices read it, and every note you play disturbs it.
+
+## Three things to know first
+
+1. **Notes change the instrument.** A note-on converts some of the reactant into product around a place that
+   belongs to its key (the pitch class runs left to right, the octave top to bottom). The disturbance stays after
+   the note ends and grows, spreads or dies by the chemistry. The same key played later is heard through a field the
+   earlier notes changed. With the same seed and the same notes at the same times, a performance repeats exactly.
+2. **The field has its own time.** It advances while the host is processing audio, at the Evolution Rate, whether
+   or not a note sounds. Nothing sounds without a note. When the host stops processing (transport stopped in some
+   hosts, a bypassed or suspended track), the field stops too and continues where it was.
+3. **A saved project stores the recipe, not the field.** Saving stores the 27 controls, including the Seed.
+   Loading starts the field again from that seed: you get the same instrument, not the grown field you had when you
+   saved. Bouncing a passage from the start of a note timeline is repeatable; "resume this mature colony" is not
+   something version 0.1 does.
+
+## The three engines
+
+The **Engine** control chooses how the *next* note reads the field. Notes that are sounding keep theirs, so engines
+can overlap; all of them read the same field.
+
+**Scan.** A closed path is laid on the field (a circle, a figure eight or a three-lobed trace) and the field is read
+along it: once around the path is one cycle of the waveform, played at the key's pitch. As the field changes under
+the path, the waveform changes.
+
+- The path's shape, size and position are timbre controls. A larger path crosses more structures and gives more
+  harmonics. They never change the pitch.
+- Where the path crosses nothing, there is nothing to read: a path lying in an empty part of the field is silent.
+- A waveform read from a field need not contain its first harmonic. Such a note sounds an octave or more above the
+  key, or ambiguous. The Pitch Anchor (below) fixes the pitch when you want it fixed.
+
+**Spectrum.** The whole field is analysed for how much structure it has at each size, and that becomes the note's
+harmonic spectrum: large structures are low harmonics, fine structures high ones (45 harmonics at most). **Spectral
+Tilt** darkens it.
+
+- Spectrum does not care *where* in the field things are, only how much structure of each size there is. Two
+  different-looking fields can sound alike here; Scan would tell them apart.
+- A typical pattern has most of its power around the 5th to 10th harmonic and little at the fundamental: an organ
+  mixture without its 8-foot stop. Tilt and the Anchor bring the fundamental up.
+- With Stereo Width, the left channel hears structure that varies left-to-right, the right channel structure that
+  varies top-to-bottom.
+
+**Colony.** The field is divided into 4 × 4 regions. Each region has a resonator, a decaying sine. At the note-on
+every resonator is struck as hard as its region is full of product; after that it rings and fades (**Resonance
+Decay**). When a region's content changes, its resonator is struck again, gently (**Activity Excitation**).
+
+- On a field that is not changing, a Colony note is one strike that dies away, by design. On a restless field it
+  keeps being played by the chemistry.
+- **Inharmonicity** stretches the sixteen resonators away from the harmonic series and lets each region's fullness
+  detune its own resonator. At 0 they are harmonics 1 to 16.
+- Colony needs product in the field. **On a freshly loaded or reseeded field the first strike is faint**; a second
+  later, with a fast Evolution Rate, it is not. Colony is also quieter overall than the other engines at the same
+  Output (about 25 dB in measurements); its presets sit at +6 dB. This is a known shortcoming recorded for the
+  owner's decision.
+- The regions are a coarse measure. Colony does not count or track colonies.
+
+## The Pitch Anchor
+
+**Pitch Anchor** blends a plain sine at the note's pitch with the field's sound. At 0 you hear the field alone,
+which can be octave-ambiguous, very quiet, or exactly silent when the field has gone flat. At 1 you hear only the
+sine. It is the only sound source that does not come from the field, it is visible, and it is fully off at 0. The
+default is 0.2.
+
+## When the field goes quiet
+
+Some Feed and Kill settings let the pattern die out or flood the field evenly. A flat field has nothing for Scan and
+Spectrum to read, so with the Anchor at 0 the note is held but silent. The editor says "low contrast". This is what
+the chemistry does at those settings, not a fault. To bring it back: play notes (they inject), change Feed and Kill,
+press **Reseed**, or turn up the Anchor. The plugin never invents a pattern or boosts a faint one.
+
+## What changes immediately and what waits
+
+- **Engine**, **Injection** and **Injection Radius** are read when a note starts.
+- **Freeze**, **Seed** and **Scan Path** act on the next field tick (a 60th of a second); a new path or a new seed
+  crossfades over the tick after that. Nothing clicks and no note restarts.
+- **Attack**, **Decay** and **Release** are read when their stage begins.
+- Everything else glides (10 to 40 ms). What the field or the readout uses is picked up on each tick.
+
+## Controls
+
+All 27 parameters are automatable in both plugin formats. Ranges and defaults are exact.
+
+### Engine
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| **Engine** | Scan, Spectrum, Colony | Scan | How the next note reads the field |
+
+### Field
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| **Feed F** | 0.01 … 0.08 | 0.035 | How fast the reactant is replenished |
+| **Kill k** | 0.045 … 0.075 | 0.060 | How fast the product is removed |
+| **Diffusion U** | 0.08 … 0.24 | 0.16 | How fast the reactant spreads. Larger values make larger structures |
+| **V:U** | 0.25 … 0.75 | 0.5 | The product's diffusion as a fraction of the reactant's; the editor shows the resulting Dv |
+| **Evolution Rate** | 0 … 480 model-time units per second | 180 | How fast the chemistry runs. 0 stops it; notes still inject |
+| **Freeze Field** | off, on | off | Stops the chemistry **and** ignores what notes would inject. Scan geometry, Field Blend and Width still work on the frozen field. Nothing is caught up when you release it |
+| **Seed** | whole numbers 0 … 65535 | 2026 | Places the six starting patches. Changing it restarts the field from that seed |
+
+Feed and Kill together decide the regime. A rough map for the default diffusion, from a survey of the solver (your
+seed and your notes move the borders):
+
+| Feed | Kill | What the field does |
+|---|---|---|
+| 0.014 … 0.022 | 0.047 … 0.053 | never settles: structures keep forming and breaking |
+| 0.026 … 0.058 | 0.055 … 0.059 | stripes and labyrinths with strong contrast that settle within half a minute at the default rate |
+| 0.034 … 0.058 | 0.061 … 0.065 | sparse, sharp, still spots |
+| 0.035 | 0.060 (the default) | spots and worms that keep rearranging for some ten seconds, then slowly settle |
+| 0.03 and above | 0.053 and below | product floods the field evenly within a few seconds: silent in Scan and Spectrum, an even bell in Colony |
+| low Feed with high Kill (for example 0.014 / 0.054) | | the pattern dies; the field stays empty |
+
+**Reseed** (a button next to Seed) adds 1 to the seed, as an ordinary automatable edit. To restart the field *with
+the same seed*: reload the preset, use the host's reset, or press Reseed and set the seed back.
+
+### Injection
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| **Injection** | 0 … 1 | 0.35 | How much of the reactant a note-on converts at its key's place, scaled by velocity. 0 plays the field without changing it |
+| **Injection Radius** | 2 … 6 cells | 4 | The size of the disturbance |
+
+Velocity always scales the injection, whatever the Velocity control (which only concerns loudness) says. With the
+default Scan circle, A4 and D4 sit almost exactly on the path: playing them changes the default waveform directly.
+
+### Scan
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| **Field Blend** | 0 … 1 | 0.65 | What Scan and Spectrum read: at 0 where the reactant is used up (smoother), at 1 where the product is (sharper). Colony always measures the product |
+| **Scan Path** | Circle, Figure Eight, Trefoil Trace | Circle | The path's shape. Scan only |
+| **Scan Center X**, **Scan Center Y** | 0 … 1 | 0.5 | Where the path is. The field wraps around: 0 and 1 are the same place. Scan only |
+| **Scan Radius** | 0.08 … 0.45 of the field | 0.32 | The path's size. Scan only |
+
+### Spectrum
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| **Spectral Tilt** | 0 … 1.5 | 0.25 | Harmonic n is scaled by n to the power of minus this. 0 leaves the field's spectrum as measured. Spectrum only |
+
+### Colony
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| **Resonance Decay** | 0.04 … 4 s | 0.7 s | Time for a resonator to fall to 37 % of its level |
+| **Inharmonicity** | 0 … 1 | 0.35 | Stretch and field-dependent detuning of the resonators |
+| **Activity Excitation** | 0 … 1 | 0.65 | How strongly a change in a region re-strikes its resonator |
+
+### Stereo, anchor, output
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| **Stereo Width** | 0 … 1 | 0.3 | Scan: left and right read two paths a little apart. Spectrum: left hears horizontal structure, right vertical. Colony: the four columns of regions are panned. 0 is exact mono (both channels identical) |
+| **Pitch Anchor** | 0 … 1 | 0.2 | See above |
+| **Output** | −60 dB … +6 dB | −6 dB | Output level |
+
+Each voice has a fixed 12 dB of headroom that does not change with the number of notes, so one note is quieter than
+a chord and adding notes never turns the others down. Nothing normalizes a quiet field: a faint pattern is a faint
+sound. The output passes through a protective ceiling that is transparent below 0.85 of full scale and never lets
+the signal exceed 0.99; the editor shows when it is working.
+
+### Envelope
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| **Attack** | 2 ms … 10 s | 25 ms | Time to rise from silence to full level |
+| **Decay** | 2 ms … 10 s | 350 ms | Time to fall from full level to the sustain level |
+| **Sustain** | 0 … 1 | 0.75 | Level held while the key (or the pedal) is down |
+| **Release** | 2 ms … 20 s | 1 s | Time to fade to silence after the key and the pedal are up |
+| **Velocity** | 0 … 1 | 0.8 | How much key velocity changes loudness. 0 plays every note at full level |
+
+## Playing
+
+- **Polyphony:** eight voices. A ninth note takes the quietest releasing voice, or the oldest. The field is not per
+  voice: there is one.
+- **Pitch bend:** ±2 semitones, per channel. **Sustain pedal** (CC64), **all notes off** (CC123), **all sound off**
+  (CC120) and **reset controllers** (CC121) work per channel.
+- **No latency.** The plugin reports none and adds none.
+- **Releases** can last up to 20 seconds; the plugin reports that tail to the host.
+- No MPE, no per-note expression, no microtonal tuning, no tempo sync, no built-in effects. Morphogenesis is made to
+  be followed by other plugins in the host.
+
+## The editor
+
+*(This section is completed with the editor's final layout; see the screenshots in
+`docs/verification/screenshots/`.)*
+
+- The **field view** shows the audio engine's own field, about 30 times a second: nothing in the picture is
+  animated by the editor. You can look at the reactant (U), the product (V) or what Scan and Spectrum read (Blend).
+  The six seed places, the places of recent notes and, for Scan, the left and right paths are drawn over it.
+- The **Scan**, **Spectrum** and **Colony** views show the waveform the next ticks ramp to, the harmonic amplitudes
+  of both channels, and the sixteen regions with how full each is and how much it just changed.
+- The status line says whether the field is evolving, frozen, stopped (rate 0), has low contrast, or was paused by a
+  solver fault (which should never happen with any setting; if it does, Reseed clears it and please report it), with
+  the model time, the tick count and the effective rate.
+- What you hear lags the picture by one tick (a 60th of a second): the sound ramps to each new readout.
+- Before the host has started the audio engine the editor shows a **preview** of the seed field, labelled as such.
+- Every control is a normal host parameter: drags, the mouse wheel, typed values and double-click-to-default are
+  recorded as automation like any other edit.
+- If the editor cannot open (no usable OpenGL), the instrument still plays and every control is available in the
+  host's own parameter view.
+
+## Presets
+
+Eighteen factory presets, six per engine. Each one is a starting chemistry with a way of reading it; none has been
+auditioned by a person yet.
+
+**Scan:** Bioluminescence (warm pad), Living Reed (low lead), Labyrinth Choir (dense sustained, field only),
+Blooming Glass (struck, remembers notes), Pulsing Coral (bass that turns over), Rupture (harsh restless drone, field
+only).
+
+**Spectrum:** Harmonic Garden (organ that re-registers), Ionic Cathedral (broad upper partials), Cellular Mist (soft,
+still), Prismatic Colony (stereo shimmer, field only), Chemical Organ (stable, for keys), Crystal Lattice (dense
+high band).
+
+**Colony:** Spore Bells (even bell), Metallic Habitat (inharmonic pluck, field only), Insectoid Cavern (re-struck by
+the chemistry, field only), Glass Germination (bell that evens out), Crumbling Shell (percussion, field only),
+Symbiotic Pulse (modal drone).
+
+Fourteen of the eighteen have the Anchor at 0.1 or below: what you hear is the field. Your own presets are saved as
+`.morphogenesispreset` files, which hold the same 27 values and can be exchanged.
+
+## Installing
+
+Packages are unsigned and not released. To install a locally built package for your user only:
+
+```bash
+cargo xtask install --from dist/morphogenesis-0.1.0-linux-x86_64
+```
+
+It copies `Morphogenesis.clap` to `~/.clap` and the `Morphogenesis.vst3` folder to `~/.vst3` on Linux (on Windows:
+`%LOCALAPPDATA%\Programs\Common\CLAP\` and `%LOCALAPPDATA%\Programs\Common\VST3\`), verifies the package first,
+and refuses to overwrite an installed copy unless you pass `--force`; a forced install that fails leaves the
+installed copy in place. Other folders: `--clap-dir`, `--vst3-dir`. No administrator rights are needed; `INSTALL.txt`
+in the package says the same for copying by hand.
+
+## Known limitations
+
+- A project restores the recipe, not the grown field (above).
+- The field only advances while the host processes audio.
+- Colony is quiet, and faint on a new field (above).
+- Bright Scan waveforms carry some aliasing (measured at about 35 dB below the signal in the worst case found, 50 dB
+  and more typically).
+- Windows packages built on the development machine are GNU builds; MSVC builds come from CI.
