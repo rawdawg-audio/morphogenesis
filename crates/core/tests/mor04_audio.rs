@@ -585,3 +585,59 @@ fn scan_geometry_changes_timbre_not_pitch() {
         }
     }
 }
+
+/// Inside the taper (0.40 … 0.48 of the sample rate) the fundamental is at
+/// the raised cosine's level, for the anchor sine and for field audio alike:
+/// key 127 bent up two semitones at 32 kHz is 14 080 Hz, 0.44·f_s, half level.
+#[test]
+fn the_fundamental_taper_scales_anchor_and_field_alike() {
+    let fs = 32_000.0;
+    let hz = common::key_hz(129.0);
+    assert!((hz / fs - 0.44).abs() < 1e-12);
+    let play = |values: &ParamValues| {
+        let mut e = engine_at(&values.with(P::Freeze, 1.0).with(P::Width, 0.0), fs);
+        let first = e.readouts().target().scan[0].mip(0).to_vec();
+        let mut t = Timeline::new();
+        t.at(0, EventKind::PitchBend { channel: 0, value: 1.0 });
+        t.note(64, 60_000, 0, 127, 1.0);
+        let (audio, _) = render_into(&mut e, &mut t, 4_000 + 16_384, &[256]);
+        (tone(&mono(&audio, 4_000, 16_384), fs, hz).0, first)
+    };
+    // The anchor alone: ¼ of full scale times the taper of ½.
+    let (anchor, _) = play(&flat(Mode::Scan, 1.0));
+    assert!((anchor - 0.125).abs() < 5e-4, "anchor at 0.44·f_s: {anchor}");
+    // The field alone: only the first harmonic is below the limit; its level is the
+    // single-harmonic table's amplitude, times ¼, times the same ½.
+    let (field, table) = play(&flat(Mode::Scan, 0.0));
+    let amplitude = table.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+    assert!(amplitude > 1e-3, "the seed field has a first harmonic on the default path: {amplitude}");
+    // (Linear interpolation of a 256-point table at 0.44 cycles per sample costs a further
+    // sinc²(1/256): 0.005 %.)
+    assert!((field / (0.25 * amplitude * 0.5) - 1.0).abs() < 5e-3, "field at 0.44·f_s: {field} vs {}", 0.125 * amplitude);
+    // Well below the taper nothing is scaled: the same anchor an octave down is at ¼.
+    let mut t = Timeline::new();
+    t.note(0, 60_000, 0, 117, 1.0);
+    let (audio, _) = render(&flat(Mode::Scan, 1.0), fs, &mut t, 20_384, &[256]);
+    let (level, _) = tone(&mono(&audio, 4_000, 16_384), fs, common::key_hz(117.0));
+    assert!((level - 0.25).abs() < 5e-4, "{level}");
+}
+
+/// The scope the editor draws is the output itself: the first frames of the
+/// call, exactly as they were written to the host's buffers.
+#[test]
+fn the_scope_is_the_output() {
+    let mut e = engine_at(&ParamValues::default().with(P::Width, 1.0), FS);
+    let mut events = mor_core::midi::EventBuffer::new();
+    events.push(0, EventKind::NoteOn { origin: mor_core::midi::Origin::Midi, channel: 0, key: 57, note_id: -1, velocity: 1.0 });
+    let (mut l, mut r) = (vec![0.0f32; 3000], vec![0.0f32; 3000]);
+    e.process(&events, &mut l, &mut r);
+    let scope = e.scope();
+    assert_eq!(scope.len(), mor_core::engine::SCOPE_STAGE);
+    assert!(scope.iter().enumerate().all(|(i, f)| f[0] == l[i] && f[1] == r[i]));
+    assert!(scope.iter().any(|f| f[0] != 0.0) && scope.iter().any(|f| f[0] != f[1]), "a real, stereo signal");
+    // A short call stages exactly its own frames.
+    events.clear();
+    e.process(&events, &mut l[..100], &mut r[..100]);
+    assert_eq!(e.scope().len(), 100);
+    assert!(e.scope().iter().enumerate().all(|(i, f)| f[0] == l[i] && f[1] == r[i]));
+}

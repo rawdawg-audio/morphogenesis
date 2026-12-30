@@ -191,8 +191,12 @@ the signal exceed 0.99; the editor shows when it is working.
 
 ## The editor
 
-*(This section is completed with the editor's final layout; see the screenshots in
-`docs/verification/screenshots/`.)*
+The window opens at 1100 × 700 and can be resized down to 780 × 520 (the lower panels then scroll) and up to twice
+the default. Top row: preset arrows and menu, Save / Load for your own preset files, the engine the next note will
+use, and Panic (silences every note; the patch and the field are not touched). Left: the field. Middle: Engine,
+Field, Note injection, Stereo and pitch. Right: the readout view and the three engines' own controls, each labelled
+with the notes it affects. Bottom: envelope, level, the output scope and meters, and the counters. Real captures
+are in `docs/verification/screenshots/`.
 
 - The **field view** shows the audio engine's own field, about 30 times a second: nothing in the picture is
   animated by the editor. You can look at the reactant (U), the product (V) or what Scan and Spectrum read (Blend).

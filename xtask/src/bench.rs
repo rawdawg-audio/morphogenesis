@@ -1,158 +1,343 @@
-//! Processing-time measurements and the soak run.
+//! Processing-time measurements (TDD §14, MOR-06).
 //!
-//! `bench` times `Engine::process` per block for the cases of TDD §13 and
-//! writes a table. `soak` runs the engine for a wall-clock duration under
-//! random admissible events and checks every block.
+//! `bench` times the process call per block for the cases of TDD §14, on
+//! the core engine and, with `--package`, on the packaged CLAP and VST3
+//! binaries loaded from the unpacked package, and writes a table with the
+//! blocks that contain a field tick and the blocks that do not reported
+//! separately.
 //!
 //! These are software measurements on whatever machine runs them. They are
 //! not a real-time audio device test: no audio callback, no xrun counter.
+//! Nothing is reduced to make a number: every case runs the full 64×64
+//! field, all three readouts on every tick and the stated voices, and a
+//! case whose field did not take the stated number of substeps is an error.
 
+use crate::host::{ClapHost, CoreHost, Ev, Instrument, Vst3Host};
+use crate::package::{CLAP_NAME, VST3_NAME};
 use crate::{Args, Res};
 use mor_core::analysis::Rng;
-use mor_core::dynamics::{Mode, Model};
-use mor_core::engine::{Engine, PrepareSpec, CEILING};
-use mor_core::midi::{EventBuffer, EventKind, NoteAddr, Origin, MAX_EVENTS};
-use mor_core::params::{ParamId as P, ParamValues, DESCRIPTORS};
-use mor_core::rt::Telemetry;
+use mor_core::engine::CEILING;
+use mor_core::field::{MAX_STEPS, TICK_HZ};
+use mor_core::midi::{EventKind, Origin};
+use mor_core::params::{ParamId as P, ParamValues};
+use mor_core::readout::telemetry::flags;
 use std::fmt::Write as _;
-use std::time::{Duration, Instant};
+use std::path::Path;
+use std::time::Instant;
 
-#[derive(Clone, Copy, PartialEq)]
-enum Load {
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Load {
     /// Notes held, nothing else.
     Steady,
-    /// Eight automation points per block on every continuous flow control.
+    /// One automation point every 64 frames on each of sixteen continuous parameters.
     Automation,
-    /// A new note every block: every block steals a voice.
-    Steals,
-    /// 4096 events in every block (automation and notes): the admission limit.
-    Burst,
+    /// A new note every 128 frames, never released: every note steals a voice and injects into the field.
+    NoteStorm,
+    /// A new Seed every 1600 frames: the field is written anew on every second tick.
+    Reseed,
+    /// A state load every 1600 frames: the whole patch is restored and the field written anew.
+    Restore,
 }
 
-struct Case {
-    name: String,
-    rate: f64,
-    block: usize,
-    voices: usize,
-    patch: ParamValues,
-    /// First key; voices play consecutive keys from here.
-    key: u8,
-    load: Load,
+#[derive(Clone)]
+pub struct Case {
+    pub name: String,
+    pub rate: f64,
+    pub block: usize,
+    /// Held voices on Scan, Spectrum and Colony.
+    pub voices: [usize; 3],
+    pub patch: ParamValues,
+    pub load: Load,
 }
 
-struct Stats {
-    blocks: usize,
-    mean: f64,
-    p50: f64,
-    p95: f64,
-    p99: f64,
-    p999: f64,
-    max: f64,
-    over: usize,
-    /// Voices rate-limited at the end of the run.
-    capped: u32,
-    steals: u32,
+/// The worst admitted field: Evolution Rate 480 (16 substeps on every
+/// tick), both stereo channels of every readout (Stereo Width 1), voices
+/// that never fade (Sustain 1).
+pub fn worst_patch() -> ParamValues {
+    ParamValues::default().with(P::Evolution, 480.0).with(P::Width, 1.0).with(P::Sustain, 1.0)
 }
 
-/// The patch that makes `model` work hardest in `mode`: Orbit at Rate 4 on
-/// high keys asks for more model time per tick than the step budget allows,
-/// so every tick takes the full four RK4 steps.
-fn patch(model: Model, mode: Mode, rate: f64) -> ParamValues {
-    ParamValues::default()
-        .with(P::Model, model.index() as f64)
-        .with(P::Mode, mode.index() as f64)
-        .with(P::Dynamics, model.canonical_u())
-        .with(P::Rate, rate)
-        .with(P::Width, 1.0)
-        .with(P::Influence, 1.0)
-        .with(P::Sustain, 1.0)
-}
+/// The parameters the automation moves, with the range each stays in. The
+/// chemistry stays near the patch's regime so the field keeps its pattern
+/// (a flat field would make the readouts cheaper); Evolution Rate, Engine,
+/// Seed and Freeze are not touched, so the tick work is the case's.
+const MOVING: [(P, f64, f64); 16] = [
+    (P::Feed, 0.033, 0.037),
+    (P::Kill, 0.059, 0.061),
+    (P::DiffusionU, 0.15, 0.17),
+    (P::DiffusionRatio, 0.48, 0.52),
+    (P::FieldBlend, 0.4, 0.9),
+    (P::ScanX, 0.0, 1.0),
+    (P::ScanY, 0.0, 1.0),
+    (P::ScanRadius, 0.08, 0.45),
+    (P::Width, 0.3, 1.0),
+    (P::Anchor, 0.0, 0.4),
+    (P::SpectralTilt, 0.0, 1.5),
+    (P::ColonyDecay, 0.2, 4.0),
+    (P::ColonyInharm, 0.0, 1.0),
+    (P::ColonyExcite, 0.0, 1.0),
+    (P::Sustain, 0.6, 1.0),
+    (P::OutputDb, -12.0, -3.0),
+];
+const AUTOMATION_EVERY: u64 = 64;
+const STORM_EVERY: u64 = 128;
+const RESET_EVERY: u64 = 1600;
 
-fn note_on(key: u8, id: i32) -> EventKind {
+fn native_on(key: u8, id: i32) -> EventKind {
     EventKind::NoteOn { origin: Origin::Native, channel: 0, key, note_id: id, velocity: 1.0 }
 }
 
-fn run_case(case: &Case, seconds: f64) -> Res<Stats> {
-    let mut engine = Engine::new(PrepareSpec { sample_rate: case.rate, max_block: case.block }, &case.patch)?;
-    // Telemetry is on, as with an open editor; a reader drains it so the rings never fill.
-    let telemetry = Telemetry::default();
-    telemetry.set_enabled(true);
-    let mut events = EventBuffer::new();
-    for k in 0..case.voices {
-        events.push(0, note_on(case.key + k as u8, k as i32));
+/// The events of a case, by absolute frame. Events of different classes
+/// never share a frame, so every format orders them the same way.
+pub struct Feed {
+    case: Case,
+    rng: Rng,
+    setup: Vec<(u64, EventKind)>,
+}
+
+impl Feed {
+    pub fn new(case: &Case) -> Feed {
+        // The held voices: the engine is latched per note, so Engine is set one frame before each group.
+        let mut setup = Vec::new();
+        let mut id = 0;
+        for (m, count) in case.voices.iter().enumerate() {
+            if *count > 0 {
+                setup.push((2 * m as u64, EventKind::Param { id: P::Mode, plain: m as f64 }));
+                for _ in 0..*count {
+                    // Keys from A1 up in fifths: a spread of table levels and injection sites.
+                    setup.push((2 * m as u64 + 1, native_on(33 + (7 * id as u8) % 60, id)));
+                    id += 1;
+                }
+            }
+        }
+        Feed { case: case.clone(), rng: Rng(1), setup }
     }
-    let (mut l, mut r) = (vec![0.0f32; case.block], vec![0.0f32; case.block]);
-    engine.process(&events, &mut l, &mut r);
-    let blocks = ((case.rate * seconds) as usize / case.block).max(10);
-    let mut times = Vec::with_capacity(blocks);
-    let mut rng = Rng(1);
-    let moving = [P::Dynamics, P::Rate, P::Projection, P::Influence, P::Width, P::Sustain, P::OutputDb];
-    let mut next_id = case.voices as i32;
-    for b in 0..blocks {
-        events.clear();
-        match case.load {
-            Load::Steady => {}
+
+    /// Frames of setup before the measured part.
+    pub fn setup_frames(&self) -> u64 {
+        8
+    }
+
+    /// The events of the block `[pos, pos + len)`, in time order.
+    pub fn block(&mut self, pos: u64, len: usize, out: &mut Vec<Ev>) {
+        out.clear();
+        let end = pos + len as u64;
+        let mut timed: Vec<(u64, EventKind)> = self.setup.iter().filter(|(at, _)| *at >= pos && *at < end).copied().collect();
+        let each = |every: u64, phase: u64| {
+            let first = if pos <= phase { phase } else { phase + (pos - phase).div_ceil(every) * every };
+            (first..end).step_by(every as usize)
+        };
+        match self.case.load {
+            Load::Steady | Load::Restore => {}
             Load::Automation => {
-                for i in 0..8 {
-                    let at = (i * case.block / 8) as u32;
-                    for id in moving {
-                        // Rate stays at the patch's value so the step count is the case's; the rest move over their range.
-                        let plain = if id == P::Rate { case.patch.get(P::Rate) } else { id.desc().to_plain(rng.unit()) };
-                        events.push(at, EventKind::Param { id, plain });
+                for at in each(AUTOMATION_EVERY, AUTOMATION_EVERY) {
+                    for (id, lo, hi) in MOVING {
+                        timed.push((at, EventKind::Param { id, plain: self.rng.range(lo, hi) }));
                     }
                 }
             }
-            Load::Steals => {
-                events.push(0, note_on(case.key + (b % 12) as u8, next_id));
-                next_id = next_id.wrapping_add(1) & 0x7fff_ffff;
+            Load::NoteStorm => {
+                // The engine of note n is set on the frame before it.
+                for at in each(STORM_EVERY, 31) {
+                    timed.push((at, EventKind::Param { id: P::Mode, plain: ((at / STORM_EVERY) % 3) as f64 }));
+                }
+                for at in each(STORM_EVERY, 32) {
+                    let n = at / STORM_EVERY;
+                    timed.push((at, native_on(36 + ((n * 7) % 48) as u8, 1000 + (n & 0xFFFF) as i32)));
+                }
             }
-            Load::Burst => {
-                for i in 0..MAX_EVENTS {
-                    let at = (i * case.block / MAX_EVENTS) as u32;
-                    let kind = match i % 4 {
-                        0 => note_on(case.key + (i % 24) as u8, i as i32),
-                        1 => EventKind::NoteOff {
-                            origin: Origin::Native,
-                            addr: NoteAddr { channel: 0, key: (case.key + (i % 24) as u8) as i16, note_id: -1 },
-                        },
-                        _ => EventKind::Param { id: moving[i % moving.len()], plain: moving[i % moving.len()].desc().to_plain(rng.unit()) },
-                    };
-                    events.push(at, kind);
+            Load::Reseed => {
+                for at in each(RESET_EVERY, 16) {
+                    timed.push((at, EventKind::Param { id: P::Seed, plain: ((at / RESET_EVERY) % 65_536) as f64 }));
                 }
             }
         }
-        let start = Instant::now();
-        let status = engine.process(&events, &mut l, &mut r);
-        telemetry.publish(&engine);
-        times.push(start.elapsed().as_secs_f64());
-        if status.rejected {
-            return Err(format!("{}: a benchmark block was rejected", case.name).into());
-        }
-        engine.drain_note_ends(|_| true);
-        telemetry.drain_trajectory(|_| {});
-        telemetry.drain_scope(|_, _| {});
+        timed.sort_by_key(|e| e.0);
+        out.extend(timed.into_iter().map(|(at, kind)| ((at - pos) as u32, kind)));
     }
-    let meter = engine.take_meter();
-    if meter.solver_faults != 0 || meter.output_faults != 0 || l.iter().chain(r.iter()).any(|v| !v.is_finite() || v.abs() > CEILING) {
-        return Err(format!("{}: invariant violated during the benchmark", case.name).into());
+
+    /// `true` if a state load falls on the block boundary `pos`.
+    pub fn loads_at(&self, pos: u64, len: usize) -> bool {
+        self.case.load == Load::Restore && pos > 0 && (pos / RESET_EVERY != (pos + len as u64) / RESET_EVERY)
     }
-    let budget = case.block as f64 / case.rate;
+}
+
+/// `true` if the field ticks on a frame of `[pos, pos + len)` at `rate`:
+/// the tick falls on the frame at which the count of frames times 60
+/// reaches a multiple of the rate (TDD §3.4).
+pub fn has_tick(pos: u64, len: usize, rate: f64) -> bool {
+    let rate = rate as u64;
+    (pos + len as u64) * TICK_HZ as u64 / rate > pos * TICK_HZ as u64 / rate
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Stats {
+    pub blocks: usize,
+    pub mean: f64,
+    pub p50: f64,
+    pub p95: f64,
+    pub p99: f64,
+    pub p999: f64,
+    pub max: f64,
+    pub over: usize,
+}
+
+fn stats(times: &mut [f64], budget: f64) -> Stats {
+    if times.is_empty() {
+        return Stats::default();
+    }
     let over = times.iter().filter(|t| **t > budget).count();
     let mean = times.iter().sum::<f64>() / times.len() as f64;
     times.sort_by(f64::total_cmp);
     let q = |f: f64| times[((times.len() - 1) as f64 * f) as usize];
-    Ok(Stats {
-        blocks,
-        mean,
-        p50: q(0.50),
-        p95: q(0.95),
-        p99: q(0.99),
-        p999: q(0.999),
-        max: *times.last().unwrap(),
-        over,
-        capped: meter.capped_voices,
-        steals: meter.steals,
-    })
+    Stats { blocks: times.len(), mean, p50: q(0.50), p95: q(0.95), p99: q(0.99), p999: q(0.999), max: times[times.len() - 1], over }
+}
+
+pub struct Timing {
+    pub all: Stats,
+    pub tick: Stats,
+    pub no_tick: Stats,
+    /// Largest output magnitude of the run.
+    pub peak: f32,
+}
+
+/// Plays `case` on an activated instrument for `seconds` of audio and times
+/// every process call after the setup. The host's side of a call (building
+/// the event list, reading telemetry, a state load) is outside the timed
+/// part. `watch` is called after every block with the position of its end.
+fn drive(instrument: &mut dyn Instrument, case: &Case, seconds: f64, mut watch: impl FnMut(u64, bool) -> Res<()>) -> Res<Timing> {
+    let mut feed = Feed::new(case);
+    let (mut l, mut r) = (vec![0.0f32; case.block], vec![0.0f32; case.block]);
+    let mut events = Vec::new();
+    // Setup and a tenth of a second of warm-up, not timed.
+    let warm = ((case.rate * 0.1) as u64).max(feed.setup_frames()).div_ceil(case.block as u64);
+    let blocks = (((case.rate * seconds) as u64) / case.block as u64).max(10);
+    let (mut ticked, mut plain) = (Vec::with_capacity(blocks as usize), Vec::with_capacity(blocks as usize));
+    let mut peak = 0.0f32;
+    for b in 0..warm + blocks {
+        let pos = b * case.block as u64;
+        if feed.loads_at(pos, case.block) {
+            instrument.load(&case.patch)?;
+        }
+        feed.block(pos, case.block, &mut events);
+        instrument.stage(&events)?;
+        let start = Instant::now();
+        instrument.run(&mut l, &mut r)?;
+        let elapsed = start.elapsed().as_secs_f64();
+        instrument.after();
+        let tick = has_tick(pos, case.block, case.rate);
+        if b >= warm {
+            if tick {
+                ticked.push(elapsed);
+            } else {
+                plain.push(elapsed);
+            }
+        }
+        for x in l.iter().chain(r.iter()) {
+            if !x.is_finite() || x.abs() > CEILING {
+                return Err(format!("{}: sample {x} violates the output bound", case.name).into());
+            }
+            peak = peak.max(x.abs());
+        }
+        watch(pos + case.block as u64, tick)?;
+    }
+    let budget = case.block as f64 / case.rate;
+    let mut all: Vec<f64> = ticked.iter().chain(plain.iter()).copied().collect();
+    Ok(Timing { all: stats(&mut all, budget), tick: stats(&mut ticked, budget), no_tick: stats(&mut plain, budget), peak })
+}
+
+/// What a core case actually ran, read from the engine at the end.
+pub struct Ran {
+    ticks: u64,
+    steps: u32,
+    model_time: f64,
+    contrast: f32,
+    voices: [u32; 3],
+    steals: u32,
+    injections: u32,
+    frames_read: u64,
+}
+
+pub fn run_core(case: &Case, seconds: f64) -> Res<(Timing, Ran)> {
+    // Telemetry is on, as with an open editor; the reader takes every frame.
+    let mut host = CoreHost::new(case.rate, case.block, &case.patch, true)?;
+    let mut ticks_seen = 0u64;
+    let timing = {
+        // The engine is not reachable while `drive` borrows the host, so the tick count is checked afterwards.
+        let predicted = &mut ticks_seen;
+        drive(&mut host, case, seconds, |_, tick| {
+            *predicted += u64::from(tick);
+            Ok(())
+        })?
+    };
+    let meter = host.engine.take_meter();
+    if host.engine.ticks() != ticks_seen {
+        return Err(
+            format!("{}: the engine ticked {} times, the sample clock predicts {ticks_seen}", case.name, host.engine.ticks()).into()
+        );
+    }
+    if crate::scenario::fault_count(&meter) != 0 {
+        return Err(format!("{}: the engine reported a fault during the benchmark: {meter:?}", case.name).into());
+    }
+    let frozen = case.patch.frozen();
+    let expected = if frozen { 0 } else { (case.patch.get(P::Evolution) / (TICK_HZ as f64 * mor_core::field::DT)).floor() as u32 };
+    if meter.steps_last_tick != expected.min(MAX_STEPS) {
+        return Err(format!("{}: the last tick ran {} substeps, the case states {expected}", case.name, meter.steps_last_tick).into());
+    }
+    let voices = [meter.scan_voices, meter.spectrum_voices, meter.colony_voices];
+    if case.load != Load::NoteStorm && voices.iter().zip(case.voices.iter()).any(|(a, b)| *a as usize != *b) {
+        return Err(format!("{}: voices at the end are {voices:?}, the case states {:?}", case.name, case.voices).into());
+    }
+    if !frozen && meter.field_flags & flags::LOW_CONTRAST != 0 && case.load != Load::Reseed {
+        return Err(format!(
+            "{}: the field went flat (std q {}): the readouts would be cheaper than the case states",
+            case.name, meter.contrast
+        )
+        .into());
+    }
+    Ok((
+        timing,
+        Ran {
+            ticks: host.engine.ticks(),
+            steps: meter.steps_last_tick,
+            model_time: host.engine.field().model_time(),
+            contrast: meter.contrast,
+            voices,
+            steals: meter.steals,
+            injections: meter.injections,
+            frames_read: host.frames_read,
+        },
+    ))
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Format {
+    Clap,
+    Vst3,
+}
+
+/// The case on a packaged binary: the patch arrives through the state call
+/// before activation, the notes and automation through the format's events.
+pub fn run_packaged(format: Format, package: &Path, case: &Case, seconds: f64) -> Res<Timing> {
+    let silent_ok = case.voices.iter().sum::<usize>() == 0 && case.load != Load::NoteStorm;
+    let timing = match format {
+        Format::Clap => {
+            let mut host = ClapHost::load(&package.join(CLAP_NAME))?;
+            host.load(&case.patch)?;
+            host.activate(case.rate, case.block)?;
+            drive(&mut host, case, seconds, |_, _| Ok(()))?
+        }
+        Format::Vst3 => {
+            let mut host = Vst3Host::load(&package.join(VST3_NAME))?;
+            host.load(&case.patch)?;
+            host.activate(case.rate, case.block)?;
+            drive(&mut host, case, seconds, |_, _| Ok(()))?
+        }
+    };
+    if timing.peak == 0.0 && !silent_ok {
+        return Err(format!("{}: the packaged plugin's output during the benchmark was silent", case.name).into());
+    }
+    Ok(timing)
 }
 
 pub fn cpu_model() -> String {
@@ -164,7 +349,7 @@ pub fn cpu_model() -> String {
 }
 
 /// The machine's load average as the kernel reports it (Linux), or a note that it is not available.
-fn load_average() -> String {
+pub fn load_average() -> String {
     std::fs::read_to_string("/proc/loadavg")
         .map(|s| s.split_whitespace().take(3).collect::<Vec<_>>().join(" "))
         .unwrap_or_else(|_| "not available".into())
@@ -185,225 +370,250 @@ pub fn os_description() -> String {
     }
 }
 
-/// The worst admitted steady case: eight Thomas voices in Orbit, every tick
-/// at the four-step cap (twelve sines per derivative evaluation... per step).
-fn worst(rate: f64, block: usize, voices: usize, load: Load) -> Case {
-    let what = match load {
-        Load::Steady => "",
-        Load::Automation => ", dense automation",
-        Load::Steals => ", a steal every block",
-        Load::Burst => ", 4096 events per block",
-    };
-    // C7 and up at Rate 4 is over Thomas's cap at every supported sample rate.
-    Case { name: format!("Thomas Orbit, capped{what}"), rate, block, voices, patch: patch(Model::Thomas, Mode::Orbit, 4.0), key: 96, load }
+fn primary(rate: f64, block: usize) -> Case {
+    Case {
+        name: "8 voices on three engines, automation".into(),
+        rate,
+        block,
+        voices: [3, 2, 3],
+        patch: worst_patch(),
+        load: Load::Automation,
+    }
 }
 
 fn cases() -> Vec<Case> {
-    let mut v = Vec::new();
-    // Every model and mode at the primary configuration, one and eight voices.
-    for model in Model::ALL {
-        for voices in [1usize, 8] {
-            v.push(Case {
-                name: format!("{} Orbit, capped (4 steps/tick)", model.name()),
-                rate: 48_000.0,
-                block: 256,
-                voices,
-                patch: patch(model, Mode::Orbit, 4.0),
-                // Lorenz reaches its cap only from E7 up at Rate 4 (P·f·Rate > 3840).
-                key: if model == Model::Lorenz { 100 } else { 72 },
-                load: Load::Steady,
-            });
-            v.push(Case {
-                name: format!("{} Orbit, low keys (1 step/tick)", model.name()),
-                rate: 48_000.0,
-                block: 256,
-                voices,
-                patch: patch(model, Mode::Orbit, 1.0),
-                key: 24,
-                load: Load::Steady,
-            });
-            v.push(Case {
-                name: format!("{} Tuned", model.name()),
-                rate: 48_000.0,
-                block: 256,
-                voices,
-                patch: patch(model, Mode::Tuned, 1.0),
-                key: 57,
-                load: Load::Steady,
-            });
-        }
+    let at = |name: &str, voices: [usize; 3], patch: ParamValues, load: Load| Case {
+        name: name.into(),
+        rate: 48_000.0,
+        block: 256,
+        voices,
+        patch,
+        load,
+    };
+    let mut v = vec![primary(48_000.0, 256)];
+    // The primary load at the other rates and block sizes, and cut into the smallest partitions.
+    for (rate, block) in [(48_000.0, 64usize), (96_000.0, 128), (192_000.0, 256), (48_000.0, 16), (48_000.0, 1)] {
+        v.push(primary(rate, block));
     }
-    // The worst case across rates and block sizes.
-    for (rate, block) in [(48_000.0, 1usize), (48_000.0, 16), (48_000.0, 64), (96_000.0, 256), (192_000.0, 256)] {
-        for voices in [1usize, 8] {
-            v.push(worst(rate, block, voices, Load::Steady));
-        }
-    }
-    v.push(worst(48_000.0, 256, 8, Load::Automation));
-    v.push(worst(48_000.0, 256, 8, Load::Steals));
-    v.push(worst(48_000.0, 64, 8, Load::Steals));
+    v.push(at("8 voices on three engines, steady", [3, 2, 3], worst_patch(), Load::Steady));
+    v.push(at("note storm (a steal and an injection every 128 frames)", [3, 2, 3], worst_patch(), Load::NoteStorm));
+    v.push(at("repeated reseed (every second tick)", [3, 2, 3], worst_patch(), Load::Reseed));
+    v.push(at("repeated state load (every second tick)", [3, 2, 3], worst_patch(), Load::Restore));
+    v.push(at("Scan alone, 8 voices", [8, 0, 0], worst_patch(), Load::Steady));
+    v.push(at("Spectrum alone, 8 voices", [0, 8, 0], worst_patch(), Load::Steady));
+    v.push(at("Colony alone, 8 voices", [0, 0, 8], worst_patch(), Load::Steady));
+    v.push(at("field only, no voices", [0, 0, 0], worst_patch(), Load::Steady));
+    v.push(at("frozen field, 8 voices on three engines", [3, 2, 3], worst_patch().with(P::Freeze, 1.0), Load::Steady));
     v
 }
 
-fn row(out: &mut String, case: &Case, s: &Stats) {
+const HEADER: &str = "| Case | kHz | Block | Voices S/Sp/C | Blocks | Which | Mean µs | p50 µs | p95 µs | p99 µs | p99.9 µs | Max µs | p99 of deadline | Max of deadline | Over deadline |\n|---|---:|---:|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n";
+
+fn rows(out: &mut String, label: &str, case: &Case, t: &Timing) {
     let budget = case.block as f64 / case.rate;
-    let pct = |t: f64| 100.0 * t / budget;
-    let _ = writeln!(
-        out,
-        "| {} | {} | {} | {} | {} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} % | {:.1} % | {} of {} |",
+    let pct = |x: f64| 100.0 * x / budget;
+    for (which, s) in [("all", &t.all), ("with a tick", &t.tick), ("no tick", &t.no_tick)] {
+        if s.blocks == 0 {
+            let _ =
+                writeln!(out, "| {label}{} | {} | {} | | 0 | {which} | | | | | | | | | |", case.name, case.rate as u32 / 1000, case.block);
+            continue;
+        }
+        let _ = writeln!(
+            out,
+            "| {label}{} | {} | {} | {}/{}/{} | {} | {which} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} % | {:.1} % | {} |",
+            case.name,
+            case.rate as u32 / 1000,
+            case.block,
+            case.voices[0],
+            case.voices[1],
+            case.voices[2],
+            s.blocks,
+            s.mean * 1e6,
+            s.p50 * 1e6,
+            s.p95 * 1e6,
+            s.p99 * 1e6,
+            s.p999 * 1e6,
+            s.max * 1e6,
+            pct(s.p99),
+            pct(s.max),
+            s.over,
+        );
+    }
+}
+
+fn progress(label: &str, case: &Case, t: &Timing) {
+    eprintln!(
+        "{label:5} {:56} {:3} kHz block {:4}: p99 {:7.1} µs (tick {:7.1}, no tick {:7.1}), max {:7.1} µs, over {}",
         case.name,
         case.rate as u32 / 1000,
         case.block,
-        case.voices,
-        s.capped,
-        s.mean * 1e6,
-        s.p50 * 1e6,
-        s.p95 * 1e6,
-        s.p99 * 1e6,
-        s.p999 * 1e6,
-        s.max * 1e6,
-        pct(s.p99),
-        pct(s.max),
-        s.over,
-        s.blocks
+        t.all.p99 * 1e6,
+        t.tick.p99 * 1e6,
+        t.no_tick.p99 * 1e6,
+        t.all.max * 1e6,
+        t.all.over
     );
 }
 
-const HEADER: &str = "| Case | kHz | Block | Voices | Rate-limited voices | Mean µs | p50 µs | p95 µs | p99 µs | p99.9 µs | Max µs | p99 of deadline | Max of deadline | Blocks over deadline |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n";
-
-/// TDD §13 targets for the 48 kHz / 256-frame case, in seconds.
+/// TDD §14 targets for the 48 kHz / 256-frame case, in seconds.
 const TARGET_P99: f64 = 1.6e-3;
 const TARGET_P999: f64 = 2.7e-3;
+/// Minutes of audio the TDD §14 target is defined over.
+const TARGET_MINUTES: f64 = 10.0;
 
 pub fn bench(args: &Args) -> Res<()> {
     let seconds: f64 = args.num("--seconds", 10.0)?;
+    if !(seconds.is_finite() && seconds > 0.0) {
+        return Err("--seconds must be a positive number".into());
+    }
     let target_minutes: f64 = args.num("--target-minutes", 0.0)?;
-    // The target is defined over 10 minutes of audio (TDD §13): checked before anything runs.
-    if args.flag("--enforce-target") && (target_minutes.is_nan() || target_minutes < 10.0) {
-        return Err("--enforce-target needs --target-minutes 10 or more: the TDD §13 target is defined over 10 minutes".into());
+    // The target is defined over 10 minutes of audio (TDD §14): checked before anything runs.
+    if args.flag("--enforce-target") && (target_minutes.is_nan() || target_minutes < TARGET_MINUTES) {
+        return Err("--enforce-target needs --target-minutes 10 or more: the TDD §14 target is defined over 10 minutes".into());
+    }
+    let package = args.get("--package").map(std::path::PathBuf::from);
+    if let Some(dir) = &package {
+        // Only a complete, intact package is measured.
+        crate::package::verify(dir, &crate::package::platform(None)?)?;
     }
     let mut out = String::new();
-    let _ = writeln!(out, "# Benchmark (TDD §13, MOR-06 / MOR-12)\n");
+    let _ = writeln!(out, "# Benchmark (TDD §14, MOR-06 / MOR-12)\n");
     let _ = writeln!(
         out,
-        "`cargo xtask bench --seconds {seconds}{}`, Morphogenesis {}.\n",
+        "`cargo xtask bench --seconds {seconds}{}{}`, Morphogenesis {}, revision `{}`.\n",
+        package.as_ref().map(|p| format!(" --package {}", p.display())).unwrap_or_default(),
         if target_minutes > 0.0 { format!(" --target-minutes {target_minutes}") } else { String::new() },
-        mor_core::VERSION
+        mor_core::VERSION,
+        crate::git_revision(),
     );
     let _ = writeln!(out, "* CPU: {} ({} logical cores)", cpu_model(), std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0));
     let _ = writeln!(out, "* OS: {}", os_description());
     if let Some(cpus) = cpu_affinity() {
         let _ = writeln!(out, "* CPUs this run was allowed on: {cpus}");
     }
-    let load_at_start = load_average();
-    let _ = writeln!(out, "* Load average of the machine when the run started (1, 5, 15 minutes): {load_at_start}");
+    let _ = writeln!(out, "* Load average of the machine when the run started (1, 5, 15 minutes): {}", load_average());
     let _ = writeln!(
         out,
-        "* Compiler: Rust {} (release profile: opt-level 3, thin LTO), target `{}`",
+        "* Compiler: Rust {} (release profile: opt-level 3, thin LTO, 4 codegen units), target `{}`",
         env!("XTASK_RUSTC"),
         env!("XTASK_TARGET")
     );
     let _ = writeln!(
         out,
-        "* Measured: wall-clock time of each `Engine::process` call plus the telemetry publish, on one thread at normal\n  priority, with telemetry on (as with an open editor). \"Capped\" cases play Orbit at Rate 4 on keys from C5: every\n  tick asks for more model time than the step budget allows and takes the full four RK4 steps, the hard per-tick\n  work bound. Thomas is the costliest model (three sines per derivative evaluation).\n* Blocks are processed back to back, faster than real time: the lengths are lengths of audio, not of the run, and\n  the caches stay warmer than they would between the callbacks of an audio device.\n"
+        "* Length of each case: {seconds} s of audio after 0.1 s of warm-up{}",
+        if seconds < 10.0 { " (**a short run**)" } else { "" }
     );
     let _ = writeln!(
         out,
-        "This is a software measurement on a shared, virtualized development machine, not a real-time device test and not\nthe dedicated-hardware acceptance measurement TDD §13 asks for. A block that took longer than its deadline here\nwas usually pre-empted by the operating system; with an audio device it would be an xrun.\n"
+        "* Measured: wall-clock time of each process call on one thread at normal priority. For the core that is\n  `Engine::process` plus the telemetry publish, with telemetry on (as with an open editor; a reader takes every frame\n  between calls). Building the event list, reading telemetry and issuing a state load are the host's side of a call and\n  are not in the timed part.\n* Every case runs the whole instrument: the {n}×{n} field, Evolution Rate 480 (16 substeps on every tick, the cap),\n  all three readouts for both stereo channels on every tick (Stereo Width above 0), and the voices listed. The tool\n  refuses a case whose last tick did not run the stated substeps, whose voices are not the stated ones, or whose\n  field went flat (a flat field has cheaper readouts). The field ticks 60 times per second of audio: rows *with a\n  tick* are the blocks that contain one, rows *no tick* the others.\n* Automation: one point every {AUTOMATION_EVERY} frames on each of {} continuous parameters ({}); the chemistry moves within a few\n  per cent of the patch so the field keeps its pattern.\n* Blocks are processed back to back, faster than real time: the lengths are lengths of audio, not of the run, and\n  the caches stay warmer than they would between the callbacks of an audio device.\n",
+        MOVING.len(),
+        MOVING.iter().map(|m| m.0.desc().key).collect::<Vec<_>>().join(", "),
+        n = mor_core::field::N,
     );
+    let _ = writeln!(
+        out,
+        "**This is a software measurement on a shared, virtualized development machine. It is not a real-time device test and\nnot the dedicated-hardware evidence TDD §14 asks for.** A block that took longer than its deadline here was usually\npre-empted by the operating system; with an audio device it would be an xrun. At small block sizes a block that\ncontains a tick cannot meet the block's deadline by design (TDD §14): the tick's work is the same whatever the block size.\n"
+    );
+    let _ = writeln!(out, "## Core engine\n");
     out.push_str(HEADER);
+    let mut ran = String::new();
+    let _ = writeln!(
+        ran,
+        "| Case | kHz | Block | Ticks | Substeps in the last tick | Model time | std(q) at the end | Voices S/Sp/C at the end | Steals | Injections | Telemetry frames read |\n|---|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|"
+    );
     for case in cases() {
-        let stats = run_case(&case, seconds)?;
-        row(&mut out, &case, &stats);
-        eprintln!(
-            "{:44} {:3} kHz block {:4} voices {}: p99 {:7.1} µs",
+        let (timing, r) = run_core(&case, seconds)?;
+        rows(&mut out, "", &case, &timing);
+        progress("core", &case, &timing);
+        let _ = writeln!(
+            ran,
+            "| {} | {} | {} | {} | {} | {:.0} | {:.4} | {}/{}/{} | {} | {} | {} |",
             case.name,
             case.rate as u32 / 1000,
             case.block,
-            case.voices,
-            stats.p99 * 1e6
+            r.ticks,
+            r.steps,
+            r.model_time,
+            r.contrast,
+            r.voices[0],
+            r.voices[1],
+            r.voices[2],
+            r.steals,
+            r.injections,
+            r.frames_read
         );
     }
-    let _ = writeln!(out, "\n## Adversarial event burst (not a real-time claim)\n");
+    let _ = writeln!(out, "\n### What each core case ran (read from the engine at the end)\n\n{ran}");
     let _ = writeln!(
         out,
-        "4096 events in every block is the admission limit. This row shows what such a block costs; nothing here claims\nthat a block like this meets an ordinary desktop deadline.\n"
+        "The reseed and state-load cases start the field again from its seed every second tick, so their model time and\ncontrast are those of a field two ticks old. No case reported a solver, readout, voice or output fault."
     );
-    out.push_str(HEADER);
-    for block in [256usize, 4096] {
-        let case = worst(48_000.0, block, 8, Load::Burst);
-        let stats = run_case(&case, seconds.min(5.0))?;
-        row(&mut out, &case, &stats);
-        let _ = writeln!(out, "<!-- steals in the burst run: {} -->", stats.steals);
-    }
-    if let Some(package) = args.get("--package") {
-        let clap = std::path::Path::new(package).join("Morphogenesis.clap");
-        let _ = writeln!(out, "\n## Through the real CLAP entry point of the packaged binary\n");
+    if let Some(dir) = &package {
+        let _ = writeln!(out, "\n## Packaged adapters, through their real entry points\n");
         let _ = writeln!(
             out,
-            "`{}` loaded with `dlopen` and driven through `clap_entry` → factory → `process` (clack-host), 48 kHz, 256-frame\nblocks: the adapter's event translation, parameter publishing, meter and note-end handling are inside the timed\ncall. The editor is closed, so telemetry is off. The VST3 entry point was **not** timed (NOT RUN): its processing path\nis the same engine call behind a different event translation, and `abi-smoke` checks that its audio is bit-identical.\n",
-            clap.display()
+            "`{}` loaded with `dlopen` and driven through `clap_entry` → factory → `process` (clack-host), and\n`{}` through `GetPluginFactory` → `IComponent`/`IAudioProcessor::process`, from the verified package `{}`.\nThe patch arrives through the state call, notes and automation as the format's own events: the adapter's event\ntranslation, parameter publishing, meter and note-end handling are inside the timed call. The editor is closed, so\ntelemetry is **off** in these rows (in the core rows it is on). The engine's counters are not readable through the\nABI; the tool checks that every sample is finite and at or below the ceiling and that the output is not silent.\n",
+            CLAP_NAME,
+            VST3_NAME,
+            dir.display()
         );
         out.push_str(HEADER);
-        for (model, mode, rate_param, key, load) in [
-            (Model::Thomas, Mode::Orbit, 4.0, 72u8, Load::Steady),
-            (Model::Thomas, Mode::Orbit, 4.0, 72, Load::Automation),
-            (Model::Lorenz, Mode::Orbit, 4.0, 100, Load::Steady),
-            (Model::Rossler, Mode::Tuned, 1.0, 57, Load::Steady),
-        ] {
-            let p = patch(model, mode, rate_param);
-            let blocks = ((48_000.0 * seconds) as usize / 256).max(10);
-            let mut times = crate::abi::time_clap(&clap, &p, key, 8, 48_000.0, 256, blocks, load == Load::Automation)?;
-            let budget = 256.0 / 48_000.0;
-            let over = times.iter().filter(|t| **t > budget).count();
-            let mean = times.iter().sum::<f64>() / times.len() as f64;
-            times.sort_by(f64::total_cmp);
-            let q = |f: f64| times[((times.len() - 1) as f64 * f) as usize];
-            let stats = Stats {
-                blocks,
-                mean,
-                p50: q(0.50),
-                p95: q(0.95),
-                p99: q(0.99),
-                p999: q(0.999),
-                max: *times.last().unwrap(),
-                over,
-                capped: 0,
-                steals: 0,
-            };
-            let name =
-                format!("CLAP ABI: {} {}{}", model.name(), mode.name(), if load == Load::Automation { ", dense automation" } else { "" });
-            let case = Case { name, rate: 48_000.0, block: 256, voices: 8, patch: p, key, load };
-            row(&mut out, &case, &stats);
-            eprintln!("{:44}  48 kHz block  256 voices 8: p99 {:7.1} µs", case.name, stats.p99 * 1e6);
+        let wanted = [Load::Automation, Load::Steady, Load::NoteStorm, Load::Reseed, Load::Restore];
+        for case in cases().into_iter().filter(|c| c.rate == 48_000.0 && c.block == 256 && c.voices == [3, 2, 3] && !c.patch.frozen()) {
+            if !wanted.contains(&case.load) {
+                continue;
+            }
+            for (format, label) in [(Format::Clap, "CLAP: "), (Format::Vst3, "VST3: ")] {
+                let timing = run_packaged(format, dir, &case, seconds)?;
+                rows(&mut out, label, &case, &timing);
+                progress(label.trim_end_matches(": "), &case, &timing);
+            }
         }
-        let _ = writeln!(out, "\n(The rate-limited column is not read through the ABI and shows 0 in this table.)");
     }
     let mut target_met = None;
     if target_minutes > 0.0 {
-        let case = worst(48_000.0, 256, 8, Load::Automation);
-        let stats = run_case(&case, target_minutes * 60.0)?;
-        let _ = writeln!(out, "\n## TDD §13 target case, {target_minutes} minutes of audio\n");
+        let case = primary(48_000.0, 256);
+        let _ = writeln!(out, "\n## TDD §14 target case, {target_minutes} minutes of audio\n");
         let _ = writeln!(
             out,
-            "Target (a design hypothesis of the TDD, for a dedicated machine): 48 kHz, 256-frame blocks (deadline 5.333 ms),\neight voices, worst admitted model and timing, automation, stereo, telemetry on: p99 ≤ 1.6 ms, p99.9 ≤ 2.7 ms,\nno block over the deadline.\n"
+            "Target (a design hypothesis of the TDD, for a dedicated machine): 48 kHz, 256-frame blocks (deadline 5.333 ms), the\nworst admitted field (Evolution Rate 480, 16 substeps on every tick), both stereo channels of every readout, eight\nvoices including Colony, telemetry (core rows) and automation: p99 ≤ 1.6 ms, p99.9 ≤ 2.7 ms, no block over the\ndeadline in 10 minutes.{}\n",
+            if target_minutes < TARGET_MINUTES { format!(" **This run is {target_minutes} minutes, not 10.**") } else { String::new() }
         );
         out.push_str(HEADER);
-        row(&mut out, &case, &stats);
-        let ok = stats.p99 <= TARGET_P99 && stats.p999 <= TARGET_P999 && stats.over == 0;
-        target_met = Some(ok);
-        let verdict = |good: bool| if good { "within the target" } else { "ABOVE the target on this machine" };
-        let _ = writeln!(
-            out,
-            "\np99 is {:.3} ms ({}); p99.9 is {:.3} ms ({}); {} of {} blocks exceeded the 5.333 ms deadline ({}).",
-            stats.p99 * 1e3,
-            verdict(stats.p99 <= TARGET_P99),
-            stats.p999 * 1e3,
-            verdict(stats.p999 <= TARGET_P999),
-            stats.over,
-            stats.blocks,
-            verdict(stats.over == 0)
-        );
+        let mut verdicts = String::new();
+        let mut all_ok = true;
+        let mut judge = |label: &str, timing: &Timing, out: &mut String| {
+            rows(out, label, &case, timing);
+            progress(if label.is_empty() { "core" } else { label.trim_end_matches(": ") }, &case, timing);
+            let s = &timing.all;
+            let ok = s.p99 <= TARGET_P99 && s.p999 <= TARGET_P999 && s.over == 0;
+            all_ok &= ok;
+            let verdict = |good: bool| if good { "within the target" } else { "ABOVE the target on this machine" };
+            let _ = writeln!(
+                verdicts,
+                "* {}: p99 is {:.3} ms ({}); p99.9 is {:.3} ms ({}); {} of {} blocks exceeded the 5.333 ms deadline ({}).",
+                if label.is_empty() { "core" } else { label.trim_end_matches(": ") },
+                s.p99 * 1e3,
+                verdict(s.p99 <= TARGET_P99),
+                s.p999 * 1e3,
+                verdict(s.p999 <= TARGET_P999),
+                s.over,
+                s.blocks,
+                verdict(s.over == 0)
+            );
+        };
+        let (timing, _) = run_core(&case, target_minutes * 60.0)?;
+        judge("", &timing, &mut out);
+        if let Some(dir) = &package {
+            for (format, label) in [(Format::Clap, "CLAP: "), (Format::Vst3, "VST3: ")] {
+                let timing = run_packaged(format, dir, &case, target_minutes * 60.0)?;
+                judge(label, &timing, &mut out);
+            }
+        }
+        let _ = writeln!(out, "\n{verdicts}");
+        if target_minutes >= TARGET_MINUTES {
+            target_met = Some(all_ok);
+        }
     }
     let _ = writeln!(
         out,
@@ -412,6 +622,11 @@ pub fn bench(args: &Args) -> Res<()> {
     );
     match args.get("--out") {
         Some(path) => {
+            if let Some(dir) = Path::new(path).parent() {
+                if !dir.as_os_str().is_empty() {
+                    std::fs::create_dir_all(dir)?;
+                }
+            }
             std::fs::write(path, &out)?;
             println!("wrote {path}");
         }
@@ -420,184 +635,62 @@ pub fn bench(args: &Args) -> Res<()> {
     if args.flag("--enforce-target") {
         match target_met {
             Some(true) => {}
-            Some(false) => return Err("the TDD §13 target was not met in this run (see the report)".into()),
-            None => return Err("--enforce-target needs --target-minutes".into()),
+            Some(false) => return Err("the TDD §14 target was not met in this run (see the report)".into()),
+            None => return Err("--enforce-target needs --target-minutes 10 or more".into()),
         }
     }
     Ok(())
 }
 
-fn rss_kib() -> Option<u64> {
-    let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
-    let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
-    Some(pages * 4)
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn random_event(rng: &mut Rng) -> EventKind {
-    let channel = rng.below(16) as u8;
-    let key = 20 + rng.below(90) as u8;
-    let origin = if rng.below(2) == 0 { Origin::Midi } else { Origin::Native };
-    match rng.below(20) {
-        0..=7 => EventKind::NoteOn {
-            origin,
-            channel,
-            key,
-            note_id: if origin == Origin::Midi || rng.below(2) == 0 { -1 } else { rng.below(256) as i32 },
-            velocity: rng.unit() as f32,
-        },
-        8..=12 => EventKind::NoteOff { origin, addr: NoteAddr { channel: channel as i16, key: key as i16, note_id: -1 } },
-        13 => EventKind::Sustain { channel, down: rng.below(2) == 0 },
-        14 => EventKind::PitchBend { channel, value: rng.range(-1.0, 1.0) as f32 },
-        15 => match rng.below(4) {
-            0 => EventKind::AllNotesOff { channel },
-            1 => EventKind::AllSoundOff { channel },
-            2 => EventKind::ResetControllers { channel },
-            _ => EventKind::NoteChoke { addr: NoteAddr { channel: -1, key: key as i16, note_id: -1 } },
-        },
-        _ => {
-            let d = &DESCRIPTORS[rng.below(DESCRIPTORS.len() as u64) as usize];
-            EventKind::Param { id: d.id, plain: d.to_plain(rng.unit()) }
-        }
+    #[test]
+    fn ticks_are_predicted_from_the_sample_count() {
+        // 48 kHz: the 800th, 1600th … frame ticks.
+        assert!(!has_tick(0, 799, 48_000.0) && has_tick(0, 800, 48_000.0) && has_tick(799, 1, 48_000.0) && !has_tick(800, 799, 48_000.0));
+        // 44.1 kHz: 735 frames per tick.
+        assert_eq!((0..44_100u64).filter(|n| has_tick(*n, 1, 44_100.0)).count(), 60);
+        assert!(has_tick(734, 1, 44_100.0));
     }
-}
 
-/// Runs the engine for `--minutes` of wall-clock time under random
-/// admissible input, in blocks of varying size at varying sample rates,
-/// and checks every block: finite, at or below the ceiling, no faults, no
-/// rejected calls, bounded voices, and (Linux) no growth of the resident
-/// set after warm-up.
-pub fn soak(args: &Args) -> Res<()> {
-    let minutes: f64 = args.num("--minutes", 30.0)?;
-    let mut log = String::new();
-    let result = run_soak(minutes, &mut log);
-    if let Err(e) = &result {
-        // A failed run replaces an earlier log too: a stale pass must not stay behind.
-        let line = format!("SOAK FAILED: {e}");
-        println!("{line}");
-        log.push_str(&line);
-        log.push('\n');
-    }
-    if let Some(path) = args.get("--log") {
-        std::fs::write(path, &log)?;
-    }
-    result
-}
-
-fn run_soak(minutes: f64, log: &mut String) -> Res<()> {
-    if !(minutes.is_finite() && minutes > 0.0) {
-        return Err("--minutes must be a positive number: nothing would be run".into());
-    }
-    let deadline = Instant::now() + Duration::from_secs_f64(minutes * 60.0);
-    let mut say = |line: String| {
-        println!("{line}");
-        log.push_str(&line);
-        log.push('\n');
-    };
-    say(format!("soak: {minutes} minutes, Morphogenesis {}, {} on {}", mor_core::VERSION, cpu_model(), os_description()));
-    let mut rng = Rng(2026);
-    let rates = [32_000.0, 44_100.0, 48_000.0, 88_200.0, 96_000.0, 176_400.0, 192_000.0];
-    let sizes = [1usize, 7, 64, 127, 256, 511, 1024, 4096, 8192];
-    let (mut blocks, mut frames, mut peak, mut pre_peak) = (0u64, 0u64, 0.0f32, 0.0f32);
-    let (mut steals, mut protection, mut capped_blocks, mut most_voices, mut rounds) = (0u64, 0u64, 0u64, 0u32, 0u32);
-    let mut warm_rss = None;
-    let mut next_report = Instant::now() + Duration::from_secs(300);
-    let telemetry = Telemetry::default();
-    telemetry.set_enabled(true);
-    while Instant::now() < deadline {
-        let rate = rates[rounds as usize % rates.len()];
-        // A random patch from the whole admitted range, then random events on top.
-        let mut patch = ParamValues::default();
-        for d in DESCRIPTORS.iter() {
-            patch.set(d.id, d.to_plain(rng.unit()));
-        }
-        // Every third round plays at full polyphony from the start.
-        let mut engine = Engine::new(PrepareSpec { sample_rate: rate, max_block: 8192 }, &patch)?;
-        let mut events = EventBuffer::new();
-        let (mut l, mut r) = (vec![0.0f32; 8192], vec![0.0f32; 8192]);
-        let round_end = (Instant::now() + Duration::from_secs(20)).min(deadline);
-        let mut first = true;
-        while Instant::now() < round_end {
-            let n = sizes[rng.below(sizes.len() as u64) as usize];
-            events.clear();
-            if std::mem::take(&mut first) && rounds % 3 == 0 {
-                for k in 0..8 {
-                    events.push(0, note_on(30 + 9 * k, k as i32));
+    #[test]
+    fn every_case_is_the_whole_instrument_and_feeds_are_partition_independent() {
+        for case in cases() {
+            assert_eq!(case.patch.get(P::Evolution), 480.0, "{}", case.name);
+            assert!(case.patch.get(P::Width) > 0.0);
+            // The same events whatever the block size.
+            let collect = |block: usize| {
+                let mut feed = Feed::new(&case);
+                let (mut all, mut events) = (Vec::new(), Vec::new());
+                for pos in (0..4_800u64).step_by(block) {
+                    feed.block(pos, block, &mut events);
+                    all.extend(events.iter().map(|(at, kind)| (pos + *at as u64, *kind)));
+                }
+                all
+            };
+            let (a, b) = (collect(1), collect(480));
+            assert_eq!(a.len(), b.len(), "{}", case.name);
+            // Values come from one generator in time order, so they agree too.
+            assert!(a == b, "{}", case.name);
+            // No two classes of events on one frame: every format orders them alike.
+            for w in a.windows(2) {
+                if w[0].0 == w[1].0 {
+                    assert_eq!(w[0].1.is_param(), w[1].1.is_param(), "{}: {:?} {:?}", case.name, w[0], w[1]);
                 }
             }
-            let count = rng.below(48) as usize;
-            let mut offsets: Vec<u32> = (0..count).map(|_| rng.below(n as u64) as u32).collect();
-            offsets.sort();
-            for at in offsets {
-                events.push(at, random_event(&mut rng));
-            }
-            let status = engine.process(&events, &mut l[..n], &mut r[..n]);
-            telemetry.publish(&engine);
-            for i in 0..n {
-                if !(l[i].is_finite() && r[i].is_finite()) || l[i].abs() > CEILING || r[i].abs() > CEILING {
-                    return Err(format!("soak: block {blocks}: sample {} / {} violates the output bound", l[i], r[i]).into());
-                }
-            }
-            let m = engine.take_meter();
-            if status.rejected
-                || m.solver_faults != 0
-                || m.output_faults != 0
-                || m.rejected_calls != 0
-                || m.malformed_events != 0
-                || m.ledger_overflows != 0
-                || m.voices > 8
-                || m.residuals > 16
-            {
-                return Err(format!("soak: block {blocks}: invariant violated: {m:?}").into());
-            }
-            engine.drain_note_ends(|_| true);
-            telemetry.drain_trajectory(|_| {});
-            telemetry.drain_scope(|_, _| {});
-            peak = peak.max(m.peak_l).max(m.peak_r);
-            pre_peak = pre_peak.max(m.pre_peak);
-            capped_blocks += u64::from(m.capped_voices > 0);
-            most_voices = most_voices.max(m.voices);
-            blocks += 1;
-            frames += n as u64;
         }
-        let m = engine.take_meter();
-        steals += m.steals as u64;
-        protection += m.protection as u64;
-        rounds += 1;
-        if rounds == 3 {
-            warm_rss = rss_kib();
-        }
-        if Instant::now() >= next_report {
-            next_report += Duration::from_secs(300);
-            say(format!(
-                "  {rounds} rounds, {blocks} blocks, {:.1} hours of audio, peak {peak:.4}, resident set {}",
-                frames as f64 / 48_000.0 / 3600.0,
-                rss_kib().map_or_else(|| "not available".to_owned(), |kib| format!("{kib} KiB"))
-            ));
-        }
+        let primary = &cases()[0];
+        assert_eq!((primary.rate, primary.block, primary.voices, primary.load), (48_000.0, 256, [3, 2, 3], Load::Automation));
     }
-    // Growth is measured from the end of round 3 to the end of the run: only
-    // when at least one round ran after warm-up.
-    let growth = match (warm_rss, rss_kib()) {
-        (Some(a), Some(b)) if rounds > 3 => Some(b as i64 - a as i64),
-        _ => None,
-    };
-    say(format!(
-        "soak finished: {rounds} engine instances, {blocks} blocks, {frames} frames, largest output peak {peak:.4} (ceiling {CEILING}), largest pre-ceiling peak {pre_peak:.3}, {protection} frames above the ceiling's knee, {steals} steals, {capped_blocks} blocks with a rate-limited voice, up to {most_voices} voices"
-    ));
-    if blocks == 0 {
-        return Err("no block was processed: nothing was checked".into());
+
+    #[test]
+    fn a_short_core_run_plays_the_stated_voices_at_the_stated_substeps() {
+        let (timing, ran) = run_core(&cases()[0], 0.5).unwrap();
+        assert_eq!((ran.steps, ran.voices), (16, [3, 2, 3]));
+        assert!(timing.tick.blocks > 0 && timing.no_tick.blocks > 0 && timing.peak > 0.0);
+        assert_eq!(timing.all.blocks, timing.tick.blocks + timing.no_tick.blocks);
+        assert!(ran.frames_read > 0, "telemetry was published and read");
     }
-    say(match growth {
-        Some(g) => format!("resident set growth after warm-up: {g} KiB"),
-        None if rounds <= 3 => "resident set growth: NOT CHECKED, no round ran after the three 20-second rounds of warm-up".to_owned(),
-        None => "resident set growth: NOT CHECKED, the resident set size is not available on this system".to_owned(),
-    });
-    if let Some(g) = growth {
-        if g > 16 * 1024 {
-            return Err(format!("the resident set grew by {g} KiB after warm-up").into());
-        }
-    }
-    say("no invariant violation: every sample finite and at or below the ceiling, solver faults 0, rejected calls 0, no overflow counters"
-        .to_owned());
-    Ok(())
 }

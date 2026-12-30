@@ -40,6 +40,11 @@ updates:
         update-types: ["version-update:semver-minor", "version-update:semver-major"]
       - dependency-name: "vst3"
         update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      # The transforms behind Spectrum and the band-limited tables: another version may round
+      # differently, which changes the audio. Update it deliberately, with the MOR-03 and MOR-04
+      # suites and the listening set.
+      - dependency-name: "rustfft"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
 
   # GitHub Actions used in .github/workflows/ (pinned to commit SHAs)
   - package-ecosystem: "github-actions"

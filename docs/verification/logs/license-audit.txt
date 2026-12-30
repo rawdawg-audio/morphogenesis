@@ -1,0 +1,52 @@
+# Licence and source audit (MOR-13)
+
+date: 2026-12-30T10:30:46Z; cargo-deny 0.20.2, cargo-about 0.9.2; commit 1355e27f2f17b45cc577057d49543291a56a87c6 with uncommitted changes; Cargo.lock sha256 37345d3e63fc7903e392f66bd7675a93f02656fe118b2ff30ca0912687c29c3a
+Run offline on the development machine (the crates were already in the local registry cache); CI runs the same commands without --offline.
+
+$ cargo deny --offline check licenses sources
+warning[license-not-encountered]: license was not encountered
+   ┌─ /home/leonardo/GitHub/morphogenesis/deny.toml:12:6
+   │
+12 │     "BSD-3-Clause",
+   │      ━━━━━━━━━━━━ unmatched license allowance
+
+warning[license-not-encountered]: license was not encountered
+   ┌─ /home/leonardo/GitHub/morphogenesis/deny.toml:17:6
+   │
+17 │     "CC0-1.0",
+   │      ━━━━━━━ unmatched license allowance
+
+licenses ok, sources ok
+[exit status 0]
+
+The warnings are allow-list entries no dependency uses (BSD-3-Clause and CC0-1.0; the policy is kept identical to Attractor's); nothing was denied.
+
+$ cargo about generate --offline about.hbs -o THIRD-PARTY-NOTICES.md
+[exit status 0] 3754 lines, sha256 80dc55eba9ba7ee4fb58c96f6f25c6c0ce1979045823cd03ca6066e9e3255bc3
+* MIT License (129 crates)
+* GNU Affero General Public License v3.0 or later (5 crates)
+* Apache License 2.0 (5 crates)
+* Boost Software License 1.0 (2 crates)
+* ISC License (2 crates)
+* Unicode License v3 (2 crates)
+* SIL Open Font License 1.1 (1 crates)
+* Ubuntu Font Licence v1.0 (1 crates)
+* zlib License (1 crates)
+
+The FFT dependency new to this instrument and everything it brings, as listed in the notices [licence expression per cargo deny]:
+  * rustfft 6.4.1 — https://github.com/ejmahler/RustFFT  [Apache-2.0,MIT]
+  * num-complex 0.4.6 — https://github.com/rust-num/num-complex  [Apache-2.0,MIT]
+  * num-traits 0.2.19 — https://github.com/rust-num/num-traits  [Apache-2.0,MIT]
+  * num-integer 0.1.47 — https://github.com/rust-num/num-integer  [Apache-2.0,MIT]
+  * primal-check 0.3.4 — https://github.com/huonw/primal  [Apache-2.0,MIT]
+  * strength_reduce 0.2.4 — http://github.com/ejmahler/strength_reduce  [Apache-2.0,MIT]
+  * transpose 0.2.3 — https://github.com/ejmahler/transpose  [Apache-2.0,MIT]
+
+Offline generation was checked against a known answer: the same command run read-only on Attractor's manifest
+(cargo about generate --offline --locked -m <attractor>/Cargo.toml -c <attractor>/about.toml <attractor>/about.hbs -o <scratch file>)
+reproduces Attractor's committed THIRD-PARTY-NOTICES.md, which its CI regenerates online and compares, byte for byte
+(line endings aside). The comparison CI makes for this repository (the audit job) has NOT been run.
+
+$ cargo metadata --format-version 1 --locked --offline | python3 scripts/check_pins.py
+dependency policy holds: 32 requirements of 5 workspace packages, 262 packages resolved
+[exit status 0]

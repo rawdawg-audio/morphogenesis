@@ -1,144 +1,309 @@
 //! ABI smoke test of *packaged* plugin binaries: loads each artifact from
 //! disk the way a host does, checks the exported entry points, the
-//! instrument identity, the version, the port layout and the fixed latency,
-//! then plays a deterministic performance (native notes, sample-offset
-//! automation, pedal, bend, release), saves and reloads state, and compares
-//! everything with the engine, bit for bit.
+//! instrument identity, the version, the port layout and the zero latency,
+//! then plays a deterministic performance on all three engines (native
+//! notes, sample-offset automation, a reseed, pedal, bend, freeze,
+//! release), saves and reloads state (also while a note sounds), and
+//! compares everything with the core engine fed the same canonical events,
+//! bit for bit and block by block: audio, silence flags, sleep, tail.
 //!
 //! It fails on a wrong version, a wrong shape (an effect, an audio input, a
-//! missing note input), a latency other than 16 frames, a state that is not
-//! the core document, and audio that is silent or differs from the engine
-//! in a single bit.
+//! missing note input), a latency other than zero, a state that is not the
+//! core document, a tail or silence statement that differs from the
+//! engine's, and audio that is silent or differs from the engine in a
+//! single bit.
 //!
 //! Exit codes of `cargo xtask abi-smoke`: 0 passed; 2 bad arguments;
 //! 3 the package is not exactly the payload (missing, extra or changed
-//! file, wrong folder name); 4 the CLAP binary failed; 5 the VST3 binary
-//! failed.
+//! file, wrong folder name, e.g. named for another version than
+//! `--expect-version`); 4 the CLAP binary failed; 5 the VST3 binary failed.
+//!
+//! Adapted from Attractor's `xtask/src/abi.rs` (ADR 0001, provenance).
 #![allow(clippy::unnecessary_cast)] // binding integer types differ per platform
 #![allow(clippy::unnecessary_mut_passed)] // host extension wrappers differ in which calls take `&mut`
 
+use crate::host::{text, vst3_binary, Block, ClapHost, Ev, Instrument, Vst3Host};
 use crate::package::{self, CLAP_NAME, VST3_NAME};
 use crate::{Args, Res};
-use mor_core::analysis::{render, Stereo, Timeline};
-use mor_core::midi::{EventKind, NoteAddr, Origin};
-use mor_core::params::{ParamId as P, ParamValues, DESCRIPTORS, PARAM_COUNT};
-use mor_core::state::PluginState;
-use morphogenesis_vst3::{midi_param_id, MidiKind, MIDI_PARAM_COUNT};
 use clack_extensions::audio_ports::{AudioPortInfoBuffer, AudioPortType, PluginAudioPorts};
-use clack_extensions::latency::PluginLatency;
 use clack_extensions::note_ports::{NoteDialects, NotePortInfoBuffer, PluginNotePorts};
 use clack_extensions::params::{ParamInfoBuffer, PluginParams};
-use clack_extensions::state::PluginState as ClapState;
-use clack_host::events::event_types::{MidiEvent, NoteOffEvent, NoteOnEvent, ParamValueEvent};
-use clack_host::events::io::EventBuffer;
-use clack_host::events::Pckn;
-use clack_host::prelude::*;
-use clack_host::utils::ClapId;
-use std::ffi::{c_void, CString};
+use mor_core::analysis::Stereo;
+use mor_core::engine::{release_tail_frames, Engine, PrepareSpec, Tail};
+use mor_core::midi::{EventBuffer, EventKind, NoteAddr, Origin};
+use mor_core::params::{Mode, ParamId as P, ParamValues, DESCRIPTORS, PARAM_COUNT};
+use mor_core::state::PluginState;
+use morphogenesis_vst3::MIDI_PARAM_COUNT;
 use std::path::{Path, PathBuf};
-use vst3::Steinberg::Vst::Event as VstEvent;
 use vst3::Steinberg::Vst::*;
 use vst3::Steinberg::*;
-use vst3::{Class, ComPtr, ComWrapper, Interface};
 
 const FS: f64 = 48_000.0;
-const FRAMES: usize = 24_000;
 const BLOCK: usize = 480;
 
-/// The patch both formats start from: the default (Rössler, Tuned) at full
-/// Influence and Width with a short release, loaded through the plugin's own
-/// state call.
+/// A performance: events at absolute frames, and state loads at call
+/// boundaries (multiples of [`BLOCK`]).
+struct Script {
+    events: Vec<(u64, EventKind)>,
+    loads: Vec<(u64, ParamValues)>,
+    frames: usize,
+}
+
+/// The patch both formats start from, loaded through the plugin's own state
+/// call: the default field at the largest Evolution Rate (16 substeps per
+/// tick), full Stereo Width, a little Pitch Anchor and a short release.
 fn start_patch() -> ParamValues {
-    ParamValues::default().with(P::Release, 50.0).with(P::Influence, 1.0).with(P::Width, 1.0)
+    ParamValues::default().with(P::Evolution, 480.0).with(P::Width, 1.0).with(P::Anchor, 0.1).with(P::Release, 50.0).with(P::Attack, 5.0)
 }
 
-/// The second patch, loaded while the plugin is deactivated: another model
-/// and the other mode.
-fn second_patch() -> ParamValues {
-    mor_core::presets::find("Butterfly Engine").map(|p| p.values()).unwrap_or_default()
+fn note_on(key: u8, id: i32, velocity: f32) -> EventKind {
+    EventKind::NoteOn { origin: Origin::Native, channel: 0, key, note_id: id, velocity }
 }
 
-/// First and last value of the Dynamics sweep in [`performance`].
-const DYNAMICS: (f64, f64) = (0.875, 0.25);
+fn note_off(key: u8, id: i32) -> EventKind {
+    EventKind::NoteOff { origin: Origin::Native, addr: NoteAddr { channel: 0, key: key as i16, note_id: id } }
+}
+
 /// Points of each sweep.
 const SWEEP: u64 = 64;
 
-fn dynamics_at(k: u64) -> f64 {
-    DYNAMICS.0 + (DYNAMICS.1 - DYNAMICS.0) * k as f64 / SWEEP as f64
-}
-
-/// The performance: two native notes with IDs, a Dynamics sweep and a
-/// Projection sweep at sample offsets, the pedal holding a released key, a
-/// pitch bend, and the release. No two event classes share a sample, so
+/// The first performance: one native note on each engine (Scan, then
+/// Spectrum, then Colony: the engine is latched per note), sweeps of Scan
+/// Center X and Field Blend at sample offsets, a new Seed while the notes
+/// sound, the pedal holding a released key, a pitch bend, Freeze, and the
+/// releases, followed by silence. No two event classes share a sample, so
 /// CLAP and VST3 order them identically.
 ///
-/// Every automated parameter is linear over `0..=1`, where a normalized
-/// (VST3) value *is* the plain value, and the bend and pedal values are the
-/// ends of their ranges: both formats deliver exactly the numbers the
-/// engine is given here, so the audio must agree in every bit.
-fn performance() -> Timeline {
-    let mut t = Timeline::new();
-    t.at(0, EventKind::NoteOn { origin: Origin::Native, channel: 0, key: 57, note_id: 1, velocity: 0.75 });
-    t.at(481, EventKind::NoteOn { origin: Origin::Native, channel: 0, key: 64, note_id: 2, velocity: 0.5 });
+/// Every automated value survives both formats exactly (linear `0..=1`
+/// parameters, whose normalized value is the plain value; whole numbers of
+/// stepped ones; the ends of the bend and pedal ranges), which
+/// [`check_exact`] verifies: both formats deliver exactly these events.
+fn performance() -> Script {
+    let mut e: Vec<(u64, EventKind)> = vec![
+        (0, note_on(57, 1, 0.75)),
+        (481, EventKind::Param { id: P::Mode, plain: Mode::Spectrum.index() as f64 }),
+        (600, note_on(64, 2, 0.5)),
+        (1_201, EventKind::Param { id: P::Mode, plain: Mode::Colony.index() as f64 }),
+        (1_300, note_on(45, 3, 1.0)),
+    ];
     for k in 0..=SWEEP {
-        t.param(2_400 + k * 64, P::Dynamics, dynamics_at(k));
-        t.param(2_417 + k * 64, P::Projection, k as f64 / SWEEP as f64);
+        e.push((2_400 + k * 64, EventKind::Param { id: P::ScanX, plain: 0.25 + 0.5 * k as f64 / SWEEP as f64 }));
+        e.push((2_417 + k * 64, EventKind::Param { id: P::FieldBlend, plain: k as f64 / SWEEP as f64 }));
     }
-    t.at(8_001, EventKind::Sustain { channel: 0, down: true });
-    t.at(9_003, EventKind::NoteOff { origin: Origin::Native, addr: NoteAddr { channel: 0, key: 57, note_id: 1 } });
-    t.at(11_005, EventKind::PitchBend { channel: 0, value: 1.0 });
-    t.at(13_007, EventKind::Sustain { channel: 0, down: false });
-    t.at(15_009, EventKind::NoteOff { origin: Origin::Native, addr: NoteAddr { channel: 0, key: 64, note_id: 2 } });
-    t
+    e.extend([
+        (7_001, EventKind::Param { id: P::Seed, plain: 2027.0 }),
+        (8_001, EventKind::Sustain { channel: 0, down: true }),
+        (9_003, note_off(57, 1)),
+        (11_005, EventKind::PitchBend { channel: 0, value: 1.0 }),
+        (13_007, EventKind::Sustain { channel: 0, down: false }),
+        (14_001, EventKind::Param { id: P::Freeze, plain: 1.0 }),
+        (15_009, note_off(64, 2)),
+        (16_011, note_off(45, 3)),
+    ]);
+    e.sort_by_key(|x| x.0);
+    // The smoothed controls reach their targets 0.74 s (18.4 time constants of 40 ms) after the
+    // last sweep point; only then is the engine idle. One second covers it.
+    Script { events: e, loads: Vec::new(), frames: 48_000 }
 }
 
 /// The patch as it stands after [`performance`].
 fn patch_after() -> ParamValues {
-    start_patch().with(P::Dynamics, DYNAMICS.1).with(P::Projection, 1.0)
+    start_patch().with(P::Mode, 2.0).with(P::ScanX, 0.75).with(P::FieldBlend, 1.0).with(P::Seed, 2027.0).with(P::Freeze, 1.0)
 }
 
-fn second_performance() -> Timeline {
-    let mut t = Timeline::new();
-    t.at(0, EventKind::NoteOn { origin: Origin::Native, channel: 0, key: 45, note_id: 7, velocity: 1.0 });
-    t
+/// The second patch, loaded while the plugin is deactivated: Colony on another regime and seed.
+fn second_patch() -> ParamValues {
+    ParamValues::default()
+        .with(P::Mode, 2.0)
+        .with(P::Feed, 0.030)
+        .with(P::Kill, 0.057)
+        .with(P::Seed, 7.0)
+        .with(P::Evolution, 480.0)
+        .with(P::ColonyDecay, 0.3)
+        .with(P::Release, 50.0)
 }
 
-/// A linear `0..=1` parameter's normalized value is its plain value; this
-/// refuses to go on if the schema ever stops making that true for the
-/// values the performance automates.
-fn check_exact_mapping() -> Res<()> {
-    for k in 0..=SWEEP {
-        for (id, v) in [(P::Dynamics, dynamics_at(k)), (P::Projection, k as f64 / SWEEP as f64)] {
-            let d = id.desc();
-            if d.to_plain(d.to_normalized(v)).to_bits() != v.to_bits() {
-                return Err(
-                    format!("`{}` = {v} does not survive the normalized form exactly; the smoke test needs values that do", d.key).into()
-                );
+/// The third patch, loaded while a note of the second one sounds.
+fn third_patch() -> ParamValues {
+    ParamValues::default()
+        .with(P::Mode, 1.0)
+        .with(P::Seed, 99.0)
+        .with(P::Evolution, 360.0)
+        .with(P::SpectralTilt, 0.5)
+        .with(P::Anchor, 0.0)
+        .with(P::OutputDb, 0.0)
+        .with(P::Release, 50.0)
+}
+
+/// A Colony note of the second patch; the third patch arrives through the
+/// state call while it sounds (the field starts again from the new seed on
+/// the next tick, the held note keeps its engine); then a Spectrum note of
+/// the third patch.
+fn second_performance() -> Script {
+    Script {
+        events: vec![(0, note_on(45, 7, 1.0)), (5_281, note_on(69, 8, 0.8)), (9_003, note_off(45, 7)), (9_601, note_off(69, 8))],
+        loads: vec![(4_800, third_patch())],
+        frames: 14_400,
+    }
+}
+
+/// The events of one block of a script, with their offsets inside it.
+fn block_events(script: &Script, pos: usize, len: usize) -> Vec<Ev> {
+    script
+        .events
+        .iter()
+        .filter(|(at, _)| (*at as usize) >= pos && (*at as usize) < pos + len)
+        .map(|(at, k)| ((*at as usize - pos) as u32, *k))
+        .collect()
+}
+
+/// Refuses to go on if an event of the smoke performances would reach the
+/// engine through `instrument`'s format as anything but itself: the test
+/// needs both formats to deliver the very same events.
+fn check_exact(instrument: &dyn Instrument) -> Res<()> {
+    for script in [performance(), second_performance()] {
+        for pos in (0..script.frames).step_by(BLOCK) {
+            let events = block_events(&script, pos, BLOCK);
+            if instrument.canonical(&events) != events {
+                return Err(format!(
+                    "{}: the events of the block at frame {pos} do not survive the format exactly; the smoke test needs values that do",
+                    instrument.label()
+                )
+                .into());
             }
         }
     }
     Ok(())
 }
 
-/// Compares a plugin render with the engine's: every sample of both
-/// channels must have the same bits. Silence is a failure: a placeholder
-/// that outputs nothing must not pass.
-fn compare(what: &str, got: &Stereo, values: &ParamValues, timeline: &mut Timeline) -> Res<()> {
-    let (want, log) = render(values, FS, timeline, got.len(), &[BLOCK]);
-    if log.last.solver_faults != 0 || log.last.output_faults != 0 || log.last.rejected_calls != 0 {
-        return Err("the reference engine reported a fault or rejected a call".into());
+/// What a script produced, block by block.
+struct Played {
+    audio: Stereo,
+    blocks: Vec<Block>,
+    /// The tail reported after each block (`None`: infinite).
+    tails: Vec<Option<u64>>,
+}
+
+fn play(instrument: &mut dyn Instrument, script: &Script) -> Res<Played> {
+    let mut out = Played { audio: Stereo::silence(script.frames), blocks: Vec::new(), tails: Vec::new() };
+    for pos in (0..script.frames).step_by(BLOCK) {
+        let len = BLOCK.min(script.frames - pos);
+        for (_, values) in script.loads.iter().filter(|(at, _)| *at as usize == pos) {
+            instrument.load(values)?;
+        }
+        let events = block_events(script, pos, len);
+        out.blocks.push(instrument.process(&events, &mut out.audio.l[pos..pos + len], &mut out.audio.r[pos..pos + len])?);
+        out.tails.push(instrument.tail()?);
     }
-    if want.peak() < 0.01 {
-        return Err(format!("{what}: the reference performance is silent (peak {})", want.peak()).into());
+    Ok(out)
+}
+
+/// The same script through a fresh core engine prepared with `start`.
+fn reference(start: &ParamValues, script: &Script) -> Res<(Played, ParamValues)> {
+    let mut engine = Engine::new(PrepareSpec { sample_rate: FS, max_block: BLOCK }, start)?;
+    let mut out = Played { audio: Stereo::silence(script.frames), blocks: Vec::new(), tails: Vec::new() };
+    let mut buffer = EventBuffer::new();
+    for pos in (0..script.frames).step_by(BLOCK) {
+        let len = BLOCK.min(script.frames - pos);
+        for (_, values) in script.loads.iter().filter(|(at, _)| *at as usize == pos) {
+            engine.restore(values);
+        }
+        buffer.clear();
+        for (at, kind) in block_events(script, pos, len) {
+            buffer.push(at, kind);
+        }
+        let status = engine.process(&buffer, &mut out.audio.l[pos..pos + len], &mut out.audio.r[pos..pos + len]);
+        engine.drain_note_ends(|_| true);
+        if status.rejected {
+            return Err("the reference engine rejected a call".into());
+        }
+        out.blocks.push(Block { silent: Some(status.silent), idle: Some(status.idle) });
+        out.tails.push(match engine.tail() {
+            Tail::Infinite => None,
+            Tail::Frames(n) => Some(n),
+        });
     }
-    if got.peak() < 0.5 * want.peak() {
-        return Err(format!("{what}: the plugin's output is silent or far too quiet (peak {} against {})", got.peak(), want.peak()).into());
+    let meter = engine.take_meter();
+    if crate::scenario::fault_count(&meter) != 0 {
+        return Err("the reference engine reported a fault".into());
     }
-    if !got.bit_equal(&want) {
-        let (peak, rms) = got.difference(&want);
-        return Err(format!("{what}: audio differs from the engine: peak difference {peak:e}, RMS {rms:e}").into());
+    Ok((out, *engine.values()))
+}
+
+/// Compares a plugin's rendition of a script with the engine's: every
+/// sample of both channels must have the same bits, and what the plugin
+/// says about silence, sleep and tail must be what the engine says, block
+/// by block. Silence throughout is a failure: a placeholder that outputs
+/// nothing must not pass.
+fn compare(what: &str, got: &Played, want: &Played, engines: &str) -> Res<()> {
+    if want.audio.peak() < 0.01 {
+        return Err(format!("{what}: the reference performance is silent (peak {})", want.audio.peak()).into());
     }
-    println!("  ok  {what}: {} frames, peak {:.4}, bit-identical to the engine", got.len(), got.peak());
+    if got.audio.peak() < 0.5 * want.audio.peak() {
+        return Err(format!(
+            "{what}: the plugin's output is silent or far too quiet (peak {} against {})",
+            got.audio.peak(),
+            want.audio.peak()
+        )
+        .into());
+    }
+    if !got.audio.bit_equal(&want.audio) {
+        let (peak, rms) = got.audio.difference(&want.audio);
+        let first = (0..got.audio.len())
+            .find(|i| got.audio.l[*i].to_bits() != want.audio.l[*i].to_bits() || got.audio.r[*i].to_bits() != want.audio.r[*i].to_bits());
+        return Err(format!(
+            "{what}: audio differs from the engine: first at frame {}, peak difference {peak:e}, RMS {rms:e}",
+            first.unwrap_or(0)
+        )
+        .into());
+    }
+    let (mut silent_blocks, mut idle_blocks, mut infinite) = (0, 0, 0);
+    for (i, ((g, w), (gt, wt))) in got.blocks.iter().zip(want.blocks.iter()).zip(got.tails.iter().zip(want.tails.iter())).enumerate() {
+        if g.silent.is_some() && g.silent != w.silent {
+            return Err(format!("{what}: block {i}: the plugin's silence flag is {:?}, the engine's {:?}", g.silent, w.silent).into());
+        }
+        if g.idle.is_some() && g.idle != w.idle {
+            return Err(
+                format!("{what}: block {i}: the plugin's sleep status is {:?}, the engine's idle status {:?}", g.idle, w.idle).into()
+            );
+        }
+        if gt != wt {
+            return Err(format!("{what}: block {i}: the plugin reports the tail {gt:?}, the engine {wt:?} (None is infinite)").into());
+        }
+        silent_blocks += usize::from(w.silent == Some(true));
+        idle_blocks += usize::from(w.idle == Some(true));
+        infinite += usize::from(wt.is_none());
+    }
+    println!(
+        "  ok  {what}: {} frames ({engines}), peak {:.4}, bit-identical to the engine; silence, sleep and tail agree on all {} blocks ({silent_blocks} silent, {idle_blocks} idle, {infinite} with a held note)",
+        got.audio.len(),
+        got.audio.peak(),
+        got.blocks.len(),
+    );
+    Ok(())
+}
+
+/// The first performance must have exercised what the test claims: a held
+/// note (an infinite tail), then the finite tail, exact silence at the end
+/// and, the field being frozen, an idle engine.
+fn check_first(want: &Played) -> Res<()> {
+    let finite = Some(release_tail_frames(FS));
+    let tail_frames = 4_800;
+    let end = &want.audio;
+    let quiet = end.l[end.len() - tail_frames..].iter().chain(end.r[end.len() - tail_frames..].iter()).all(|x| *x == 0.0);
+    if !want.tails.contains(&None) || want.tails.last() != Some(&finite) {
+        return Err("the reference performance did not go from a held note to the finite tail".into());
+    }
+    let last = want.blocks.last().map(|b| (b.silent, b.idle));
+    if !quiet || last != Some((Some(true), Some(true))) {
+        let idle_from = want.blocks.iter().position(|b| b.idle == Some(true));
+        let silent_from = want.blocks.iter().rposition(|b| b.silent != Some(true)).map(|i| i + 1);
+        return Err(format!(
+            "the reference performance does not end silent and idle (last {tail_frames} frames zero: {quiet}; last block (silent, idle): {last:?}; silent from block {silent_from:?}, first idle block {idle_from:?} of {})",
+            want.blocks.len()
+        )
+        .into());
+    }
     Ok(())
 }
 
@@ -157,99 +322,92 @@ fn expect_state(what: &str, bytes: &[u8], values: &ParamValues) -> Res<()> {
     Ok(())
 }
 
+/// A state document cut off in the middle.
+const TRUNCATED: &[u8] = b"{\"kind\":\"morphogenesis-state\",\"version\":1,\"params\":{\"mode\":1";
+
+/// Everything after the identity checks, the same for both formats. The
+/// instrument is loaded and not active; `activate` and `deactivate` are the
+/// format's own.
+fn perform<I: Instrument>(instrument: &mut I, activate: impl Fn(&mut I) -> Res<()>, deactivate: impl Fn(&mut I)) -> Res<()> {
+    check_exact(instrument)?;
+    // State loaded before activation: the engine is prepared from it.
+    instrument.load(&start_patch())?;
+    activate(instrument)?;
+    let first = performance();
+    let (want, after) = reference(&start_patch(), &first)?;
+    check_first(&want)?;
+    if after != patch_after() {
+        return Err("the reference engine does not hold the expected patch after the performance".into());
+    }
+    let got = play(instrument, &first)?;
+    compare(
+        "native notes on Scan, Spectrum and Colony, sample-offset automation, reseed, pedal, bend, freeze, release, idle",
+        &got,
+        &want,
+        "three engines",
+    )?;
+    println!(
+        "  ok  tail: infinite while a key or the pedal holds a note, then {} frames; the last {} frames are exact silence",
+        release_tail_frames(FS),
+        4_800
+    );
+    expect_state("after the performance", &instrument.save()?, &patch_after())?;
+    // A corrupted state is refused and changes nothing.
+    if instrument.load_bytes(TRUNCATED)? {
+        return Err("a truncated state document was accepted".into());
+    }
+    expect_state("after a rejected load", &instrument.save()?, &patch_after())?;
+    deactivate(instrument);
+    // Round trip: another state while inactive, then a third one while a note sounds.
+    instrument.load(&second_patch())?;
+    expect_state("after loading another state while inactive", &instrument.save()?, &second_patch())?;
+    activate(instrument)?;
+    let second = second_performance();
+    let (want, after) = reference(&second_patch(), &second)?;
+    if after != third_patch() {
+        return Err("the reference engine does not hold the third patch after the second performance".into());
+    }
+    let got = play(instrument, &second)?;
+    compare("a Colony note, a state load while it sounds, a Spectrum note of the loaded patch", &got, &want, "two engines")?;
+    expect_state("after the state load while a note sounded", &instrument.save()?, &third_patch())?;
+    deactivate(instrument);
+    Ok(())
+}
+
 // ---- CLAP -------------------------------------------------------------------
-
-struct Shared;
-impl<'a> SharedHandler<'a> for Shared {
-    fn request_restart(&self) {}
-    fn request_process(&self) {}
-    fn request_callback(&self) {}
-}
-struct SmokeHost;
-impl HostHandlers for SmokeHost {
-    type Shared<'a> = Shared;
-    type MainThread<'a> = ();
-    type AudioProcessor<'a> = ();
-}
-
-fn clap_event(buf: &mut EventBuffer, time: u32, kind: &EventKind) {
-    match *kind {
-        EventKind::NoteOn { channel, key, note_id, velocity, .. } => {
-            buf.push(&NoteOnEvent::new(time, Pckn::from_raw(0, channel as i16, key as i16, note_id), velocity as f64))
-        }
-        EventKind::NoteOff { addr, .. } => buf.push(&NoteOffEvent::new(time, Pckn::from_raw(0, addr.channel, addr.key, addr.note_id), 0.0)),
-        EventKind::Param { id, plain } => buf.push(&ParamValueEvent::new(time, ClapId::new(id.id()), Pckn::match_all(), plain)),
-        EventKind::Sustain { channel, down } => buf.push(&MidiEvent::new(time, 0, [0xB0 | channel, 64, if down { 127 } else { 0 }])),
-        EventKind::PitchBend { channel, value } => {
-            let raw = if value >= 0.0 { 8192 + (value * 8191.0).round() as i32 } else { 8192 + (value * 8192.0).round() as i32 };
-            buf.push(&MidiEvent::new(time, 0, [0xE0 | channel, (raw & 0x7F) as u8, (raw >> 7) as u8]))
-        }
-        _ => {}
-    }
-}
-
-fn clap_run(plugin: &mut PluginInstance<SmokeHost>, timeline: &mut Timeline, frames: usize) -> Res<Stereo> {
-    let cfg = PluginAudioConfiguration { sample_rate: FS, min_frames_count: 1, max_frames_count: BLOCK as u32 };
-    let mut proc_ = plugin.activate(|_, _| (), cfg)?.start_processing()?;
-    let mut out = Stereo::silence(frames);
-    let mut out_ports = AudioPorts::with_capacity(2, 1);
-    let events = timeline.events().to_vec();
-    let mut next = 0;
-    for pos in (0..frames).step_by(BLOCK) {
-        let len = BLOCK.min(frames - pos);
-        let mut ev_in = EventBuffer::new();
-        while next < events.len() && (events[next].0 as usize) < pos + len {
-            clap_event(&mut ev_in, (events[next].0 as usize - pos) as u32, &events[next].1);
-            next += 1;
-        }
-        let mut ev_out = EventBuffer::new();
-        let mut out_audio = out_ports.with_output_buffers([AudioPortBuffer {
-            latency: 0,
-            channels: AudioPortBufferType::f32_output_only([&mut out.l[pos..pos + len], &mut out.r[pos..pos + len]]),
-        }]);
-        proc_.process(
-            &InputAudioBuffers::empty(),
-            &mut out_audio,
-            &InputEvents::from_buffer(&ev_in),
-            &mut OutputEvents::from_buffer(&mut ev_out),
-            None,
-            None,
-        )?;
-    }
-    plugin.deactivate(proc_.stop_processing());
-    Ok(out)
-}
 
 fn smoke_clap(path: &Path, version: &str) -> Res<()> {
     println!("CLAP  {}", path.display());
-    // SAFETY: loads the plugin binary the user asked to verify; a broken
-    // file fails to load or fails the checks below.
-    let entry = unsafe { PluginEntry::load(path) }?;
+    let mut host = ClapHost::load(path)?;
     println!("  ok  clap_entry exported and initialised");
-    let factory = entry.get_plugin_factory().ok_or("no plugin factory")?;
-    let descriptors: Vec<_> = factory.plugin_descriptors().collect();
-    let ids: Vec<String> = descriptors.iter().filter_map(|d| d.id().map(|i| i.to_string_lossy().into_owned())).collect();
-    if ids != [mor_core::CLAP_ID] {
-        return Err(format!("unexpected plugin IDs {ids:?}").into());
-    }
-    let reported: Vec<String> = descriptors.iter().filter_map(|d| d.version().map(|v| v.to_string_lossy().into_owned())).collect();
-    if reported != [version] {
-        return Err(format!("the plugin reports version {reported:?}, expected {version}").into());
-    }
-    let features: Vec<String> = descriptors[0].features().map(|f| f.to_string_lossy().into_owned()).collect();
-    if !features.iter().any(|f| f == "instrument") || features.iter().any(|f| f == "audio-effect") {
-        return Err(format!("not an instrument: features {features:?}").into());
-    }
-    println!("  ok  one plugin, id {}, version {version}, features {features:?}", ids[0]);
-
-    let info = HostInfo::new("at-abi-smoke", "morphogenesis", "https://example.invalid", "0")?;
-    let mut plugin = PluginInstance::<SmokeHost>::new(|_| Shared, |_| (), &entry, &CString::new(mor_core::CLAP_ID)?, &info)?;
     {
-        let mut h = plugin.plugin_handle();
-        let latency = h.get_extension::<PluginLatency>().ok_or("no latency extension")?.get(&mut h);
-        if latency != mor_core::LATENCY_FRAMES {
-            return Err(format!("the plugin reports a latency of {latency} frames, expected {}", mor_core::LATENCY_FRAMES).into());
+        let factory = host.entry.get_plugin_factory().ok_or("no plugin factory")?;
+        let descriptors: Vec<_> = factory.plugin_descriptors().collect();
+        let ids: Vec<String> = descriptors.iter().filter_map(|d| d.id().map(|i| i.to_string_lossy().into_owned())).collect();
+        if ids != [mor_core::CLAP_ID] {
+            return Err(format!("unexpected plugin IDs {ids:?}").into());
         }
+        let reported: Vec<String> = descriptors.iter().filter_map(|d| d.version().map(|v| v.to_string_lossy().into_owned())).collect();
+        if reported != [version] {
+            return Err(format!("the plugin reports version {reported:?}, expected {version}").into());
+        }
+        let names: Vec<String> = descriptors.iter().filter_map(|d| d.name().map(|v| v.to_string_lossy().into_owned())).collect();
+        let vendors: Vec<String> = descriptors.iter().filter_map(|d| d.vendor().map(|v| v.to_string_lossy().into_owned())).collect();
+        if names != [mor_core::PRODUCT_NAME] || vendors != [mor_core::VENDOR] {
+            return Err(format!("unexpected name {names:?} or vendor {vendors:?}").into());
+        }
+        let features: Vec<String> = descriptors[0].features().map(|f| f.to_string_lossy().into_owned()).collect();
+        if !features.iter().any(|f| f == "instrument") || features.iter().any(|f| f == "audio-effect") {
+            return Err(format!("not an instrument: features {features:?}").into());
+        }
+        println!("  ok  one plugin, id {}, name {}, vendor {}, version {version}, features {features:?}", ids[0], names[0], vendors[0]);
+    }
+    let latency = host.latency()?;
+    if latency != mor_core::LATENCY_FRAMES {
+        return Err(format!("the plugin reports a latency of {latency} frames, expected {}", mor_core::LATENCY_FRAMES).into());
+    }
+    {
+        let mut h = host.plugin.plugin_handle();
         let audio = h.get_extension::<PluginAudioPorts>().ok_or("no audio-ports extension")?;
         let mut buf = AudioPortInfoBuffer::new();
         let out = audio.get(&mut h, 0, false, &mut buf);
@@ -262,8 +420,11 @@ fn smoke_clap(path: &Path, version: &str) -> Res<()> {
         let notes = h.get_extension::<PluginNotePorts>().ok_or("no note-ports extension: not playable")?;
         let mut buf = NotePortInfoBuffer::new();
         let port = notes.get(&mut h, 0, true, &mut buf).ok_or("no note input port")?;
-        if notes.count(&mut h, true) != 1 || !port.supported_dialects.contains(NoteDialects::CLAP | NoteDialects::MIDI) {
-            return Err("wrong note ports: expected one input with the CLAP and MIDI dialects".into());
+        if notes.count(&mut h, true) != 1
+            || notes.count(&mut h, false) != 0
+            || !port.supported_dialects.contains(NoteDialects::CLAP | NoteDialects::MIDI)
+        {
+            return Err("wrong note ports: expected one input with the CLAP and MIDI dialects and no output".into());
         }
         let params = h.get_extension::<PluginParams>().ok_or("no params extension")?;
         if params.count(&mut h) as usize != PARAM_COUNT {
@@ -278,351 +439,31 @@ fn smoke_clap(path: &Path, version: &str) -> Res<()> {
         }
     }
     println!(
-        "  ok  no audio input, one note input (CLAP + MIDI), one stereo output, {PARAM_COUNT} schema parameters, latency {} frames",
-        mor_core::LATENCY_FRAMES
+        "  ok  no audio input, one note input (CLAP + MIDI), no note output, one stereo output, {PARAM_COUNT} schema parameters, latency {latency} frames"
     );
-
-    let load = |plugin: &mut PluginInstance<SmokeHost>, values: &ParamValues| -> Res<()> {
-        let mut h = plugin.plugin_handle();
-        let state = h.get_extension::<ClapState>().ok_or("no state extension")?;
-        state.load(&mut h, &mut std::io::Cursor::new(PluginState::new(*values).to_bytes()))?;
-        Ok(())
-    };
-    let save = |plugin: &mut PluginInstance<SmokeHost>| -> Res<Vec<u8>> {
-        let mut h = plugin.plugin_handle();
-        let state = h.get_extension::<ClapState>().ok_or("no state extension")?;
-        let mut bytes = Vec::new();
-        state.save(&mut h, &mut bytes)?;
-        Ok(bytes)
-    };
-    load(&mut plugin, &start_patch())?;
-    let mut timeline = performance();
-    let out = clap_run(&mut plugin, &mut timeline, FRAMES)?;
-    compare("native notes, sample-offset automation, pedal, bend and release", &out, &start_patch(), &mut timeline)?;
-    expect_state("after the performance", &save(&mut plugin)?, &patch_after())?;
-    // A corrupted state is refused and changes nothing.
-    {
-        let mut h = plugin.plugin_handle();
-        let state = h.get_extension::<ClapState>().ok_or("no state extension")?;
-        if state.load(&mut h, &mut std::io::Cursor::new(TRUNCATED.to_vec())).is_ok() {
-            return Err("a truncated state document was accepted".into());
-        }
-    }
-    expect_state("after a rejected load", &save(&mut plugin)?, &patch_after())?;
-    load(&mut plugin, &second_patch())?;
-    let mut second = second_performance();
-    let out = clap_run(&mut plugin, &mut second, FRAMES / 2)?;
-    compare("a note after reloading another state", &out, &second_patch(), &mut second)?;
-    Ok(())
+    perform(&mut host, |h| h.activate(FS, BLOCK), |h| h.deactivate())
 }
 
 // ---- VST3 -------------------------------------------------------------------
 
-/// Resolves a `.vst3` bundle directory to the binary inside it.
-fn vst3_binary(path: &Path) -> Res<PathBuf> {
-    if path.is_file() {
-        return Ok(path.to_path_buf());
-    }
-    let stem = path.file_stem().and_then(|s| s.to_str()).ok_or("bad bundle name")?;
-    let (arch, ext) = if cfg!(windows) { ("x86_64-win", "vst3") } else { ("x86_64-linux", "so") };
-    let inner = path.join("Contents").join(arch).join(format!("{stem}.{ext}"));
-    if inner.is_file() {
-        Ok(inner)
-    } else {
-        Err(format!("bundle layout is wrong: {} not found", inner.display()).into())
-    }
-}
-
-struct MemStream {
-    data: std::cell::RefCell<Vec<u8>>,
-    pos: std::cell::Cell<usize>,
-}
-
-impl Class for MemStream {
-    type Interfaces = (IBStream,);
-}
-
-#[allow(non_snake_case)]
-impl IBStreamTrait for MemStream {
-    unsafe fn read(&self, buffer: *mut c_void, numBytes: int32, numBytesRead: *mut int32) -> tresult {
-        let data = self.data.borrow();
-        let n = (numBytes.max(0) as usize).min(data.len() - self.pos.get());
-        // SAFETY: the plugin passes a buffer of at least `numBytes` bytes.
-        unsafe { std::ptr::copy_nonoverlapping(data[self.pos.get()..].as_ptr(), buffer as *mut u8, n) };
-        self.pos.set(self.pos.get() + n);
-        if !numBytesRead.is_null() {
-            // SAFETY: checked for null.
-            unsafe { *numBytesRead = n as int32 };
-        }
-        kResultOk
-    }
-    unsafe fn write(&self, buffer: *mut c_void, numBytes: int32, numBytesWritten: *mut int32) -> tresult {
-        let n = numBytes.max(0) as usize;
-        // SAFETY: the plugin passes a buffer of `numBytes` readable bytes.
-        self.data.borrow_mut().extend_from_slice(unsafe { std::slice::from_raw_parts(buffer as *const u8, n) });
-        if !numBytesWritten.is_null() {
-            // SAFETY: checked for null.
-            unsafe { *numBytesWritten = n as int32 };
-        }
-        kResultOk
-    }
-    unsafe fn seek(&self, _pos: int64, _mode: int32, _result: *mut int64) -> tresult {
-        kNotImplemented
-    }
-    unsafe fn tell(&self, _pos: *mut int64) -> tresult {
-        kNotImplemented
-    }
-}
-
-struct Queue {
-    id: u32,
-    points: Vec<(i32, f64)>,
-}
-
-impl Class for Queue {
-    type Interfaces = (IParamValueQueue,);
-}
-
-#[allow(non_snake_case)]
-impl IParamValueQueueTrait for Queue {
-    unsafe fn getParameterId(&self) -> ParamID {
-        self.id
-    }
-    unsafe fn getPointCount(&self) -> int32 {
-        self.points.len() as int32
-    }
-    unsafe fn getPoint(&self, index: int32, sampleOffset: *mut int32, value: *mut ParamValue) -> tresult {
-        match self.points.get(index as usize) {
-            Some((o, v)) => {
-                // SAFETY: the plugin passes valid out-pointers.
-                unsafe {
-                    *sampleOffset = *o;
-                    *value = *v;
-                }
-                kResultOk
-            }
-            None => kResultFalse,
-        }
-    }
-    unsafe fn addPoint(&self, _sampleOffset: int32, _value: ParamValue, _index: *mut int32) -> tresult {
-        kNotImplemented
-    }
-}
-
-struct Changes {
-    queues: Vec<ComPtr<IParamValueQueue>>,
-}
-
-impl Class for Changes {
-    type Interfaces = (IParameterChanges,);
-}
-
-#[allow(non_snake_case)]
-impl IParameterChangesTrait for Changes {
-    unsafe fn getParameterCount(&self) -> int32 {
-        self.queues.len() as int32
-    }
-    unsafe fn getParameterData(&self, index: int32) -> *mut IParamValueQueue {
-        self.queues.get(index as usize).map(|q| q.as_ptr()).unwrap_or(std::ptr::null_mut())
-    }
-    unsafe fn addParameterData(&self, _id: *const ParamID, _index: *mut int32) -> *mut IParamValueQueue {
-        std::ptr::null_mut()
-    }
-}
-
-struct Events {
-    events: Vec<VstEvent>,
-}
-
-impl Class for Events {
-    type Interfaces = (IEventList,);
-}
-
-#[allow(non_snake_case)]
-impl IEventListTrait for Events {
-    unsafe fn getEventCount(&self) -> int32 {
-        self.events.len() as int32
-    }
-    unsafe fn getEvent(&self, index: int32, e: *mut VstEvent) -> tresult {
-        match self.events.get(index as usize) {
-            Some(event) => {
-                // SAFETY: the plugin passes a valid out-pointer.
-                unsafe { *e = *event };
-                kResultOk
-            }
-            None => kResultFalse,
-        }
-    }
-    unsafe fn addEvent(&self, _e: *mut VstEvent) -> tresult {
-        kNotImplemented
-    }
-}
-
-fn text(buf: &[std::ffi::c_char]) -> String {
-    buf.iter().take_while(|c| **c != 0).map(|c| *c as u8 as char).collect()
-}
-
-/// # Safety
-/// `component` and `processor` must be the two interfaces of one initialized VST3 processor.
-unsafe fn vst3_run(
-    component: &ComPtr<IComponent>,
-    processor: &ComPtr<IAudioProcessor>,
-    timeline: &mut Timeline,
-    frames: usize,
-) -> Res<Stereo> {
-    // SAFETY: documented call order with valid pointers to live locals.
-    unsafe {
-        let mut o = SpeakerArr::kStereo;
-        let r = processor.setBusArrangements(std::ptr::null_mut(), 0, &mut o, 1);
-        if r != kResultTrue && r != kResultOk {
-            return Err("the arrangement \"no input, stereo output\" was refused".into());
-        }
-        let mut setup = ProcessSetup {
-            processMode: ProcessModes_::kRealtime as i32,
-            symbolicSampleSize: SymbolicSampleSizes_::kSample32 as i32,
-            maxSamplesPerBlock: BLOCK as i32,
-            sampleRate: FS,
-        };
-        if processor.setupProcessing(&mut setup) != kResultOk
-            || component.setActive(1) != kResultOk
-            || processor.setProcessing(1) != kResultOk
-        {
-            return Err("activation failed".into());
-        }
-        let mut out = Stereo::silence(frames);
-        let events = timeline.events().to_vec();
-        let mut next = 0;
-        for pos in (0..frames).step_by(BLOCK) {
-            let len = BLOCK.min(frames - pos);
-            let mut list = Vec::new();
-            let mut points: Vec<(u32, i32, f64)> = Vec::new();
-            while next < events.len() && (events[next].0 as usize) < pos + len {
-                let at = (events[next].0 as usize - pos) as i32;
-                match events[next].1 {
-                    EventKind::NoteOn { channel, key, note_id, velocity, .. } => list.push(VstEvent {
-                        busIndex: 0,
-                        sampleOffset: at,
-                        ppqPosition: 0.0,
-                        flags: 0,
-                        r#type: Event_::EventTypes_::kNoteOnEvent as u16,
-                        __field0: Event__type0 {
-                            noteOn: vst3::Steinberg::Vst::NoteOnEvent {
-                                channel: channel as i16,
-                                pitch: key as i16,
-                                tuning: 0.0,
-                                velocity,
-                                length: 0,
-                                noteId: note_id,
-                            },
-                        },
-                    }),
-                    EventKind::NoteOff { addr, .. } => list.push(VstEvent {
-                        busIndex: 0,
-                        sampleOffset: at,
-                        ppqPosition: 0.0,
-                        flags: 0,
-                        r#type: Event_::EventTypes_::kNoteOffEvent as u16,
-                        __field0: Event__type0 {
-                            noteOff: vst3::Steinberg::Vst::NoteOffEvent {
-                                channel: addr.channel,
-                                pitch: addr.key,
-                                velocity: 0.0,
-                                noteId: addr.note_id,
-                                tuning: 0.0,
-                            },
-                        },
-                    }),
-                    EventKind::Param { id, plain } => points.push((id.id(), at, id.desc().to_normalized(plain))),
-                    EventKind::Sustain { channel, down } => {
-                        points.push((midi_param_id(channel, MidiKind::Sustain), at, if down { 1.0 } else { 0.0 }))
-                    }
-                    EventKind::PitchBend { channel, value } => {
-                        points.push((midi_param_id(channel, MidiKind::PitchBend), at, (value as f64 + 1.0) / 2.0))
-                    }
-                    _ => {}
-                }
-                next += 1;
-            }
-            let mut ids: Vec<u32> = Vec::new();
-            for p in points.iter() {
-                if !ids.contains(&p.0) {
-                    ids.push(p.0);
-                }
-            }
-            let queues = ids
-                .iter()
-                .filter_map(|id| {
-                    let pts = points.iter().filter(|p| p.0 == *id).map(|p| (p.1, p.2)).collect();
-                    ComWrapper::new(Queue { id: *id, points: pts }).to_com_ptr::<IParamValueQueue>()
-                })
-                .collect();
-            let changes = ComWrapper::new(Changes { queues }).to_com_ptr::<IParameterChanges>().ok_or("host object")?;
-            let list = ComWrapper::new(Events { events: list }).to_com_ptr::<IEventList>().ok_or("host object")?;
-            let mut out_ptrs = [out.l[pos..].as_mut_ptr(), out.r[pos..].as_mut_ptr()];
-            let mut ob = AudioBusBuffers {
-                numChannels: 2,
-                silenceFlags: 0,
-                __field0: AudioBusBuffers__type0 { channelBuffers32: out_ptrs.as_mut_ptr() },
-            };
-            let mut data = ProcessData {
-                processMode: ProcessModes_::kRealtime as i32,
-                symbolicSampleSize: SymbolicSampleSizes_::kSample32 as i32,
-                numSamples: len as i32,
-                numInputs: 0,
-                numOutputs: 1,
-                inputs: std::ptr::null_mut(),
-                outputs: &mut ob,
-                inputParameterChanges: changes.as_ptr(),
-                outputParameterChanges: std::ptr::null_mut(),
-                inputEvents: list.as_ptr(),
-                outputEvents: std::ptr::null_mut(),
-                processContext: std::ptr::null_mut(),
-            };
-            if processor.process(&mut data) != kResultOk {
-                return Err("process failed".into());
-            }
-        }
-        processor.setProcessing(0);
-        component.setActive(0);
-        Ok(out)
-    }
-}
-
 fn smoke_vst3(path: &Path, version: &str) -> Res<()> {
-    let binary = vst3_binary(path)?;
-    println!("VST3  {}", binary.display());
-    // SAFETY: loads the plugin binary the user asked to verify and calls its
-    // documented entry points with their documented signatures; every COM
-    // call below passes valid pointers to live locals.
+    println!("VST3  {}", vst3_binary(path)?.display());
+    let mut host = Vst3Host::load(path)?;
+    println!("  ok  module entry and exit exported, GetPluginFactory returns a factory, processor and controller created and initialized");
+    // SAFETY: plain queries on valid interfaces with valid out-pointers to live locals.
     unsafe {
-        let lib = libloading::Library::new(&binary)?;
-        #[cfg(not(windows))]
-        {
-            let entry: libloading::Symbol<unsafe extern "system" fn(*mut c_void) -> bool> = lib.get(b"ModuleEntry\0")?;
-            let _exit: libloading::Symbol<unsafe extern "system" fn() -> bool> = lib.get(b"ModuleExit\0")?;
-            if !entry(std::ptr::null_mut()) {
-                return Err("ModuleEntry returned false".into());
-            }
-            println!("  ok  ModuleEntry / ModuleExit exported");
-        }
-        #[cfg(windows)]
-        {
-            let entry: libloading::Symbol<unsafe extern "system" fn() -> bool> = lib.get(b"InitDll\0")?;
-            let _exit: libloading::Symbol<unsafe extern "system" fn() -> bool> = lib.get(b"ExitDll\0")?;
-            if !entry() {
-                return Err("InitDll returned false".into());
-            }
-            println!("  ok  InitDll / ExitDll exported");
-        }
-        let get: libloading::Symbol<unsafe extern "system" fn() -> *mut IPluginFactory> = lib.get(b"GetPluginFactory\0")?;
-        let factory = ComPtr::from_raw(get()).ok_or("GetPluginFactory returned null")?;
+        let factory = &host.factory;
         if factory.countClasses() != 2 {
             return Err("expected two classes".into());
         }
+        let mut factory_info: PFactoryInfo = std::mem::zeroed();
+        if factory.getFactoryInfo(&mut factory_info) != kResultOk || text(&factory_info.vendor) != mor_core::VENDOR {
+            return Err(format!("the factory's vendor is {:?}, expected {:?}", text(&factory_info.vendor), mor_core::VENDOR).into());
+        }
         let mut info: PClassInfo = std::mem::zeroed();
         factory.getClassInfo(0, &mut info);
-        if info.cid != morphogenesis_vst3::PROCESSOR_CID {
-            return Err("processor class ID differs from the recorded constant".into());
+        if info.cid != morphogenesis_vst3::PROCESSOR_CID || text(&info.name) != mor_core::PRODUCT_NAME {
+            return Err("the processor class ID or name differs from the recorded one".into());
         }
         factory.getClassInfo(1, &mut info);
         if info.cid != morphogenesis_vst3::CONTROLLER_CID {
@@ -641,97 +482,42 @@ fn smoke_vst3(path: &Path, version: &str) -> Res<()> {
                 return Err(format!("not an instrument: sub-categories {:?}", text(&info2.subCategories)).into());
             }
         }
-        println!("  ok  GetPluginFactory: 2 classes with the recorded class IDs, version {version}, sub-categories Instrument|Synth");
-        drop(factory2);
-
-        let mut obj: *mut c_void = std::ptr::null_mut();
-        let iid = std::ptr::from_ref(&IComponent::IID).cast();
-        if factory.createInstance(morphogenesis_vst3::PROCESSOR_CID.as_ptr(), iid, &mut obj) != kResultOk {
-            return Err("createInstance(processor) failed".into());
-        }
-        let component = ComPtr::from_raw(obj as *mut IComponent).ok_or("null component")?;
-        let processor = component.cast::<IAudioProcessor>().ok_or("no IAudioProcessor")?;
-        let mut obj: *mut c_void = std::ptr::null_mut();
-        let iid = std::ptr::from_ref(&IEditController::IID).cast();
-        if factory.createInstance(morphogenesis_vst3::CONTROLLER_CID.as_ptr(), iid, &mut obj) != kResultOk {
-            return Err("createInstance(controller) failed".into());
-        }
-        let controller = ComPtr::from_raw(obj as *mut IEditController).ok_or("null controller")?;
-        component.initialize(std::ptr::null_mut());
-        controller.initialize(std::ptr::null_mut());
+        println!(
+            "  ok  2 classes with the recorded class IDs, name {}, vendor {}, version {version}, sub-categories {}",
+            mor_core::PRODUCT_NAME,
+            mor_core::VENDOR,
+            morphogenesis_vst3::SUBCATEGORIES
+        );
         let (audio, event) = (MediaTypes_::kAudio as i32, MediaTypes_::kEvent as i32);
         let (input, output) = (BusDirections_::kInput as i32, BusDirections_::kOutput as i32);
         let buses = (
-            component.getBusCount(audio, input),
-            component.getBusCount(audio, output),
-            component.getBusCount(event, input),
-            component.getBusCount(event, output),
+            host.component.getBusCount(audio, input),
+            host.component.getBusCount(audio, output),
+            host.component.getBusCount(event, input),
+            host.component.getBusCount(event, output),
         );
         if buses != (0, 1, 1, 0) {
             return Err(format!("wrong buses (audio in, audio out, event in, event out) = {buses:?}, expected (0, 1, 1, 0)").into());
         }
-        if controller.getParameterCount() as u32 != PARAM_COUNT as u32 + MIDI_PARAM_COUNT {
+        if host.processor.canProcessSampleSize(SymbolicSampleSizes_::kSample64 as i32) == kResultTrue {
+            return Err("the processor claims 64-bit processing".into());
+        }
+        if host.controller.getParameterCount() as u32 != PARAM_COUNT as u32 + MIDI_PARAM_COUNT {
             return Err("unexpected parameter count".into());
         }
-        if controller.cast::<IMidiMapping>().is_none() {
+        if host.controller.cast::<IMidiMapping>().is_none() {
             return Err("the controller has no IMidiMapping".into());
         }
-        let latency = processor.getLatencySamples();
-        if latency != mor_core::LATENCY_FRAMES {
-            return Err(format!("the processor reports a latency of {latency} samples, expected {}", mor_core::LATENCY_FRAMES).into());
-        }
-        println!(
-            "  ok  no audio input, one event input, one stereo output, {PARAM_COUNT} parameters + {MIDI_PARAM_COUNT} hidden MIDI controllers, IMidiMapping, latency {latency} samples"
-        );
-
-        let set = |values: &ParamValues| -> Res<()> {
-            let bytes = PluginState::new(*values).to_bytes();
-            let stream = ComWrapper::new(MemStream { data: std::cell::RefCell::new(bytes), pos: std::cell::Cell::new(0) });
-            let ptr = stream.to_com_ptr::<IBStream>().ok_or("host stream")?;
-            if component.setState(ptr.as_ptr()) != kResultOk {
-                return Err("setState failed".into());
-            }
-            Ok(())
-        };
-        let get = || -> Res<Vec<u8>> {
-            let stream = ComWrapper::new(MemStream { data: std::cell::RefCell::new(Vec::new()), pos: std::cell::Cell::new(0) });
-            let ptr = stream.to_com_ptr::<IBStream>().ok_or("host stream")?;
-            if component.getState(ptr.as_ptr()) != kResultOk {
-                return Err("getState failed".into());
-            }
-            let bytes = stream.data.borrow().clone();
-            Ok(bytes)
-        };
-        set(&start_patch())?;
-        let mut timeline = performance();
-        let out = vst3_run(&component, &processor, &mut timeline, FRAMES)?;
-        compare("native notes, sample-offset automation, mapped pedal and bend, release", &out, &start_patch(), &mut timeline)?;
-        expect_state("after the performance", &get()?, &patch_after())?;
-        {
-            let stream = ComWrapper::new(MemStream { data: std::cell::RefCell::new(TRUNCATED.to_vec()), pos: std::cell::Cell::new(0) });
-            let ptr = stream.to_com_ptr::<IBStream>().ok_or("host stream")?;
-            if component.setState(ptr.as_ptr()) == kResultOk {
-                return Err("a truncated state document was accepted".into());
-            }
-        }
-        expect_state("after a rejected load", &get()?, &patch_after())?;
-        set(&second_patch())?;
-        let mut second = second_performance();
-        let out = vst3_run(&component, &processor, &mut second, FRAMES / 2)?;
-        compare("a note after reloading another state", &out, &second_patch(), &mut second)?;
-        controller.terminate();
-        component.terminate();
-        drop(controller);
-        drop(processor);
-        drop(component);
-        drop(factory);
-        drop(lib);
     }
-    Ok(())
+    let latency = host.latency();
+    if latency != mor_core::LATENCY_FRAMES {
+        return Err(format!("the processor reports a latency of {latency} samples, expected {}", mor_core::LATENCY_FRAMES).into());
+    }
+    println!(
+        "  ok  no audio input, one event input, one stereo 32-bit output, {PARAM_COUNT} parameters + {MIDI_PARAM_COUNT} hidden MIDI controllers, IMidiMapping, latency {latency} samples"
+    );
+    perform(&mut host, |h| h.activate(FS, BLOCK), |h| h.deactivate())
 }
-
-/// A state document cut off in the middle.
-const TRUNCATED: &[u8] = b"{\"kind\":\"morphogenesis-state\",\"version\":1,\"params\":{\"model\":1";
 
 /// Exit codes (see the module documentation).
 pub const EXIT_USAGE: i32 = 2;
@@ -749,7 +535,6 @@ pub fn smoke(args: &Args) -> Result<(), (i32, String)> {
     if clap.is_none() && vst3.is_none() {
         return Err((EXIT_USAGE, "give --package <dir>, or --clap <file> and/or --vst3 <bundle or file>".into()));
     }
-    check_exact_mapping().map_err(at(EXIT_USAGE))?;
     // The version the binaries must report: the release version when given,
     // otherwise the version of this workspace.
     let version = args.get("--expect-version").unwrap_or(mor_core::VERSION);
@@ -783,70 +568,46 @@ pub fn run(args: &Args) -> Res<()> {
     Ok(())
 }
 
-/// For `cargo xtask bench --package`: loads the packaged CLAP binary through
-/// `clap_entry`, sets `patch` with parameter events, holds `voices` notes
-/// from `first_key`, and returns the wall-clock time of each of `blocks`
-/// `process` calls of `block` frames at `rate`. With `automation`, eight
-/// points per block on six continuous parameters, as in the engine benchmark.
-pub fn time_clap(
-    path: &Path,
-    patch: &ParamValues,
-    first_key: u8,
-    voices: usize,
-    rate: f64,
-    block: usize,
-    blocks: usize,
-    automation: bool,
-) -> Res<Vec<f64>> {
-    use mor_core::params::{ParamId as P, DESCRIPTORS};
-    // SAFETY: loads the plugin binary the user asked to measure; a broken file fails to load.
-    let entry = unsafe { PluginEntry::load(path) }?;
-    let info = HostInfo::new("at-bench", "morphogenesis", "https://example.invalid", "0")?;
-    let mut plugin = PluginInstance::<SmokeHost>::new(|_| Shared, |_| (), &entry, &CString::new(mor_core::CLAP_ID)?, &info)?;
-    let cfg = PluginAudioConfiguration { sample_rate: rate, min_frames_count: 1, max_frames_count: block as u32 };
-    let mut proc_ = plugin.activate(|_, _| (), cfg)?.start_processing()?;
-    let (mut l, mut r) = (vec![0.0f32; block], vec![0.0f32; block]);
-    let mut out_ports = AudioPorts::with_capacity(2, 1);
-    let mut rng = mor_core::analysis::Rng(1);
-    let moving = [P::Dynamics, P::Projection, P::Influence, P::Width, P::Sustain, P::OutputDb];
-    let mut times = Vec::with_capacity(blocks);
-    for b in 0..=blocks {
-        let mut ev_in = EventBuffer::new();
-        if b == 0 {
-            for d in DESCRIPTORS.iter() {
-                clap_event(&mut ev_in, 0, &EventKind::Param { id: d.id, plain: patch.get(d.id) });
-            }
-            for k in 0..voices {
-                ev_in.push(&NoteOnEvent::new(0, Pckn::from_raw(0, 0, (first_key as usize + k) as i16, k as i32), 1.0));
-            }
-        } else if automation {
-            for i in 0..8 {
-                for id in moving {
-                    clap_event(&mut ev_in, (i * block / 8) as u32, &EventKind::Param { id, plain: id.desc().to_plain(rng.unit()) });
-                }
-            }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host::CoreHost;
+
+    /// The smoke performances through the core host: what the packaged
+    /// binaries are compared with is itself consistent, exercises all three
+    /// engines, and ends silent and idle.
+    #[test]
+    fn the_reference_performances_do_what_the_smoke_test_claims() {
+        let first = performance();
+        let (want, after) = reference(&start_patch(), &first).unwrap();
+        check_first(&want).unwrap();
+        assert_eq!(after, patch_after());
+        let mut core = CoreHost::new(FS, BLOCK, &start_patch(), false).unwrap();
+        check_exact(&core).unwrap();
+        let got = play(&mut core, &first).unwrap();
+        compare("core", &got, &want, "three engines").unwrap();
+        // All three engines sounded at once.
+        let mut engine = Engine::new(PrepareSpec { sample_rate: FS, max_block: BLOCK }, &start_patch()).unwrap();
+        let mut buffer = EventBuffer::new();
+        for (at, kind) in block_events(&first, 0, 2_400) {
+            buffer.push(at, kind);
         }
-        let mut ev_out = EventBuffer::new();
-        let mut out_audio = out_ports.with_output_buffers([AudioPortBuffer {
-            latency: 0,
-            channels: AudioPortBufferType::f32_output_only([&mut l[..], &mut r[..]]),
-        }]);
-        let start = std::time::Instant::now();
-        proc_.process(
-            &InputAudioBuffers::empty(),
-            &mut out_audio,
-            &InputEvents::from_buffer(&ev_in),
-            &mut OutputEvents::from_buffer(&mut ev_out),
-            None,
-            None,
-        )?;
-        if b > 0 {
-            times.push(start.elapsed().as_secs_f64());
-        }
+        let (mut l, mut r) = (vec![0.0; 2_400], vec![0.0; 2_400]);
+        engine.process(&buffer, &mut l, &mut r);
+        let m = engine.take_meter();
+        assert_eq!((m.scan_voices, m.spectrum_voices, m.colony_voices), (1, 1, 1));
+        // The second performance: the load in the middle changes what follows.
+        let second = second_performance();
+        let (with_load, after) = reference(&second_patch(), &second).unwrap();
+        assert_eq!(after, third_patch());
+        let without = Script { loads: Vec::new(), ..second_performance() };
+        let (plain, _) = reference(&second_patch(), &without).unwrap();
+        assert!(with_load.audio.l[..4_800] == plain.audio.l[..4_800] && !with_load.audio.bit_equal(&plain.audio));
+        // A different engine is told apart: one bit is enough.
+        let mut wrong = Played { audio: want.audio.clone(), blocks: want.blocks.clone(), tails: want.tails.clone() };
+        wrong.audio.l[1_000] = f32::from_bits(wrong.audio.l[1_000].to_bits() ^ 1);
+        assert!(compare("one bit", &wrong, &want, "").unwrap_err().to_string().contains("first at frame 1000"));
+        let silent = Played { audio: Stereo::silence(first.frames), blocks: want.blocks.clone(), tails: want.tails.clone() };
+        assert!(compare("silent", &silent, &want, "").unwrap_err().to_string().contains("silent"));
     }
-    if l.iter().chain(r.iter()).any(|x| !x.is_finite() || x.abs() > mor_core::engine::CEILING) || l.iter().all(|x| *x == 0.0) {
-        return Err("the plugin's output during the benchmark was silent or out of bounds".into());
-    }
-    plugin.deactivate(proc_.stop_processing());
-    Ok(times)
 }

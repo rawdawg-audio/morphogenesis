@@ -6,10 +6,11 @@ body:
   - type: markdown
     attributes:
       value: |
-        Morphogenesis is one instrument built on one idea (three dynamical systems, integrated in real
-        time and heard directly or through a tuned carrier), not a general synthesizer: the best requests describe the sound or the playing experience you
+        Morphogenesis is one instrument built on one idea (one reaction-diffusion field that notes
+        disturb and three engines read: Scan, Spectrum and Colony), not a general synthesizer: the
+        best requests describe the sound or the playing experience you
         want, not a setting. Version 0.1 deliberately has no effects, filters, sequencer, MPE,
-        unison, microtonal tuning or further models. Parameter IDs and saved sessions stay compatible, so new
+        unison, microtonal tuning, further chemical models or other grid sizes. Parameter IDs and saved sessions stay compatible, so new
         controls are added carefully.
   - type: textarea
     id: problem
@@ -35,10 +36,10 @@ body:
       label: Area
       multiple: true
       options:
-        - Sound (the systems, Orbit and Tuned, envelope)
+        - Sound (the field, Scan, Spectrum and Colony, envelope)
         - Playing (notes, velocity, pedals, pitch bend, MIDI)
         - Presets
-        - Editor (controls, phase portrait, scope, meters)
+        - Editor (controls, field view, spectrum, meters)
         - Automation and host integration
         - Preset files and sessions
         - Platforms, formats and packaging

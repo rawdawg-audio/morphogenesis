@@ -1,19 +1,23 @@
-//! The listening set: every factory preset on a single note, a chord and a
-//! tour of the keyboard, plus drones, sweeps, bends, pedal, steals, a seeded
-//! replay and an equilibrium diagnostic, rendered by the production engine
-//! at 48 kHz, with a manifest of patches, timelines, levels, spectral
-//! measures and hashes.
+//! The listening set (MOR-11): for every factory preset a fixed set of dry
+//! renders by the production engine (single notes low to high, a chord, a
+//! sustained note, a repeated key, the same timelines with the injection
+//! off, the field frozen, a reseed and a state load in mid-note, a long
+//! drone), a picture of the field at the start, the middle and the end of
+//! every render, and a manifest of patches, timelines, field statistics,
+//! levels, counters and hashes.
 //!
 //! The files are for people to listen to. The numbers in the manifest say
-//! that the files are finite, bounded and different from each other; they
-//! say nothing about whether the instrument sounds good.
+//! that the files are finite, bounded and how they differ from each other;
+//! they say nothing about whether the instrument sounds good.
 
-use crate::scenario::{self, Scenario};
-use crate::{write_wav, Args, Res};
+use crate::png::{Canvas, Q_RANGE, V_RANGE};
+use crate::scenario::{self, Rendered, Scenario, Snapshot};
+use crate::{parallel, patch_diff, sha256_file, write_wav, Args, Res};
 use mor_core::analysis::{db, features, hann, spectrum, Features, Stereo};
-use mor_core::params::{ParamId as P, ParamValues, DESCRIPTORS};
-use mor_core::presets::FACTORY;
-use sha2::{Digest, Sha256};
+use mor_core::engine::release_tail_frames;
+use mor_core::field::N;
+use mor_core::params::{Mode, ParamId as P, ParamValues, DESCRIPTORS};
+use mor_core::presets::{DIAGNOSTIC, FACTORY};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -22,10 +26,17 @@ const RATE: f64 = 48_000.0;
 const BANDS: [f64; 10] = [31.5, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
 /// Time slices of the level profile.
 const SLICES: usize = 8;
+/// The keys of the single-note renders: C2, A3, A4, C6.
+const KEYS: [u8; 4] = [36, 57, 69, 84];
+/// Nominal seconds of the long drone.
+const DRONE_SECONDS: f64 = 32.0;
+/// Where in the hold of `sustain` the reseed and the state load happen.
+const MID_NOTE: f64 = 0.4;
 
 /// Measurements of one rendered file.
 pub struct Measured {
     pub seconds: f64,
+    pub peak: f64,
     pub peak_db: f64,
     pub rms_db: f64,
     /// Side energy relative to mid energy, in dB (-120 for mono).
@@ -34,8 +45,10 @@ pub struct Measured {
     pub bands: [f64; 10],
     /// RMS per eighth of the file relative to the loudest eighth, in dB (floored at -80).
     pub slices: [f64; SLICES],
-    /// Tone and motion of the part where keys are held (after its first quarter).
+    /// Level and tone of the part where keys are held (after its first quarter).
     pub held: Features,
+    /// The A-weighted level of the loudest second of the file, in dBFS.
+    pub loudest_dba: f64,
 }
 
 pub fn measure(audio: &Stereo, released_at: usize) -> Measured {
@@ -74,23 +87,36 @@ pub fn measure(audio: &Stereo, released_at: usize) -> Measured {
     }
     let to = released_at.min(audio.len());
     let from = to / 4;
-    let held = Stereo { l: audio.l[from..to].to_vec(), r: audio.r[from..to].to_vec() };
+    let part = |from: usize, to: usize| Stereo { l: audio.l[from..to].to_vec(), r: audio.r[from..to].to_vec() };
+    // The loudest second, so that struck and decaying sounds are judged where they sound.
+    let second = RATE as usize;
+    let loudest_dba = if audio.len() >= second {
+        (0..=audio.len() - second)
+            .step_by(second / 4)
+            .map(|k| part(k, k + second))
+            .filter(|p| p.peak() > 0.0)
+            .map(|p| features(&p, RATE, 8192).a_weighted_db)
+            .fold(-300.0, f64::max)
+    } else {
+        -300.0
+    };
     Measured {
         seconds: audio.len() as f64 / RATE,
+        peak: audio.peak() as f64,
         peak_db: db(audio.peak() as f64),
         rms_db: db(audio.rms()),
         width_db: if side == 0.0 { -120.0 } else { (10.0 * (side / mid).log10()).max(-120.0) },
         bands,
         slices,
-        held: features(&held, RATE, 8192),
+        held: features(&part(from, to), RATE, 8192),
+        loudest_dba,
     }
 }
 
-/// How different two renders are: the RMS difference, in dB, of their
-/// ten octave-band levels, their eight time-slice levels, their stereo
-/// width and the share of power away from the strongest line (the measure
-/// that tells one phase-modulated sine from another). Zero for identical
-/// files.
+/// How different two renders are: the RMS difference, in dB, of their ten
+/// octave-band levels, their eight time-slice levels, their stereo width
+/// and the share of power away from the strongest line. Zero for identical
+/// files. (Attractor's measure, unchanged.)
 pub fn distance(a: &Measured, b: &Measured) -> f64 {
     let spectral: f64 = a.bands.iter().zip(b.bands.iter()).map(|(x, y)| (x - y).powi(2)).sum();
     let temporal: f64 = a.slices.iter().zip(b.slices.iter()).map(|(x, y)| (x - y).powi(2)).sum();
@@ -100,299 +126,614 @@ pub fn distance(a: &Measured, b: &Measured) -> f64 {
     ((spectral + temporal + width + sidebands) / (a.bands.len() + a.slices.len() + 2) as f64).sqrt()
 }
 
-fn sha256(path: &Path) -> Res<String> {
-    Ok(Sha256::digest(std::fs::read(path)?).iter().map(|b| format!("{b:02x}")).collect())
+fn slug(preset: &str) -> String {
+    let s: String = preset.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let mut out = String::new();
+    for c in s.trim_matches('-').chars() {
+        if c != '-' || !out.ends_with('-') {
+            out.push(c);
+        }
+    }
+    out
 }
 
-fn file_name(preset: &str, tag: &str) -> String {
-    let slug: String = preset.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-    format!("{}--{tag}.wav", slug.trim_matches('-').replace("--", "-"))
-}
-
-fn patch_text(v: &ParamValues) -> String {
-    DESCRIPTORS.iter().map(|d| format!("{}={}", d.key, v.get(d.id))).collect::<Vec<_>>().join(" ")
-}
-
-/// The commit the tool was run from, with `-dirty` if the tree had changes.
-fn commit() -> String {
-    let run = |args: &[&str]| {
-        std::process::Command::new("git").args(args).current_dir(crate::root()).output().ok().filter(|o| o.status.success())
-    };
-    let Some(head) = run(&["rev-parse", "HEAD"]) else { return "unknown".into() };
-    let dirty = run(&["status", "--porcelain"]).is_some_and(|o| !o.stdout.is_empty());
-    format!("{}{}", String::from_utf8_lossy(&head.stdout).trim(), if dirty { "-dirty" } else { "" })
+/// One render to make.
+struct Job {
+    preset: String,
+    engine: Mode,
+    /// File tag: the timeline and the variant.
+    tag: String,
+    /// What differs from the preset in this render, in words.
+    variant: String,
+    values: ParamValues,
+    scenario: Scenario,
+    /// `false` for the renders that are only measured (the Pitch Anchor table).
+    write: bool,
 }
 
 struct Entry {
+    job: Job,
     file: String,
-    preset: String,
-    scenario: String,
-    description: String,
-    values: ParamValues,
+    picture: String,
     measured: Measured,
     hash: String,
-    steals: u32,
-    protection: u32,
-    solver_faults: u32,
-    capped_blocks: usize,
-    blocks: usize,
-    events: Vec<String>,
+    rendered: Rendered,
+    violations: Vec<String>,
 }
 
-fn render_one(out: &Path, preset: &str, tag: &str, values: &ParamValues, scenario: &Scenario) -> Res<Entry> {
-    let rendered = scenario::render(values, RATE, scenario)?;
+/// The field at the start, in the middle and at the end: `v` on top, `q` below.
+fn field_strip(snapshots: &[Snapshot]) -> Canvas {
+    let (scale, gap) = (2usize, 4usize);
+    let side = N * scale;
+    let mut canvas = Canvas::new(gap + snapshots.len() * (side + gap), 12 + 2 * (side + gap));
+    for (i, s) in snapshots.iter().enumerate() {
+        let x = gap + i * (side + gap);
+        canvas.text(x, 3, &format!("T={:.0}", s.model_time), 1);
+        canvas.field(x, 12, &s.v, V_RANGE, scale);
+        canvas.field(x, 12 + side + gap, &s.q, Q_RANGE, scale);
+    }
+    canvas
+}
+
+fn render_job(out: &Path, job: &Job) -> Result<(Rendered, Measured, String, String, String, Vec<String>), String> {
+    let tail = release_tail_frames(RATE);
+    let rendered = scenario::render(&job.values, RATE, &job.scenario, tail, &[0, job.scenario.frames / 2])
+        .map_err(|e| format!("{} / {}: {e}", job.preset, job.tag))?;
+    let mut violations = Vec::new();
     if !rendered.ended {
-        return Err(format!("{preset} / {}: the release did not end", scenario.name).into());
+        violations.push("the release did not end within the longest tail".to_owned());
     }
     if rendered.audio.peak() > mor_core::engine::CEILING {
-        return Err(format!("{preset} / {}: output above the ceiling", scenario.name).into());
+        violations.push(format!("output above the ceiling (peak {})", rendered.audio.peak()));
     }
-    if rendered.meter.solver_faults != 0 || rendered.meter.output_faults != 0 {
-        return Err(format!("{preset} / {}: the engine reported a fault", scenario.name).into());
+    if scenario::fault_count(&rendered.meter) != 0 {
+        violations.push(format!("the engine reported a fault: {:?}", rendered.meter));
     }
-    let file = file_name(preset, tag);
-    let path = out.join(&file);
-    write_wav(&path, &rendered.audio, RATE as u32)?;
-    let mut timeline = scenario.timeline.clone();
-    Ok(Entry {
-        hash: sha256(&path)?,
-        file,
+    let measured = measure(&rendered.audio, job.scenario.released_at as usize);
+    let (mut file, mut picture, mut hash) = (String::new(), String::new(), String::new());
+    if job.write {
+        file = format!("{}--{}.wav", slug(&job.preset), job.tag);
+        picture = format!("{}--{}.png", slug(&job.preset), job.tag);
+        let path = out.join(&file);
+        write_wav(&path, &rendered.audio, RATE as u32).map_err(|e| e.to_string())?;
+        hash = sha256_file(&path).map_err(|e| e.to_string())?;
+        field_strip(&rendered.snapshots).write(&out.join(&picture)).map_err(|e| e.to_string())?;
+    }
+    // Only the pairs of the comparison table are kept in memory; the pictures are on disk.
+    let mut rendered = rendered;
+    if !["sustain", "repeat", "regions"].iter().any(|t| job.tag.starts_with(t)) {
+        rendered.audio = Stereo::default();
+    }
+    for s in rendered.snapshots.iter_mut() {
+        (s.v, s.q) = (Vec::new(), Vec::new());
+    }
+    Ok((rendered, measured, file, picture, hash, violations))
+}
+
+fn job(
+    preset: &str,
+    values: &ParamValues,
+    tag: &str,
+    variant: &str,
+    scenario: Scenario,
+    change: impl Fn(ParamValues) -> ParamValues,
+) -> Job {
+    let values = change(*values);
+    Job {
         preset: preset.to_owned(),
-        scenario: scenario.name.clone(),
-        description: scenario.description.clone(),
-        values: *values,
-        measured: measure(&rendered.audio, scenario.released_at as usize),
-        steals: rendered.meter.steals,
-        protection: rendered.meter.protection,
-        solver_faults: rendered.meter.solver_faults,
-        capped_blocks: rendered.capped_blocks,
-        blocks: rendered.blocks,
-        events: timeline.events().iter().map(|(at, kind)| format!("{at}: {kind:?}")).collect(),
-    })
+        engine: values.mode(),
+        tag: tag.to_owned(),
+        variant: variant.to_owned(),
+        values,
+        scenario,
+        write: true,
+    }
 }
 
-/// The scenarios rendered for every factory preset, and their nominal lengths in seconds.
-const PER_PRESET: [(&str, f64); 3] = [("note", 6.0), ("chord", 10.0), ("tour", 14.0)];
-/// Extra cases: scenario, preset, seconds.
-const EXTRA: [(&str, &str, f64); 13] = [
-    ("middrone", "Edge of Order", 40.0),
-    ("drone", "Slow Collapse", 40.0),
-    ("drone", "Pendular Veil", 30.0),
-    ("sweep", "Folded Signal", 15.0),
-    ("sweep", "Butterfly Engine", 15.0),
-    ("sweep", "Symmetry Break", 15.0),
-    ("sweep", "Spiral Bass", 15.0),
-    ("bend", "Tidal Lead", 8.0),
-    ("pedal", "Cyclic Glass", 10.0),
-    ("steal", "Period Doubling", 6.0),
-    ("velocity", "Alien Reed", 8.0),
-    ("octaves", "Folded Signal", 12.0),
-    ("octaves", "Magnetic Growl", 12.0),
-];
-
-/// Not a factory preset: Lorenz in Orbit at Dynamics 0 (ρ = 20), where the
-/// system comes to rest. Rendered so the documented "a held note can fall
-/// silent" behaviour can be heard and measured.
-pub fn equilibrium_diagnostic() -> ParamValues {
-    ParamValues::default().with(P::Model, 0.0).with(P::Mode, 0.0).with(P::Dynamics, 0.0).with(P::Sustain, 1.0).with(P::OutputDb, 6.0)
+/// `true` if the patch's field moves by itself: not frozen, a rate above zero.
+fn evolving(values: &ParamValues) -> bool {
+    !values.frozen() && values.get(P::Evolution) > 0.0
 }
 
-/// Smallest accepted distance between two factory presets on the tour scenario.
+/// The renders of one preset.
+fn jobs_for(preset: &str, values: &ParamValues, extras: bool) -> Res<Vec<Job>> {
+    let same = |v: ParamValues| v;
+    let mut jobs = Vec::new();
+    for key in KEYS {
+        jobs.push(job(preset, values, &format!("key{key}"), "", scenario::build(&format!("key{key}"), RATE, 5.0)?, same));
+    }
+    jobs.push(job(preset, values, "chord", "", scenario::build("chord", RATE, 8.0)?, same));
+    let sustain = scenario::build("sustain", RATE, 10.0)?;
+    let mid = (sustain.released_at as f64 * MID_NOTE) as u64;
+    // A state load is applied at a call boundary; this one is cut there by the renderer.
+    jobs.push(job(preset, values, "sustain", "", sustain.clone(), same));
+    jobs.push(job(preset, values, "sustain-frozen", "freeze=1 from the start", sustain.clone(), |v| v.with(P::Freeze, 1.0)));
+    let mut reseed = sustain.clone();
+    let new_seed = (values.seed() as u32 + 1) % 65_536;
+    reseed.timeline.param(mid, P::Seed, new_seed as f64);
+    jobs.push(job(preset, values, "sustain-reseed", &format!("seed={new_seed} at frame {mid}, while the note sounds"), reseed, same));
+    let mut load = sustain.clone();
+    load.loads.push((mid, *values));
+    jobs.push(job(
+        preset,
+        values,
+        "sustain-stateload",
+        &format!("the preset's own state loaded at frame {mid}, while the note sounds"),
+        load,
+        same,
+    ));
+    let repeat = scenario::build("repeat", RATE, 8.0)?;
+    jobs.push(job(preset, values, "repeat", "", repeat.clone(), same));
+    jobs.push(job(preset, values, "repeat-injection-0", "injection=0", repeat, |v| v.with(P::Injection, 0.0)));
+    if evolving(values) {
+        jobs.push(job(preset, values, "drone", "", scenario::build("drone", RATE, DRONE_SECONDS)?, same));
+    }
+    if extras {
+        jobs.push(job(preset, values, "bend", "", scenario::build("bend", RATE, 6.0)?, same));
+        jobs.push(job(preset, values, "pedal", "", scenario::build("pedal", RATE, 8.0)?, same));
+        let regions = scenario::build("regions", RATE, 10.0)?;
+        jobs.push(job(preset, values, "regions", "", regions.clone(), same));
+        jobs.push(job(preset, values, "regions-injection-0", "injection=0", regions, |v| v.with(P::Injection, 0.0)));
+    }
+    // Measured only: the same single notes with the Pitch Anchor forced to 0 and to 1.
+    for key in KEYS {
+        for (anchor, tag) in [(0.0, "anchor0"), (1.0, "anchor1")] {
+            let mut j = job(preset, values, &format!("key{key}-{tag}"), "", scenario::build(&format!("key{key}"), RATE, 5.0)?, |v| {
+                v.with(P::Anchor, anchor)
+            });
+            j.write = false;
+            jobs.push(j);
+        }
+    }
+    Ok(jobs)
+}
+
+/// Level of the difference between two renders relative to the first, in
+/// dB, and the first frame at which they differ (`None` if they are identical).
+fn difference(a: &Stereo, b: &Stereo) -> (f64, Option<usize>) {
+    let n = a.len().min(b.len());
+    let first = (0..n).find(|i| a.l[*i] != b.l[*i] || a.r[*i] != b.r[*i]).or(if a.len() != b.len() { Some(n) } else { None });
+    let mut sum = 0.0f64;
+    for i in 0..a.len().max(b.len()) {
+        let get = |x: &Stereo| if i < x.len() { (x.l[i] as f64, x.r[i] as f64) } else { (0.0, 0.0) };
+        let ((al, ar), (bl, br)) = (get(a), get(b));
+        sum += (al - bl).powi(2) + (ar - br).powi(2);
+    }
+    let rms = (sum / (2 * a.len().max(1)) as f64).sqrt();
+    (if a.rms() > 0.0 { db(rms / a.rms()) } else { -300.0 }, first)
+}
+
+/// Smallest accepted distance between two factory presets on the chord.
 pub const MIN_PRESET_DISTANCE_DB: f64 = 2.0;
+
+fn dbfs(x: f64) -> String {
+    if x <= -200.0 {
+        "silent".to_owned()
+    } else {
+        format!("{x:.1}")
+    }
+}
 
 pub fn run(args: &Args) -> Res<()> {
     let out = PathBuf::from(args.get("--out").unwrap_or("artifacts/listening"));
     std::fs::create_dir_all(&out)?;
-    let mut entries = Vec::new();
+    let started = std::time::Instant::now();
+    // Bend, pedal and the two-region timeline for the first preset of each engine.
+    let mut jobs = Vec::new();
+    let mut seen_engine: Vec<Mode> = Vec::new();
     for preset in FACTORY.iter() {
-        for (name, seconds) in PER_PRESET {
-            entries.push(render_one(&out, preset.name, name, &preset.values(), &scenario::build(name, RATE, seconds)?)?);
+        let first = !seen_engine.contains(&preset.mode());
+        if first {
+            seen_engine.push(preset.mode());
         }
-    }
-    for (name, preset, seconds) in EXTRA {
-        let p = mor_core::presets::find(preset).ok_or("unknown preset in the extra cases")?;
-        entries.push(render_one(&out, p.name, name, &p.values(), &scenario::build(name, RATE, seconds)?)?);
+        jobs.extend(jobs_for(preset.name, &preset.values(), first)?);
     }
     // The schema's default patch: what a new instance plays.
-    for (name, seconds) in [("note", 6.0), ("chord", 10.0)] {
-        entries.push(render_one(&out, "Default patch", name, &ParamValues::default(), &scenario::build(name, RATE, seconds)?)?);
+    let default_name = "Default patch";
+    for name in ["note", "chord"] {
+        jobs.push(job(
+            default_name,
+            &ParamValues::default(),
+            name,
+            "",
+            scenario::build(name, RATE, if name == "note" { 5.0 } else { 8.0 })?,
+            |v| v,
+        ));
     }
-    entries.push(render_one(&out, "Equilibrium (diagnostic)", "note", &equilibrium_diagnostic(), &scenario::build("note", RATE, 20.0)?)?);
-    // Seeded replay: the same patch and events twice, then with another seed.
-    let strikes = mor_core::presets::find("Event Disturbance").ok_or("Event Disturbance is a factory preset")?.values();
-    let repeat = scenario::build("repeat", RATE, 8.0)?;
-    let first = render_one(&out, "Event Disturbance", "repeat-seed-404", &strikes, &repeat)?;
-    let again = render_one(&out, "Event Disturbance", "repeat-seed-404-again", &strikes, &repeat)?;
-    let other = render_one(&out, "Event Disturbance", "repeat-seed-405", &strikes.with(P::Seed, 405.0), &repeat)?;
-    let replay = (first.hash == again.hash, first.hash != other.hash);
-    if !replay.0 {
-        return Err("the same seed and events gave two different files".into());
+    // The diagnostic patches (reference fixtures, not factory presets): a single note and a sustained one each.
+    for d in DIAGNOSTIC.iter() {
+        jobs.push(job(d.name, &d.values(), "key57", "", scenario::build("key57", RATE, 5.0)?, |v| v));
+        jobs.push(job(d.name, &d.values(), "sustain", "", scenario::build("sustain", RATE, 10.0)?, |v| v));
     }
-    entries.extend([first, again, other]);
+    // Seeded replay: the first preset's repeated key again, and with another seed.
+    let replay = FACTORY.first().map(|p| {
+        let seed = (p.values().seed() as u32 + 1) % 65_536;
+        (p.name, seed)
+    });
+    if let Some((name, seed)) = replay {
+        let values = FACTORY[0].values();
+        let repeat = scenario::build("repeat", RATE, 8.0)?;
+        jobs.push(job(name, &values, "repeat-again", "the same render a second time", repeat.clone(), |v| v));
+        jobs.push(job(name, &values, &format!("repeat-seed-{seed}"), &format!("seed={seed}"), repeat, |v| v.with(P::Seed, seed as f64)));
+    }
+    let results = parallel(&jobs, |j| render_job(&out, j));
+    let mut entries: Vec<Entry> = Vec::new();
+    for (job, result) in jobs.into_iter().zip(results) {
+        let (rendered, measured, file, picture, hash, violations) = result?;
+        entries.push(Entry { job, file, picture, measured, hash, rendered, violations });
+    }
+    let find = |preset: &str, tag: &str| entries.iter().find(|e| e.job.preset == preset && e.job.tag == tag);
+    let revision = crate::git_revision();
+    let written: Vec<&Entry> = entries.iter().filter(|e| e.job.write).collect();
 
-    // How different the presets are from each other, on the same tour of the keyboard.
-    let tours: Vec<&Entry> = entries.iter().filter(|e| e.scenario == "tour").collect();
-    let mut closest = (f64::MAX, "", "");
-    let mut matrix = String::new();
-    for a in tours.iter() {
-        let mut nearest = (f64::MAX, "");
-        for b in tours.iter() {
-            if a.preset != b.preset {
-                let d = distance(&a.measured, &b.measured);
-                if d < nearest.0 {
-                    nearest = (d, &b.preset);
-                }
-                if d < closest.0 {
-                    closest = (d, &a.preset, &b.preset);
-                }
-            }
-        }
-        let _ = writeln!(matrix, "| {} | {} | {:.1} |", a.preset, nearest.1, nearest.0);
-    }
-
-    let commit = commit();
     let mut m = String::new();
     let _ = writeln!(m, "# Listening set\n");
     let _ = writeln!(
         m,
-        "Generated by `cargo xtask listen --out {}` with the production engine (Morphogenesis {}, commit `{commit}`, target `{}`),\n{} Hz, 32-bit float stereo, dry, no normalization. Every file runs until the engine is idle, so it ends in exact silence.\n`manifest.json` next to the files holds the same data with every event of every timeline.\n",
+        "**These numbers are measurements, not listening results. Nobody has listened to these files.** They show that each\nfile is finite and below the ceiling, what the field did during it, and how the files differ from each other. Whether\nthe instrument is musical is for a person to judge (gate MOR-15, the checklist at the end). The preset descriptions\nstate design intent, not a listening impression.\n"
+    );
+    let _ = writeln!(
+        m,
+        "Generated by `cargo xtask listen --out {}` with the production engine (Morphogenesis {}, revision `{revision}`,\ntarget `{}`), {RATE} Hz, 32-bit float stereo, dry, no normalization, in {:.0} s. {} files for {} factory preset{} and the\ndefault patch. Every file runs on after its nominal length until nothing sounds, so it ends in exact silence.\n`manifest.json` next to the files holds the same data with every event of every file.\n",
         out.display(),
         mor_core::VERSION,
         env!("XTASK_TARGET"),
-        RATE
+        started.elapsed().as_secs_f64(),
+        written.len(),
+        FACTORY.len(),
+        if FACTORY.len() == 1 { "" } else { "s" },
+    );
+    let per_engine: Vec<String> =
+        Mode::ALL.iter().map(|mode| format!("{} {}", FACTORY.iter().filter(|p| p.mode() == *mode).count(), mode.name())).collect();
+    let _ = writeln!(
+        m,
+        "Factory presets by engine: {}. (MOR-11 asks for at least 18, at least 6 per engine; this file reports what\n`mor_core::presets::FACTORY` holds at this revision.)\n",
+        per_engine.join(", ")
+    );
+
+    // Presets.
+    let _ = writeln!(m, "## Presets\n");
+    let _ = writeln!(m, "*Patch*: every parameter that differs from the schema default, plain units. Everything else is at its default.\n");
+    let _ = writeln!(m, "| Preset | Engine | Seed | Patch | Description |\n|---|---|---:|---|---|");
+    for p in FACTORY.iter() {
+        let _ =
+            writeln!(m, "| {} | {} | {} | `{}` | {} |", p.name, p.mode().name(), p.values().seed(), patch_diff(&p.values()), p.description);
+    }
+    let _ = writeln!(
+        m,
+        "| {default_name} | {} | {} | `{}` | The schema's defaults: what a new instance plays. Not a factory preset. |",
+        ParamValues::default().mode().name(),
+        ParamValues::default().seed(),
+        patch_diff(&ParamValues::default())
+    );
+
+    let _ = writeln!(
+        m,
+        "\n### Diagnostic patches (not factory presets, not counted for MOR-11)\n\nReference fixtures of `mor_core::presets::DIAGNOSTIC`. Each is rendered on a single note (`key57`) and on `sustain` only; their\nfiles are in the file table under their own names. A diagnostic may be silent or go silent by design.\n\n| Diagnostic | Engine | Seed | Patch | Description |\n|---|---|---:|---|---|"
+    );
+    for p in DIAGNOSTIC.iter() {
+        let _ =
+            writeln!(m, "| {} | {} | {} | `{}` | {} |", p.name, p.mode().name(), p.values().seed(), patch_diff(&p.values()), p.description);
+    }
+
+    // Pitch Anchor.
+    let _ = writeln!(m, "\n## How much of each preset is the field (Pitch Anchor)\n");
+    let _ = writeln!(
+        m,
+        "The output of a voice is (1 − Anchor) · field-derived signal + Anchor · sine. For each preset the same single note was\nrendered three times: as set, with Pitch Anchor forced to 0 (the field alone) and to 1 (the sine alone). Levels are the\nA-weighted level of the loudest second of the render, in dBFS (*silent*: exact silence). *Field part* is the\nAnchor-0 level scaled by (1 − Anchor), i.e. the level of the field-derived signal inside the preset as set; *sine\npart* likewise from the Anchor-1 level; both are derived from the two measurements, not measured separately. MOR-11\nasks that at least half of the presets have Anchor ≤ 0.1 with audible field-derived output: the column to read is\n*Anchor 0*.\n"
     );
     let _ = writeln!(
         m,
-        "**These numbers are not a listening result.** They show that each file is finite, below the ceiling and measurably\ndifferent from the others. Nobody has auditioned these files yet: whether the instrument is musical is for a person to\njudge (gate MOR-15, the checklist at the end). The preset descriptions state design intent and measured behaviour,\nnot a listening impression.\n"
+        "| Preset | Engine | Anchor | Key | As set | Anchor 0 | Anchor 1 | Field part | Sine part | Field − sine |\n|---|---|---:|---:|---:|---:|---:|---:|---:|---:|"
     );
-    let _ = writeln!(m, "## Files\n");
+    let mut low_anchor_audible = 0;
+    for p in FACTORY.iter() {
+        let anchor = p.values().get(P::Anchor);
+        let mut audible = true;
+        for key in KEYS {
+            let level = |tag: &str| find(p.name, &format!("key{key}{tag}")).map_or(-300.0, |e| e.measured.loudest_dba);
+            let (set, zero, one) = (level(""), level("-anchor0"), level("-anchor1"));
+            let field = if anchor < 1.0 && zero > -200.0 { zero + db(1.0 - anchor) } else { -300.0 };
+            let sine = if anchor > 0.0 && one > -200.0 { one + db(anchor) } else { -300.0 };
+            audible &= zero > -60.0;
+            let _ = writeln!(
+                m,
+                "| {} | {} | {anchor} | {key} | {} | {} | {} | {} | {} | {} |",
+                p.name,
+                p.mode().name(),
+                dbfs(set),
+                dbfs(zero),
+                dbfs(one),
+                dbfs(field),
+                dbfs(sine),
+                if field > -200.0 && sine > -200.0 { format!("{:+.1} dB", field - sine) } else { "n/a".to_owned() },
+            );
+        }
+        low_anchor_audible += usize::from(anchor <= 0.1 && audible);
+    }
     let _ = writeln!(
         m,
-        "Held part: from a quarter of the way to the key-up until the key-up. *Held dB(A)* is its level with the spectrum\nA-weighted and *above 40 Hz* the share of its power there: plain RMS counts energy below the range of hearing, these\ndo not. *Strongest line* is the frequency of the strongest\nspectral line there and *share* the part of the power within 1.5 % of it; *tone motion* is the standard deviation of the\nshort-time spectral centroid over its mean. *Protection* counts output frames above the ceiling's knee; *capped* is the\nshare of 512-frame blocks in which a voice's flow was rate-limited.\n"
+        "\nPresets with Pitch Anchor ≤ 0.1 whose Anchor-0 level is above −60 dB(A) on all four keys: **{low_anchor_audible} of {}**\n(a measured level, not a statement that the field is *heard*).",
+        FACTORY.len()
+    );
+
+    // Files.
+    let _ = writeln!(m, "\n## Files\n");
+    let _ = writeln!(
+        m,
+        "*Variant*: what differs from the preset in this render (the timelines are listed below). *Model time*, *std v*, *std q*\nand *mass* describe the field at the end of the file: model time since the field was last written from its seed,\nstandard deviation of v, contrast (standard deviation of the readout quantity q at the patch's Field Blend), and\nΣ(u + v) per cell. *Peak* and *RMS* are of the whole file. *Held dB(A)* is the A-weighted level, *> 40 Hz* the share of\nthe power above 40 Hz, of the part where keys are held (after its first quarter); *loudest 1 s* is the A-weighted\nlevel of the loudest second. *Prot.* counts output frames above the ceiling's knee (0.85). *Faults* are the solver,\nreadout, voice and output fault counters. The picture `<file>.png` shows the field (v on top, q below) at the start,\nin the middle of the nominal length and at the end; fixed scales, v 0 … 0.5 and q −1 … 1.\n"
     );
     let _ = writeln!(
         m,
-        "| File | Preset | Scenario | Length | Peak | RMS | Held RMS | Held dB(A) | Above 40 Hz | Strongest line | Share | Centroid | Tone motion | Width | Protection | Capped | Steals | SHA-256 |"
+        "| File | Preset | Engine | Timeline | Variant | Length | Model time | std v | std q | Mass/cell | Injections | Peak dBFS | RMS dBFS | Held dB(A) | > 40 Hz | Loudest 1 s dB(A) | Prot. | Steals | Faults s/r/v/o | SHA-256 |\n|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|"
     );
-    let _ = writeln!(m, "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|");
-    for e in entries.iter() {
-        let h = &e.measured.held;
+    for e in written.iter() {
+        let end = e.rendered.snapshots.last().expect("the final snapshot");
+        let mt = &e.rendered.meter;
         let _ = writeln!(
             m,
-            "| `{}` | {} | {} | {:.2} s | {:.1} dBFS | {:.1} dBFS | {:.1} dBFS | {:.1} | {:.0} % | {:.1} Hz | {:.2} | {:.0} Hz | {:.3} | {} | {} | {:.0} % | {} | `{}` |",
+            "| `{}` | {} | {} | {} | {} | {:.2} s | {:.0} | {:.4} | {:.4} | {:.6} | {} | {} | {} | {} | {:.0} % | {} | {} | {} | {}/{}/{}/{} | `{}` |",
             e.file,
-            e.preset,
-            e.scenario,
+            e.job.preset,
+            e.job.engine.name(),
+            e.job.scenario.name,
+            if e.job.variant.is_empty() { "as set" } else { &e.job.variant },
             e.measured.seconds,
-            e.measured.peak_db,
-            e.measured.rms_db,
-            h.rms_db,
-            h.a_weighted_db,
-            100.0 * h.audible_share,
-            h.dominant_hz,
-            h.dominant_share,
-            h.centroid_hz,
-            h.centroid_motion,
-            if e.measured.width_db <= -119.0 { "mono".to_owned() } else { format!("{:.1} dB", e.measured.width_db) },
-            e.protection,
-            100.0 * e.capped_blocks as f64 / e.blocks.max(1) as f64,
-            e.steals,
+            end.model_time,
+            end.std_v,
+            end.std_q,
+            end.mass_per_cell,
+            mt.injections,
+            dbfs(e.measured.peak_db),
+            dbfs(e.measured.rms_db),
+            dbfs(e.measured.held.a_weighted_db),
+            100.0 * e.measured.held.audible_share,
+            dbfs(e.measured.loudest_dba),
+            mt.protection,
+            mt.steals,
+            mt.solver_faults,
+            mt.readout_faults,
+            mt.voice_faults,
+            mt.output_faults,
             e.hash
         );
     }
-    let _ = writeln!(m, "\n## Scenarios (event timelines)\n");
-    let mut seen = Vec::new();
-    for e in entries.iter() {
-        if !seen.contains(&e.scenario) {
-            seen.push(e.scenario.clone());
+
+    // Comparisons.
+    let _ = writeln!(m, "\n## What the field does to the sound: the same timeline, one thing changed\n");
+    let _ = writeln!(
+        m,
+        "For each pair: the level of the sample-by-sample difference of the two files relative to the first one, in dB\n(0 dB: the difference is as loud as the file; *identical*: not one sample differs), the time of the first sample that\ndiffers, and std v at the end of each. A pair that is identical shows that the changed control had no effect on that\nrender (for example Injection on a preset whose Injection is already 0, or a frozen field on a preset that is frozen).\n"
+    );
+    let _ = writeln!(
+        m,
+        "| Preset | Engine | Pair | Difference | First difference at | std v at the end (first / second) |\n|---|---|---|---:|---:|---|"
+    );
+    let pairs = [
+        ("repeat", "repeat-injection-0", "repeated key: Injection as set / Injection 0"),
+        ("regions", "regions-injection-0", "two regions, then a sustained note: Injection as set / Injection 0"),
+        ("sustain", "sustain-frozen", "sustained note: evolving / frozen from the start"),
+        ("sustain", "sustain-reseed", "sustained note: as set / new Seed in mid-note"),
+        ("sustain", "sustain-stateload", "sustained note: as set / state load in mid-note"),
+    ];
+    for p in FACTORY.iter() {
+        for (a, b, label) in pairs {
+            let (Some(x), Some(y)) = (find(p.name, a), find(p.name, b)) else { continue };
+            let (level, first) = difference(&x.rendered.audio, &y.rendered.audio);
             let _ = writeln!(
                 m,
-                "* **{}** ({} events): {}. Keys and pedals are up at 60 % of the nominal length (90 % for the drones); the rest is the patch's release.",
-                e.scenario,
-                e.events.len(),
-                e.description
+                "| {} | {} | {label} | {} | {} | {:.4} / {:.4} |",
+                p.name,
+                p.mode().name(),
+                if first.is_none() { "identical".to_owned() } else { format!("{level:.1} dB") },
+                first.map_or("never".to_owned(), |f| format!("{:.3} s", f as f64 / RATE)),
+                x.rendered.snapshots.last().map_or(0.0, |s| s.std_v),
+                y.rendered.snapshots.last().map_or(0.0, |s| s.std_v),
             );
         }
     }
-    let _ = writeln!(m, "\n## Patches (plain values, schema order)\n");
-    for p in FACTORY.iter() {
-        let _ = writeln!(m, "* **{}**: {}\n  `{}`", p.name, p.description, patch_text(&p.values()));
+    let mut replay_ok = true;
+    if let Some((name, seed)) = replay {
+        let (a, b, c) = (find(name, "repeat"), find(name, "repeat-again"), find(name, &format!("repeat-seed-{seed}")));
+        if let (Some(a), Some(b), Some(c)) = (a, b, c) {
+            replay_ok = a.hash == b.hash;
+            let _ = writeln!(
+                m,
+                "\n**Seeded replay.** `{}` and `{}` are the same patch and events rendered twice: {}. `{}` is the same with Seed {seed}:\n{}.",
+                a.file,
+                b.file,
+                if replay_ok { "identical SHA-256 (verified)" } else { "DIFFERENT FILES (FAILED)" },
+                c.file,
+                if a.hash != c.hash { "a different file (verified)" } else { "the SAME file: the seed had no effect on this render" }
+            );
+        }
     }
-    let _ =
-        writeln!(m, "* **Default patch**: the schema's defaults, what a new instance plays.\n  `{}`", patch_text(&ParamValues::default()));
-    let _ = writeln!(
-        m,
-        "* **Equilibrium (diagnostic)**: not a factory preset. Lorenz, Orbit, Dynamics 0 (ρ = 20): the system spirals into a fixed\n  point and the held note falls silent. This is the documented behaviour, not a fault.\n  `{}`",
-        patch_text(&equilibrium_diagnostic())
-    );
-    let _ = writeln!(m, "\n## Seeded replay\n");
-    let _ = writeln!(
-        m,
-        "`event-disturbance--repeat-seed-404.wav` and `…-again.wav` are the same patch and events rendered twice: identical\nSHA-256 ({}). `…-seed-405.wav` is the same with Seed 405: a different file ({}). Within one file the six strikes of\nthe same key differ from each other: each note starts on its own warm state.",
-        if replay.0 { "verified" } else { "FAILED" },
-        if replay.1 { "verified" } else { "NOT different" }
-    );
+
+    // Distances.
+    let chords: Vec<&Entry> = entries.iter().filter(|e| e.job.tag == "chord" && e.job.preset != default_name).collect();
+    let mut closest = (f64::MAX, String::new(), String::new());
     let _ = writeln!(m, "\n## How different the presets are\n");
     let _ = writeln!(
         m,
-        "Distance between two presets playing the same tour of the keyboard: the RMS difference, in dB, of their ten\noctave-band levels, eight time-slice levels, stereo width and the share of power away from the strongest line. 0 would\nbe identical files.\n"
+        "Distance between two presets playing the same chord: the RMS difference, in dB, of their ten octave-band levels,\neight time-slice levels, stereo width and the share of power away from the strongest line. 0 would be identical files.\n"
     );
-    let _ = writeln!(m, "| Preset | Nearest other preset | Distance (dB) |\n|---|---|---:|");
-    m.push_str(&matrix);
+    if chords.len() < 2 {
+        let _ = writeln!(
+            m,
+            "Not applicable: there {} {} factory preset{}.",
+            if chords.len() == 1 { "is" } else { "are" },
+            chords.len(),
+            if chords.len() == 1 { "" } else { "s" }
+        );
+    } else {
+        let _ = writeln!(m, "| Preset | Engine | Nearest other preset | Distance (dB) |\n|---|---|---|---:|");
+        for a in chords.iter() {
+            let mut nearest = (f64::MAX, "");
+            for b in chords.iter() {
+                if a.job.preset != b.job.preset {
+                    let d = distance(&a.measured, &b.measured);
+                    if d < nearest.0 {
+                        nearest = (d, &b.job.preset);
+                    }
+                    if d < closest.0 {
+                        closest = (d, a.job.preset.clone(), b.job.preset.clone());
+                    }
+                }
+            }
+            let _ = writeln!(m, "| {} | {} | {} | {:.1} |", a.job.preset, a.job.engine.name(), nearest.1, nearest.0);
+        }
+        let _ = writeln!(
+            m,
+            "\nClosest pair overall: **{}** and **{}**, {:.1} dB apart (minimum accepted: {MIN_PRESET_DISTANCE_DB} dB).",
+            closest.1, closest.2, closest.0
+        );
+    }
+
+    // Timelines.
+    let _ = writeln!(m, "\n## Timelines (exact input events)\n");
     let _ = writeln!(
         m,
-        "\nClosest pair overall: **{}** and **{}**, {:.1} dB apart (minimum accepted: {MIN_PRESET_DISTANCE_DB} dB).",
-        closest.1, closest.2, closest.0
+        "Frames at {RATE} Hz; events of one frame are applied in the order listed. `midi` notes carry no note ID. A variant's own\nevents (a new Seed, a state load) are in the *Variant* column of the file table and in `manifest.json`.\n"
     );
+    let mut seen: Vec<String> = Vec::new();
+    for e in written.iter() {
+        let key = format!("{} ({:.0} s)", e.job.scenario.name, e.job.scenario.frames as f64 / RATE);
+        if !e.job.variant.is_empty() && e.job.variant != "injection=0" && !e.job.variant.starts_with("freeze") || seen.contains(&key) {
+            continue;
+        }
+        seen.push(key.clone());
+        let events = scenario::event_list(&e.job.scenario);
+        let _ = writeln!(
+            m,
+            "* **{key}**: {}. Nominal length {} frames, keys and pedal up at frame {}. {} events:\n  `{}`",
+            e.job.scenario.description,
+            e.job.scenario.frames,
+            e.job.scenario.released_at,
+            events.len(),
+            events.join("; ")
+        );
+    }
+
+    // Violations.
+    let violations: Vec<String> =
+        entries.iter().flat_map(|e| e.violations.iter().map(move |v| format!("{} / {}: {v}", e.job.preset, e.job.tag))).collect();
+    let _ = writeln!(m, "\n## Violations\n");
+    if violations.is_empty() && replay_ok {
+        let _ = writeln!(
+            m,
+            "None: every render ended in silence within the longest release, stayed at or below the ceiling ({}) and reported\nno solver, readout, voice or output fault, no rejected call and no malformed event.",
+            mor_core::engine::CEILING
+        );
+    } else {
+        for v in &violations {
+            let _ = writeln!(m, "* {v}");
+        }
+        if !replay_ok {
+            let _ = writeln!(m, "* the same seed and events gave two different files");
+        }
+    }
+    let silent: Vec<&str> = written.iter().filter(|e| e.measured.peak == 0.0).map(|e| e.file.as_str()).collect();
+    if !silent.is_empty() {
+        let _ = writeln!(
+            m,
+            "\nExactly silent files (not a fault: Pitch Anchor 0 on a flat field is silent by design, but a preset should not\nbe): {}.",
+            silent.iter().map(|f| format!("`{f}`")).collect::<Vec<_>>().join(", ")
+        );
+    }
+
     let _ = writeln!(m, "\n## What a person has to judge (gate MOR-15, not done by this tool)\n");
     for line in [
-        "Are the three systems discernible by ear (compare the three Orbit files of one scenario, then the Tuned ones)?",
-        "Is Tuned useful for melody and chords, and is its timbre change with Influence enough? (Measured: most of the power stays at the carrier. See ADR 0003.)",
-        "Is Orbit interesting at low rates (`edge-of-order--middrone.wav`) and playable where its descriptions say it is?",
-        "Do the sweep, bend and velocity files change smoothly, with no clicks or zipper noise?",
-        "Does the steal file thump more than is acceptable? Are levels predictable from preset to preset?",
-        "Is the stereo image of the wide patches pleasant, and mono-compatible enough?",
-        "Routed into Event Horizon in a host, does the pair make musical sense?",
+        "Does Scan evolve and play musically, and does its timbre follow the field (compare `…--sustain.wav` with `…--sustain-frozen.wav`)?",
+        "Is Spectrum audibly different from Scan on the same field, and Colony from both?",
+        "Does Colony respond to activity (the strikes of `…--repeat.wav`, the drones) or only to the note-on?",
+        "Do notes alter later notes (compare `…--repeat.wav` with `…--repeat-injection-0.wav`, and the `regions` pairs)?",
+        "Are the reseed and the state load in mid-note free of clicks (`…--sustain-reseed.wav`, `…--sustain-stateload.wav`)?",
+        "Are the bend and pedal files smooth? Are levels predictable from preset to preset and from low to high keys?",
+        "Is any preset unexpectedly dead, harsh or too loud? Are mild and strong settings both useful?",
+        "Routed into Mutation or Event Horizon in a host, does the chain make musical sense?",
     ] {
         let _ = writeln!(m, "- [ ] {line}");
     }
     std::fs::write(out.join("manifest.md"), &m)?;
-    let json: Vec<serde_json::Value> = entries
+
+    let json: Vec<serde_json::Value> = written
         .iter()
         .map(|e| {
+            let mt = &e.rendered.meter;
             serde_json::json!({
                 "file": e.file,
-                "preset": e.preset,
-                "scenario": e.scenario,
-                "description": e.description,
+                "picture": e.picture,
+                "preset": e.job.preset,
+                "engine": e.job.engine.name(),
+                "timeline": e.job.scenario.name,
+                "timeline_description": e.job.scenario.description,
+                "variant": e.job.variant,
                 "morphogenesis_version": mor_core::VERSION,
-                "commit": commit,
+                "revision": revision,
                 "target": env!("XTASK_TARGET"),
                 "sample_rate": RATE,
-                "internal_rate": 2.0 * RATE,
-                "seed": e.values.seed(),
-                "params": DESCRIPTORS.iter().map(|d| (d.key.to_owned(), serde_json::json!(e.values.get(d.id)))).collect::<serde_json::Map<_, _>>(),
-                "events": e.events,
+                "seed": e.job.values.seed(),
+                "params": DESCRIPTORS.iter().map(|d| (d.key.to_owned(), serde_json::json!(e.job.values.get(d.id)))).collect::<serde_json::Map<_, _>>(),
+                "params_not_default": patch_diff(&e.job.values),
+                "nominal_frames": e.job.scenario.frames,
+                "released_at_frame": e.job.scenario.released_at,
+                "events": scenario::event_list(&e.job.scenario),
+                "field": e.rendered.snapshots.iter().map(|s| serde_json::json!({
+                    "frame": s.frame,
+                    "model_time": s.model_time,
+                    "mean_v": s.mean_v,
+                    "std_v": s.std_v,
+                    "std_q": s.std_q,
+                    "mass_per_cell": s.mass_per_cell,
+                    "tile_activity_mean": s.tile_mean,
+                })).collect::<Vec<_>>(),
                 "seconds": e.measured.seconds,
+                "peak": e.measured.peak,
                 "peak_dbfs": e.measured.peak_db,
+                "pre_ceiling_peak": e.rendered.pre_peak,
                 "rms_dbfs": e.measured.rms_db,
-                "solver_faults": e.solver_faults,
-                "protection_frames": e.protection,
-                "rate_limited_blocks": e.capped_blocks,
-                "blocks": e.blocks,
-                "steals": e.steals,
+                "held_rms_dbfs": e.measured.held.rms_db,
+                "held_a_weighted_dbfs": e.measured.held.a_weighted_db,
+                "held_share_above_40_hz": e.measured.held.audible_share,
+                "loudest_second_a_weighted_dbfs": e.measured.loudest_dba,
+                "injections": mt.injections,
+                "protection_frames": mt.protection,
+                "steals": mt.steals,
+                "solver_faults": mt.solver_faults,
+                "readout_faults": mt.readout_faults,
+                "voice_faults": mt.voice_faults,
+                "output_faults": mt.output_faults,
+                "rejected_calls": mt.rejected_calls,
+                "malformed_events": mt.malformed_events,
+                "ended_in_silence": e.rendered.ended,
+                "violations": e.violations,
                 "sha256": e.hash,
             })
         })
         .collect();
     std::fs::write(out.join("manifest.json"), serde_json::to_string_pretty(&json)?)?;
     if let Some(path) = args.get("--manifest") {
+        if let Some(dir) = Path::new(path).parent() {
+            if !dir.as_os_str().is_empty() {
+                std::fs::create_dir_all(dir)?;
+            }
+        }
         std::fs::write(path, &m)?;
         println!("wrote {path}");
     }
-    println!("rendered {} files to {} (closest pair: {} / {}, {:.1} dB)", entries.len(), out.display(), closest.1, closest.2, closest.0);
+    println!(
+        "rendered {} files ({} pictures) for {} factory presets to {} in {:.0} s",
+        written.len(),
+        written.len(),
+        FACTORY.len(),
+        out.display(),
+        started.elapsed().as_secs_f64()
+    );
+    if !violations.is_empty() || !replay_ok {
+        return Err(format!("{} violation(s); see the manifest", violations.len() + usize::from(!replay_ok)).into());
+    }
     // Two presets that measure the same are one preset too many.
-    if closest.0 < MIN_PRESET_DISTANCE_DB {
+    if chords.len() >= 2 && closest.0 < MIN_PRESET_DISTANCE_DB {
         return Err(format!(
             "presets {} and {} are only {:.2} dB apart (minimum {MIN_PRESET_DISTANCE_DB})",
             closest.1, closest.2, closest.0
@@ -405,194 +746,71 @@ pub fn run(args: &Args) -> Res<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mor_core::analysis::{blackman_harris, Timeline};
-    use mor_core::dynamics::Mode;
-    use mor_core::midi::{EventKind, Origin};
 
-    /// MOR-11: every factory patch renders, stays inside the rules and is
-    /// measurably different from every other.
     #[test]
-    fn every_factory_preset_renders_finite_bounded_and_distinct() {
-        let tour = scenario::build("tour", RATE, 7.0).unwrap();
-        let chord = scenario::build("chord", RATE, 4.0).unwrap();
-        let measured: Vec<(&str, Measured)> = FACTORY
-            .iter()
-            .map(|p| {
-                for s in [&tour, &chord] {
-                    let r = scenario::render(&p.values(), RATE, s).unwrap();
-                    assert!(r.ended, "{}: the release did not end", p.name);
-                    assert!(r.audio.is_finite() && r.audio.peak() <= mor_core::engine::CEILING, "{}", p.name);
-                    assert!(r.audio.peak() > 0.02, "{}: nearly silent (peak {})", p.name, r.audio.peak());
-                    assert_eq!(
-                        (*r.audio.l.last().unwrap(), *r.audio.r.last().unwrap()),
-                        (0.0, 0.0),
-                        "{}: the file does not end in silence",
-                        p.name
-                    );
-                    assert_eq!((r.meter.solver_faults, r.meter.output_faults, r.meter.rejected_calls), (0, 0, 0), "{}", p.name);
-                    assert_eq!(r.meter.protection, 0, "{} / {}: a factory patch reaches the ceiling's knee on its demo", p.name, s.name);
-                    assert_eq!(r.capped_blocks, 0, "{} / {}: rate-limited on its demo notes", p.name, s.name);
-                }
-                let r = scenario::render(&p.values(), RATE, &tour).unwrap();
-                (p.name, measure(&r.audio, tour.released_at as usize))
-            })
-            .collect();
-        for (i, a) in measured.iter().enumerate() {
-            for b in measured.iter().skip(i + 1) {
-                let d = distance(&a.1, &b.1);
-                if d < 2.0 * MIN_PRESET_DISTANCE_DB {
-                    println!("close pair: {} / {}: {d:.2} dB", a.0, b.0);
-                }
-                assert!(d >= MIN_PRESET_DISTANCE_DB, "{} and {} are only {d:.2} dB apart", a.0, b.0);
-            }
-            assert_eq!(distance(&a.1, &a.1), 0.0);
-        }
-        // Spot checks of the measures themselves.
-        let width = |name: &str| measured.iter().find(|m| m.0 == name).unwrap().1.width_db;
-        assert_eq!(width("Magnetic Growl"), -120.0, "Width 0 is exact mono");
-        println!(
-            "width: Symmetry Break {:.1} dB, Pendular Veil {:.1} dB, Folded Signal {:.1} dB",
-            width("Symmetry Break"),
-            width("Pendular Veil"),
-            width("Folded Signal")
+    fn slugs_and_job_lists_are_what_the_manifest_documents() {
+        assert_eq!(slug("Bioluminescence"), "bioluminescence");
+        assert_eq!(slug("Spore  Bells (II)"), "spore-bells-ii");
+        let values = ParamValues::default();
+        let plain = jobs_for("X", &values, false).unwrap();
+        let tags: Vec<&str> = plain.iter().filter(|j| j.write).map(|j| j.tag.as_str()).collect();
+        assert_eq!(
+            tags,
+            [
+                "key36",
+                "key57",
+                "key69",
+                "key84",
+                "chord",
+                "sustain",
+                "sustain-frozen",
+                "sustain-reseed",
+                "sustain-stateload",
+                "repeat",
+                "repeat-injection-0",
+                "drone"
+            ]
         );
-        assert!(
-            width("Symmetry Break") > -119.0 && width("Pendular Veil") > -119.0 && width("Folded Signal") > -20.0,
-            "the wide patches are not mono"
-        );
+        assert_eq!(plain.iter().filter(|j| !j.write).count(), 8, "Anchor 0 and 1 on four keys");
+        let with_extras = jobs_for("X", &values, true).unwrap();
+        assert_eq!(with_extras.iter().filter(|j| j.write).count(), tags.len() + 4);
+        // A frozen patch has no drone.
+        assert!(!jobs_for("X", &values.with(P::Freeze, 1.0), false).unwrap().iter().any(|j| j.tag == "drone"));
+        let drone = plain.iter().find(|j| j.tag == "drone").unwrap();
+        assert!(drone.scenario.frames as f64 / RATE >= 30.0);
+        let reseed = plain.iter().find(|j| j.tag == "sustain-reseed").unwrap();
+        assert!(scenario::event_list(&reseed.scenario).iter().any(|e| e.contains("seed=2027")));
+        let load = plain.iter().find(|j| j.tag == "sustain-stateload").unwrap();
+        assert_eq!(load.scenario.loads.len(), 1);
     }
 
-    /// No factory patch is inaudible, and none is much quieter than the rest
-    /// **as heard**: levels are compared A-weighted, so energy below the
-    /// range of hearing does not count. (Plain RMS was the first criterion
-    /// and let through two Orbit patches with most of their energy below
-    /// 40 Hz; the owner found one of them inaudible.)
     #[test]
-    fn every_preset_is_audible_and_levels_are_balanced_as_heard() {
-        for (name, key_note) in [("note", "A3"), ("a4", "A4")] {
-            let s = scenario::build(name, RATE, 6.0).unwrap();
-            for p in FACTORY.iter() {
-                let r = scenario::render(&p.values(), RATE, &s).unwrap();
-                // The loudest second, so decaying patches are judged where they sound.
-                let window = RATE as usize;
-                let best = (0..r.audio.len().saturating_sub(window))
-                    .step_by(4800)
-                    .map(|k| features(&Stereo { l: r.audio.l[k..k + window].to_vec(), r: r.audio.r[k..k + window].to_vec() }, RATE, 8192))
-                    .max_by(|a, b| a.a_weighted_db.total_cmp(&b.a_weighted_db))
-                    .unwrap();
-                println!(
-                    "{:<20} {key_note}: {:6.1} dB(A), {:6.1} dBFS RMS, {:3.0} % above 40 Hz, peak {:.3}",
-                    p.name,
-                    best.a_weighted_db,
-                    best.rms_db,
-                    100.0 * best.audible_share,
-                    r.audio.peak()
-                );
-                assert!(
-                    best.audible_share > 0.6,
-                    "{} on {key_note}: only {:.0} % of its power is above 40 Hz",
-                    p.name,
-                    100.0 * best.audible_share
-                );
-                assert!(r.audio.peak() < 0.3, "{} on {key_note}: a single note peaks at {}", p.name, r.audio.peak());
-                if name == "note" {
-                    assert!(
-                        (-44.0..=-33.0).contains(&best.a_weighted_db),
-                        "{} on A3: {:.1} dB(A) is outside the common range",
-                        p.name,
-                        best.a_weighted_db
-                    );
-                } else {
-                    assert!(
-                        (-38.0..=-27.0).contains(&best.a_weighted_db),
-                        "{} on A4: {:.1} dB(A) is outside the common range",
-                        p.name,
-                        best.a_weighted_db
-                    );
-                }
-            }
+    fn differences_and_distances_are_zero_only_for_the_same_file() {
+        let s = scenario::build("note", RATE, 2.0).unwrap();
+        let a = scenario::render(&ParamValues::default(), RATE, &s, 96_000, &[]).unwrap();
+        let b = scenario::render(&ParamValues::default().with(P::Anchor, 1.0), RATE, &s, 96_000, &[]).unwrap();
+        assert_eq!(difference(&a.audio, &a.audio), (-300.0, None));
+        let (level, first) = difference(&a.audio, &b.audio);
+        assert!(level > -40.0 && first.is_some(), "{level} {first:?}");
+        let (ma, mb) = (measure(&a.audio, s.released_at as usize), measure(&b.audio, s.released_at as usize));
+        assert_eq!(distance(&ma, &ma), 0.0);
+        assert!(distance(&ma, &mb) > 0.0);
+        assert!(ma.loudest_dba > -80.0 && ma.loudest_dba < 0.0 && ma.peak > 0.0);
+        assert_eq!(dbfs(-300.0), "silent");
+    }
+
+    /// MOR-11 (as far as a tool can check it): every factory patch renders,
+    /// ends in silence, stays inside the rules, and its default-keyed note is not silent.
+    #[test]
+    fn every_factory_preset_renders_finite_and_bounded() {
+        let chord = scenario::build("chord", RATE, 3.0).unwrap();
+        for p in FACTORY.iter() {
+            let r = scenario::render(&p.values(), RATE, &chord, release_tail_frames(RATE), &[]).unwrap();
+            assert!(r.ended, "{}: the release did not end", p.name);
+            assert!(r.audio.is_finite() && r.audio.peak() <= mor_core::engine::CEILING, "{}", p.name);
+            assert_eq!(scenario::fault_count(&r.meter), 0, "{}", p.name);
+            assert_eq!((*r.audio.l.last().unwrap(), *r.audio.r.last().unwrap()), (0.0, 0.0), "{}", p.name);
+            assert!(r.audio.peak() > 0.001, "{}: nearly silent (peak {})", p.name, r.audio.peak());
         }
-    }
-
-    /// An Orbit patch meant to be played must not fall silent by itself, and
-    /// the diagnostic that is meant to, does.
-    #[test]
-    fn orbit_presets_keep_sounding_and_the_equilibrium_diagnostic_rests() {
-        let hold = |values: &ParamValues, seconds: f64| -> (f64, f64) {
-            let mut e = mor_core::engine::Engine::new(mor_core::engine::PrepareSpec { sample_rate: RATE, max_block: 4096 }, values).unwrap();
-            let mut t = Timeline::new();
-            t.at(0, EventKind::NoteOn { origin: Origin::Midi, channel: 0, key: 45, note_id: -1, velocity: 0.8 });
-            let frames = (RATE * seconds) as usize;
-            let (a, log) = mor_core::analysis::render_into(&mut e, &mut t, frames, &[4096]);
-            assert_eq!(log.last.solver_faults, 0);
-            let second = |from: usize| Stereo { l: a.l[from..from + 48_000].to_vec(), r: a.r[from..from + 48_000].to_vec() }.rms();
-            (second(96_000), second(frames - 48_000))
-        };
-        for p in FACTORY.iter().filter(|p| p.values().mode() == Mode::Orbit && p.values().get(P::Sustain) > 0.0) {
-            let (early, late) = hold(&p.values(), 90.0);
-            println!("{:<20} A2 held: RMS {:.1} dBFS in second 3, {:.1} dBFS in second 90", p.name, db(early), db(late));
-            assert!(late > 0.25 * early && db(late) > -45.0, "{} fades away while the key is held", p.name);
-        }
-        let (early, late) = hold(&equilibrium_diagnostic(), 60.0);
-        println!("Equilibrium (diagnostic): RMS {:.1} dBFS in second 3, {:.1} dBFS in second 60", db(early), db(late));
-        assert!(late < 1e-6, "the diagnostic comes to rest");
-    }
-
-    /// "Period Doubling" is named for a measured property: its orbit closes
-    /// after two turns, so the spectrum has a line an octave below the
-    /// strongest one. With Dynamics at 0 (a one-turn orbit) there is none.
-    #[test]
-    fn period_doubling_has_the_octave_below_that_its_name_claims() {
-        let p = mor_core::presets::find("Period Doubling").unwrap().values().with(P::Width, 0.0);
-        let below = |values: &ParamValues| -> (f64, f64) {
-            let s = scenario::build("note", RATE, 6.0).unwrap();
-            let r = scenario::render(values, RATE, &s).unwrap();
-            let n = 65_536;
-            let mid = r.audio.mono();
-            let spec = spectrum(&mid[48_000..48_000 + n], &blackman_harris(n));
-            let bin = |hz: f64| (hz * n as f64 / RATE).round() as usize;
-            let near = |hz: f64| spec[bin(hz) - 6..=bin(hz) + 6].iter().cloned().fold(0.0, f64::max);
-            // The turn rate of the spiral is a little above the key: find it, then look an octave below.
-            let turn = (bin(200.0)..bin(260.0)).max_by(|a, b| spec[*a].total_cmp(&spec[*b])).unwrap() as f64 * RATE / n as f64;
-            (turn, near(turn / 2.0) / near(turn))
-        };
-        let (turn, ratio) = below(&p);
-        let (turn_one, ratio_one) = below(&p.with(P::Dynamics, 0.0));
-        println!(
-            "Period Doubling at A3: turn rate {turn:.1} Hz, line an octave below at {:.1} dB; at Dynamics 0: {turn_one:.1} Hz, {:.1} dB",
-            db(ratio),
-            db(ratio_one)
-        );
-        assert!(ratio > 0.1, "no octave below: {ratio}");
-        assert!(ratio_one < 0.001, "the one-turn orbit has no line there: {ratio_one}");
-        assert!((turn / 220.0 - 1.0).abs() < 0.08, "the tone is near the key: {turn} Hz");
-    }
-
-    #[test]
-    fn every_scenario_builds_renders_and_is_deterministic() {
-        let patch = mor_core::presets::find("Folded Signal").unwrap().values();
-        for name in scenario::NAMES {
-            let s = scenario::build(name, RATE, 2.0).unwrap();
-            let a = scenario::render(&patch, RATE, &s).unwrap();
-            let b = scenario::render(&patch, RATE, &s).unwrap();
-            assert!(a.audio.bit_equal(&b.audio), "{name}: two renders differ");
-            assert!(a.ended && a.audio.is_finite(), "{name}");
-            if name == "silence" {
-                assert_eq!(a.audio.peak(), 0.0);
-            } else {
-                assert!(a.audio.peak() > 0.001, "{name} is silent");
-                assert!(s.released_at < s.frames);
-            }
-            if name == "steal" {
-                assert_eq!(a.meter.steals, 32, "forty notes on eight voices");
-            }
-        }
-        assert!(scenario::build("nonsense", RATE, 2.0).is_err());
-        assert!(scenario::build("note", RATE, 0.0).is_err());
-        assert!(scenario::build("note", 1_000.0, 2.0).is_err());
-        // The default patch makes sound at once, at a moderate level, without anything else.
-        let r = scenario::render(&ParamValues::default(), RATE, &scenario::build("note", RATE, 2.0).unwrap()).unwrap();
-        assert!(r.audio.peak() > 0.05 && r.audio.peak() < 0.3 && r.meter.protection == 0);
-        assert!(r.audio.l[..2400].iter().any(|x| x.abs() > 0.01), "audible within 50 ms");
     }
 }

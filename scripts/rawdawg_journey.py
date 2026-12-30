@@ -19,14 +19,21 @@ What it does, for the CLAP and then the VST3 build:
 
  1. copies the bundles into the scratch plugin folders and scans them;
  2. renders the demo project offline with rawDAWg's own synth and with Morphogenesis (a host finding, reported);
- 3. opens a project whose instrument is Morphogenesis with a saved, non-default state (Lorenz, Orbit); opens the
-    editor; drags Dynamics in the editor; plays a three-note chord; stops; saves; checks the saved state;
- 4. reopens the saved project; checks the editor shows the saved patch; drags Dynamics in the host's parameter
-    list; checks the editor follows; plays and stops again; saves; checks the saved state;
+ 3. opens a project whose instrument is Morphogenesis with a saved, non-default state (Spectrum, seed 7);
+    opens the editor; drags one control (`DRAGGED`) in the editor; plays a three-note chord; stops; saves;
+    checks the saved state;
+ 4. reopens the saved project; checks the editor shows the saved patch; drags the same parameter in the
+    host's parameter list; checks the editor follows; plays and stops again; saves; checks the saved state;
  5. with --event-horizon: plays Morphogenesis through Event Horizon as an insert effect.
 
-The pixel positions are those of rawDAWg at 15e35b3 in its default 1440x900 window and of Morphogenesis's
-editor at 1040x660. A layout change in either shows up as a failed check, not as a pass.
+**Not calibrated yet.** This script was adapted from Attractor's journey in names, identities, paths and the
+state document only. The pixel positions below are still the ones measured for rawDAWg at 15e35b3 in its
+default 1440x900 window and for *Attractor's* editor (1040x660); Morphogenesis's editor opens at 1100x700
+with another layout, and its parameters sit elsewhere in the host's list. Whoever runs the journey measures
+the positions marked "measure" from the first screenshots, sets `CALIBRATED = True`, and records the rawDAWg
+revision. Until then the script stops before driving anything (`--allow-uncalibrated` runs it anyway, for
+taking those first screenshots: its failed checks are then no findings about the plugin). A layout change in
+either program shows up as a failed check, not as a pass.
 There is no sound card on the machine this was written on: every "plays" below is a meter reading.
 rawDAWg's only device there is ALSA's `null`, which takes samples as fast as they are made, so the host
 renders faster than real time: nothing below depends on how long a note lasts in wall-clock time.
@@ -46,28 +53,36 @@ ROOT = os.path.dirname(HERE)
 
 # rawDAWg's main window (1440x900).
 PLAY, STOP, FILE_MENU, FILE_SAVE, OPEN_PLUGIN = "126,43", "173,43", "26,14", "53,101", "447,506"
-HOST_DYNAMICS_DRAG = "392,590,340,590"  # the Dynamics slider of the host's own parameter list, 0.8 -> about 0.2
+HOST_PARAM_DRAG = "392,590,340,590"  # measure: the slider of `DRAGGED` in the host's own parameter list, dragged down
 HOST_LIST = (228, 520, 520, 870)  # the host's parameter list (x0, x1, y0, y1)
 STATUS_METER = (250, 720, 878, 894)  # master meter in the status bar (its place moves with the status text)
 MIXER_MASTER, MIXER_INSERT = (262, 290, 370, 525), (412, 440, 370, 525)
-# Morphogenesis's editor (1040x660).
-EDITOR_DYNAMICS_DRAG = "742,129,790,129"  # the Dynamics slider, 0.4 -> about 0.8
-EDITOR_PORTRAIT = (12, 568, 84, 455)
-EDITOR_DYNAMICS_VALUE = (822, 880, 120, 140)  # the number next to the Dynamics slider
-EDITOR_METERS = (755, 1032, 586, 600)
+# Morphogenesis's editor: its initial size (crates/editor/src/lib.rs, INITIAL_SIZE) and the positions in it.
+EDITOR_SIZE = (1100, 700)
+EDITOR_PARAM_DRAG = "742,129,790,129"  # measure: the slider of `DRAGGED`, dragged up
+EDITOR_FIELD = (12, 568, 84, 455)  # measure: the field view
+EDITOR_PARAM_VALUE = (822, 880, 120, 140)  # measure: the number next to that slider
+EDITOR_METERS = (755, 1032, 586, 600)  # measure: the level meters
+# The positions marked "measure" are Attractor's until someone has measured them in this editor.
+CALIBRATED = False
+# The state key of the parameter both drags move.
+DRAGGED = "evolution"
 EDITOR_WINDOW, EDITOR_CHILD, MAIN = "Morphogenesis — Synth", "^Morphogenesis$", "^rawDAWg"
 
-# Lorenz, Orbit, Dynamics 0.4 (the default patch is Rössler, Tuned, Dynamics 0.914).
+# Spectrum, seed 7, a smaller scan path and a slower field (the default patch is Scan, seed 2026, radius 0.32,
+# Evolution Rate 180). All twenty-seven keys: version 1 of the state refuses a document with one missing.
 STATE = {
     "kind": "morphogenesis-state",
     "version": 1,
     "params": {
-        "model": 0, "mode": 0, "dynamics": 0.4, "rate": 1.0, "projection": 0.0, "influence": 0.65, "width": 1.0,
-        "attack_ms": 20.0, "decay_ms": 250.0, "sustain": 0.75, "release_ms": 300.0, "velocity": 0.8, "output_db": 0.0, "seed": 7,
+        "mode": 1, "feed": 0.035, "kill": 0.06, "diffusion_u": 0.16, "diffusion_ratio": 0.5, "evolution": 120.0, "freeze": 0, "seed": 7,
+        "injection": 0.35, "inject_radius": 4, "field_blend": 0.65, "scan_path": 0, "scan_x": 0.5, "scan_y": 0.5, "scan_radius": 0.2,
+        "width": 0.3, "anchor": 0.2, "spectral_tilt": 0.25, "colony_decay": 0.7, "colony_inharm": 0.35, "colony_excite": 0.65,
+        "attack_ms": 25.0, "decay_ms": 350.0, "sustain": 0.75, "release_ms": 300.0, "velocity": 0.8, "output_db": -6.0,
     },
 }  # fmt: skip
 CLAP_ID = "com.leo-aa88.morphogenesis"
-VST3_CLASS = "1CD9111E93BB470FB82722B8B3ABC044"
+VST3_CLASS = "29DADC96D6A74DADAFBB299077E6F839"  # crates/vst3/src/lib.rs, PROCESSOR_CID
 
 failures = []
 disturbances = []
@@ -158,7 +173,10 @@ def main():
     ap.add_argument("--out", required=True, help="directory for the screenshots")
     ap.add_argument("--event-horizon", help="path to an Event Horizon.clap to use as an insert effect")
     ap.add_argument("--formats", default="clap,vst3", help="which builds to take through steps 3 to 5 (default: clap,vst3)")
+    ap.add_argument("--allow-uncalibrated", action="store_true", help="run although the editor positions have not been measured (to take the first screenshots)")
     args = ap.parse_args()
+    if not CALIBRATED and not args.allow_uncalibrated:
+        sys.exit("the pixel positions in this script are not measured for Morphogenesis's editor yet (see its header); nothing was run")
 
     binary = os.path.abspath(os.path.expanduser(args.rawdawg_bin))
     source = os.path.abspath(os.path.expanduser(args.rawdawg_src))
@@ -234,7 +252,7 @@ def main():
     if args.event_horizon:
         check("Event Horizon scanned as an effect", effect is not None)
 
-    print("\n== projects: rawDAWg's demo with Morphogenesis as the instrument, state Lorenz / Orbit / Dynamics 0.4")
+    print("\n== projects: rawDAWg's demo with Morphogenesis as the instrument, state Spectrum / seed 7 / Evolution Rate 120")
     blob = base64.b64encode(json.dumps(STATE, indent=2).encode()).decode()
     instruments = {
         "clap": (CLAP_ID, {"format": "clap", "plugin_id": CLAP_ID, "clap_state_b64": blob}),
@@ -273,14 +291,14 @@ def main():
         return path
 
     def saved(path):
-        """Revision and, per state blob of the instrument, the saved (model, mode, dynamics)."""
+        """Revision and, per state blob of the instrument, the saved (mode, seed, value of `DRAGGED`)."""
         doc = json.load(open(os.path.join(path, "project.json"), encoding="utf-8"))
         state = doc["channels"][0]["instrument"]["state"] or {}
         out_ = {}
         for k, v in state.items():
             if k.endswith("_b64"):
                 p = json.loads(base64.b64decode(v))["params"]
-                out_[k] = (p["model"], p["mode"], p["dynamics"])
+                out_[k] = (p["mode"], p["seed"], p[DRAGGED])
         return doc["revision"], out_
 
     print("\n== 2. offline render (host finding: are third-party instruments in it?)")
@@ -304,7 +322,7 @@ def main():
         drive(
             live, "advanced", "wait:5", f"origin:{MAIN}", f"grab:{MAIN}={s('1-host-opened')}", f"open:{OPEN_PLUGIN}={EDITOR_WINDOW}", "wait:1.5",
             f"movewin:{EDITOR_WINDOW}=860,250", f"origin:{EDITOR_CHILD}", "wait:1", f"grab:{EDITOR_CHILD}={s('2-editor-opened')}",
-            f"drag:{EDITOR_DYNAMICS_DRAG}", "wait:1", f"grab:{EDITOR_CHILD}={s('3-editor-edited')}", f"grab:{MAIN}={s('3-host-after-editor-edit')}",
+            f"drag:{EDITOR_PARAM_DRAG}", "wait:1", f"grab:{EDITOR_CHILD}={s('3-editor-edited')}", f"grab:{MAIN}={s('3-host-after-editor-edit')}",
             f"origin:{MAIN}", f"click:{PLAY}", "wait:1.0", f"grab:{EDITOR_CHILD}={s('4-editor-playing')}", "wait:0.4",
             f"grab:{EDITOR_CHILD}={s('4b-editor-playing-later')}", f"grab:{MAIN}={s('5-host-playing')}",
             f"click:{STOP}", "wait:2.5", f"grab:{MAIN}={s('5b-host-stopped')}", f"grab:{EDITOR_CHILD}={s('5c-editor-stopped')}", "wait:0.5",
@@ -312,47 +330,47 @@ def main():
             f"click:{FILE_MENU}", "wait:1", f"click:{FILE_SAVE}", "wait:2", f"grab:{MAIN}={s('5e-host-saved')}", "kill",
         )  # fmt: skip
         idle, playing, stopped = (meter_pixels(s(n), STATUS_METER) for n in ("1-host-opened", "5-host-playing", "5b-host-stopped"))
-        check("the editor opened as a 1040x660 child of the host's window", len(read_png(s("2-editor-opened"))) == 660)
+        check(f"the editor opened as a {EDITOR_SIZE[0]}x{EDITOR_SIZE[1]} child of the host's window", len(read_png(s("2-editor-opened"))) == EDITOR_SIZE[1])
         check("master meter is dark before playback", idle == 0, f"{idle} lit pixels")
         check("master meter shows level while the pattern plays Morphogenesis", playing > 40, f"{playing} lit pixels")
-        check("the editor's Dynamics value changed with the drag", differ(s("2-editor-opened"), s("3-editor-edited"), EDITOR_DYNAMICS_VALUE))
+        check(f"the editor's value of `{DRAGGED}` changed with the drag", differ(s("2-editor-opened"), s("3-editor-edited"), EDITOR_PARAM_VALUE))
         check("the host's parameter list followed the editor's edit", differ(s("1-host-opened"), s("3-host-after-editor-edit"), HOST_LIST))
         lit = (bright_pixels(s("2-editor-opened"), EDITOR_METERS), bright_pixels(s("4-editor-playing"), EDITOR_METERS))
         check("while playing, the editor's own level meters are lit", lit[1] > lit[0] + 300, f"meter-row bright pixels {lit[0]} idle, {lit[1]} playing")
-        moving = differ(s("4-editor-playing"), s("4b-editor-playing-later"), EDITOR_PORTRAIT)
-        print(f"  observed: the editor's phase portrait {'changes' if moving else 'does not change'} between two grabs 0.4 s apart while playing (read the screenshots for what it shows)")
+        moving = differ(s("4-editor-playing"), s("4b-editor-playing-later"), EDITOR_FIELD)
+        print(f"  observed: the editor's field view {'changes' if moving else 'does not change'} between two grabs 0.4 s apart while playing (read the screenshots for what it shows)")
         check("2.5 s after Stop the master meter is dark again (the notes ended with the host's note-offs)", stopped == 0, f"{stopped} lit pixels")
-        check("after Stop the editor's portrait is still (two grabs 0.5 s apart are identical)", same(s("5c-editor-stopped"), s("5d-editor-stopped-later"), EDITOR_PORTRAIT))
+        print("  observed: after Stop the editor's field view is " + ("still" if same(s("5c-editor-stopped"), s("5d-editor-stopped-later"), EDITOR_FIELD) else "still moving (the field evolves without notes unless it is frozen or stopped: expected with this patch)"))
         revision, states = saved(live)
         check("the project was saved by the host", revision >= 1, f"revision {revision}")
         check(
             "the saved plugin state holds the editor's edit and the rest of the patch",
-            bool(states) and all(m == 0 and o == 0 and 0.7 < d < 0.9 for m, o, d in states.values()),
-            f"(model, mode, dynamics) {states}",
+            bool(states) and all(m == STATE["params"]["mode"] and seed == STATE["params"]["seed"] and d != STATE["params"][DRAGGED] for m, seed, d in states.values()),
+            f"(mode, seed, {DRAGGED}) {states}",
         )
         first = states
 
         print(f"\n== 4. {fmt}: reopen, check the editor, edit in the host's parameter list, play, stop, save")
         drive(
             live, "advanced", "wait:5", f"origin:{MAIN}", f"open:{OPEN_PLUGIN}={EDITOR_WINDOW}", "wait:1.5", f"movewin:{EDITOR_WINDOW}=860,250", "wait:1",
-            f"grab:{EDITOR_CHILD}={s('6-editor-reopened')}", f"origin:{MAIN}", f"drag:{HOST_DYNAMICS_DRAG}", "wait:1.2",
+            f"grab:{EDITOR_CHILD}={s('6-editor-reopened')}", f"origin:{MAIN}", f"drag:{HOST_PARAM_DRAG}", "wait:1.2",
             f"grab:{EDITOR_CHILD}={s('7-editor-after-host-edit')}", f"grab:{MAIN}={s('8-host-after-host-edit')}",
             f"click:{PLAY}", "wait:0.8", f"grab:{MAIN}={s('9-host-playing-again')}", f"click:{STOP}", "wait:2.5", f"grab:{MAIN}={s('9b-host-stopped-again')}", f"click:{FILE_MENU}", "wait:1", f"click:{FILE_SAVE}", "wait:2", f"grab:{MAIN}={s('9c-host-saved')}", "kill",
         )  # fmt: skip
-        check("after reopening, the editor's Dynamics value is the one saved (pixel-identical to before the save)", same(s("6-editor-reopened"), s("3-editor-edited"), EDITOR_DYNAMICS_VALUE))
-        # Not a check: the preview of a chaotic system differs visibly for a Dynamics value that differs in
-        # its eighth digit, and rawDAWg carries VST3 parameter values as 32-bit floats (host finding 6).
-        print(f"  observed: the reopened editor's preview portrait is {'pixel-identical to' if same(s('6-editor-reopened'), s('5d-editor-stopped-later'), EDITOR_PORTRAIT) else 'not pixel-identical to'} the one before the save")
-        check("the editor's Dynamics value follows the host's parameter change", differ(s("7-editor-after-host-edit"), s("6-editor-reopened"), EDITOR_DYNAMICS_VALUE))
+        check(f"after reopening, the editor's value of `{DRAGGED}` is the one saved (pixel-identical to before the save)", same(s("6-editor-reopened"), s("3-editor-edited"), EDITOR_PARAM_VALUE))
+        # Not a check: a state is a recipe, so the reopened field starts again from its seed and is not the
+        # picture that was on screen before the save.
+        print(f"  observed: the reopened editor's field view is {'pixel-identical to' if same(s('6-editor-reopened'), s('5d-editor-stopped-later'), EDITOR_FIELD) else 'not pixel-identical to'} the one before the save")
+        check(f"the editor's value of `{DRAGGED}` follows the host's parameter change", differ(s("7-editor-after-host-edit"), s("6-editor-reopened"), EDITOR_PARAM_VALUE))
         again, after = meter_pixels(s("9-host-playing-again"), STATUS_METER), meter_pixels(s("9b-host-stopped-again"), STATUS_METER)
         check("the reopened project plays again, and Stop ends it again", again > 40 and after == 0, f"{again} lit pixels playing, {after} after Stop")
         revision, states = saved(live)
         check(
             "the saved plugin state holds the host's edit",
-            revision >= 2 and bool(states) and all(m == 0 and o == 0 and 0.1 < d < 0.3 for m, o, d in states.values()),
-            f"revision {revision}, (model, mode, dynamics) {states}",
+            revision >= 2 and bool(states) and all(m == STATE["params"]["mode"] and seed == STATE["params"]["seed"] and d != first[k][2] for k, (m, seed, d) in states.items()),
+            f"revision {revision}, (mode, seed, {DRAGGED}) {states}",
         )
-        print(f"  saved (model, mode, dynamics) after the editor edit: {first}; after the host edit: {states}")
+        print(f"  saved (mode, seed, {DRAGGED}) after the editor edit: {first}; after the host edit: {states}")
         # The mixer view prints the latency the host compensates ("output latency N frames"): kept as a
         # screenshot to be read, since nothing here reads text.
         drive(live, "mixer", "wait:5", f"origin:{MAIN}", f"grab:{MAIN}={s('10-mixer-latency')}", "kill")

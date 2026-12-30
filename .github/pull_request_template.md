@@ -28,7 +28,7 @@
 
 - [ ] Nothing new on the audio path allocates, locks, blocks, does I/O, logs or can panic.
 - [ ] Every new `unsafe` block has a `SAFETY:` comment stating its invariants.
-- [ ] Output does not depend on block partition; the equations, the RK4 step budget, the 2× internal rate and the 16-frame latency are untouched (no Euler, no state clipping, no block-rate shortcuts, no dropped voices).
+- [ ] Output does not depend on block partition; the Gray–Scott split step, its fixed time step, the 64×64 grid, the sample-counted 60 Hz field clock, the 16-substep cap and zero latency are untouched (no in-place update, no clamped concentrations, no block-rate shortcuts, no reduced quality mode, no dropped voices).
 - [ ] Parameter IDs, keys, ranges and defaults, the plugin IDs and the state format are unchanged, or the change is versioned, migrates old sessions and has an ADR.
 - [ ] CLAP and VST3 still share one parameter, state and DSP implementation (no per-format behaviour).
 - [ ] Tests exercise the real behaviour (no hard-coded success, fake buffers or skipped assertions), and new tests were mutation-checked.

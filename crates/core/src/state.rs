@@ -74,7 +74,7 @@ impl fmt::Display for StateError {
         match self {
             StateError::TooLarge(n) => write!(f, "document is {n} bytes; the limit is {MAX_STATE_BYTES}"),
             StateError::Malformed(e) => write!(f, "not a valid document: {e}"),
-            StateError::WrongKind => write!(f, "not an Morphogenesis document of the expected kind"),
+            StateError::WrongKind => write!(f, "not a Morphogenesis document of the expected kind"),
             StateError::UnsupportedVersion => write!(f, "unsupported document version (this build reads version {STATE_VERSION})"),
             StateError::MissingKey(k) => write!(f, "`{k}` is missing"),
             StateError::UnknownKey(k) => write!(f, "`{k}` is not part of version {STATE_VERSION}"),

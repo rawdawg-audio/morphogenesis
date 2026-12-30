@@ -7,7 +7,7 @@ version="${1:?usage: notes.sh <version> <tag> <owner/repo>}"
 tag="${2:?usage: notes.sh <version> <tag> <owner/repo>}"
 repo="${3:?usage: notes.sh <version> <tag> <owner/repo>}"
 cat <<NOTES
-**Morphogenesis ${version}**: a nonlinear dynamical-system synthesizer (an instrument), as CLAP and VST3.
+**Morphogenesis ${version}**: a reaction-diffusion synthesizer (an instrument), as CLAP and VST3.
 
 > Packages are **unsigned**. Release gates that need real audio hardware, manual
 > listening or independent hosts are tracked as open in

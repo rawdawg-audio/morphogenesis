@@ -1117,10 +1117,12 @@ mod tests {
                     n = n.wrapping_add(1) % 1_000_000;
                     meter.publish(&numbered(n));
                     // An audio thread publishes once per block, not in a
-                    // tight loop: leave gaps, far shorter than a block.
+                    // tight loop: leave gaps, far shorter than a block, and
+                    // let the reader run where there is only one core.
                     for _ in 0..200 {
                         std::hint::spin_loop();
                     }
+                    std::thread::yield_now();
                 }
             })
         };
@@ -1128,9 +1130,15 @@ mod tests {
         let mut distinct = std::collections::BTreeSet::new();
         let started = std::time::Instant::now();
         let mut last = 0;
-        while started.elapsed() < std::time::Duration::from_millis(400) {
-            let Some((m, seq)) = meter.take() else { continue };
+        // Until the two threads have demonstrably overlapped; on one core or a loaded machine
+        // that takes longer than on an idle one, so the wait is bounded, not fixed.
+        while distinct.len() <= 400 && started.elapsed() < std::time::Duration::from_secs(20) {
+            let Some((m, seq)) = meter.take() else {
+                std::thread::yield_now();
+                continue;
+            };
             if seq == last {
+                std::thread::yield_now();
                 continue;
             }
             last = seq;

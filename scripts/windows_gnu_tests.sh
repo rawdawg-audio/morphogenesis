@@ -70,7 +70,7 @@ for entry in "${executables[@]}"; do
     failed=$((failed + 1))
   fi
 done
-echo "${#executables[@]} Windows test executables run, $failed failed"
+echo "${#executables[@]} Windows test executables run, $failed failed (x86_64-pc-windows-gnu, a MinGW build run through WSL interop: not the MSVC build CI makes and releases ship)"
 if ! python3 scripts/check_test_inventory.py "$log"; then
   failed=$((failed + 1))
 fi

@@ -8,6 +8,8 @@ Each test runs the real script the Release workflow runs, in a throw-away git re
 real files, and checks both that the good case passes and that each bad case fails closed.
 Nothing here touches the network, a remote, or this repository's tags.
 """
+import contextlib
+import io
 import json
 import os
 import re
@@ -39,7 +41,7 @@ class Repo:
     """A throw-away repository with a Cargo.toml like this workspace's."""
 
     def __init__(self, version="0.1.0"):
-        self.dir = Path(tempfile.mkdtemp(prefix="at-release-test-"))
+        self.dir = Path(tempfile.mkdtemp(prefix="mor-release-test-"))
         (self.dir / "Cargo.toml").write_text(
             '[workspace]\nmembers = []\n\n[workspace.package]\nversion = "%s"\nedition = "2021"\n\n[workspace.dependencies]\nserde = { version = "=1.0.230" }\n' % version
         , encoding="utf-8")
@@ -388,7 +390,7 @@ class StampVersion(unittest.TestCase):
     """Runs the real stamp script in a copy of a tiny workspace with a stand-in `cargo`."""
 
     def workspace(self, cargo_script):
-        d = Path(tempfile.mkdtemp(prefix="at-stamp-test-"))
+        d = Path(tempfile.mkdtemp(prefix="mor-stamp-test-"))
         self.addCleanup(shutil.rmtree, d, True)
         (d / "Cargo.toml").write_text('[workspace]\nmembers = ["a"]\n\n[workspace.package]\nversion = "0.1.0"\nedition = "2021"\n\n[workspace.dependencies]\nserde = "=1.0.230"\n', encoding="utf-8")
         (d / "Cargo.lock").write_text(LOCK, encoding="utf-8")
@@ -455,24 +457,51 @@ class Inventory(unittest.TestCase):
 
     def test_every_test_file_in_the_repository_is_expected(self):
         expected = check_test_inventory.expected_targets()
-        for name in (
-            "mor01_dynamics",
-            "mor02_sonification",
-            "mor03_pitch_audio",
-            "mor04_voices",
-            "mor05_events",
-            "mor06_realtime",
-            "mor07_state",
-            "mor08_editor",
-            "mor09_clap_abi",
-            "mor09_clap_editor_path",
-            "mor09_clap_gui",
-            "mor10_vst3_abi",
-            "mor10_vst3_gui",
-            "mor12_resilience",
-        ):
-            self.assertIn(f"tests/{name}.rs", expected)
+        on_disk = sorted(f"tests/{f.name}" for d in list((ROOT / "crates").glob("*/tests")) + [ROOT / "xtask" / "tests"] for f in d.glob("*.rs"))
+        self.assertEqual(sorted(expected), on_disk, "every file directly under a tests/ directory is a target")
         self.assertNotIn("tests/mod.rs", expected, "tests/common/mod.rs is a module, not a target")
+
+    def test_every_mandatory_gate_target_is_in_the_tree(self):
+        # The targets of the acceptance gates (TDD §12). One that is missing here is a gate without a test.
+        self.assertEqual(check_test_inventory.missing_mandatory(check_test_inventory.expected_targets()), [])
+        for name in ("mor01_field", "mor02_interaction", "mor03_sonification", "mor04_audio", "mor05_timeline", "mor05_voices", "mor06_realtime", "mor07_state",
+                     "mor08_editor", "mor09_clap_abi", "mor09_clap_editor_path", "mor09_clap_gui", "mor10_vst3_abi", "mor10_vst3_gui", "mor11_factory", "mor12_resilience"):
+            self.assertIn(name, check_test_inventory.MANDATORY)
+
+    def test_a_mandatory_target_that_is_not_in_the_tree_fails_the_check(self):
+        present = [f"tests/{name}.rs" for name in check_test_inventory.MANDATORY]
+        self.assertEqual(check_test_inventory.missing_mandatory(present), [])
+        self.assertEqual(check_test_inventory.missing_mandatory([t for t in present if "mor06_realtime" not in t]), ["tests/mor06_realtime.rs"])
+        self.assertEqual(len(check_test_inventory.missing_mandatory([])), len(check_test_inventory.MANDATORY))
+        # Through the command line: a log that covers everything in the tree is still refused when
+        # a gate's target is not in the tree at all (it was deleted, so nothing lists it).
+        expected = check_test_inventory.expected_targets() + check_test_inventory.expected_unit_targets()
+        saved = check_test_inventory.MANDATORY
+        self.addCleanup(setattr, check_test_inventory, "MANDATORY", saved)
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "test.log"
+            log.write_text(self.log(expected), encoding="utf-8")
+            for mandatory, code in ((("mor01_field",), 0), (("mor01_field", "mor99_deleted"), 1)):
+                check_test_inventory.MANDATORY = mandatory
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(check_test_inventory.main(["check_test_inventory.py", str(log)]), code, out.getvalue())
+                self.assertEqual("mor99_deleted.rs is a mandatory test target" in out.getvalue(), code == 1)
+
+    def test_a_test_that_was_not_run_is_not_a_pass(self):
+        expected = check_test_inventory.expected_targets()
+        good = self.log(expected)
+        self.assertEqual(check_test_inventory.check(good, expected)[0], [])
+        # What an embedding test prints without a display (shown with --nocapture, or by a harness that prints it).
+        skipped = good + "\nNOT RUN: no display available (set MOR_REQUIRE_DISPLAY to make this a failure)\n"
+        problems, _ = check_test_inventory.check(skipped, expected)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("NOT RUN: no display available", problems[0])
+        self.assertEqual(len(check_test_inventory.check(good.replace("     Running", "\x1b[1m     NOT RUN: x\x1b[0m\n     Running", 1), expected)[0]), 1, "also in a coloured log")
+        self.assertEqual(check_test_inventory.check(good + "\ntest prints_the_words_NOT RUN_in_the_middle ... ok\n", expected)[0], [], "only a line that starts with it")
+        # `#[ignore]` is a skip too.
+        ignored = good.replace("7 passed; 0 failed; 0 ignored", "7 passed; 0 failed; 2 ignored", 1)
+        self.assertEqual(check_test_inventory.check(ignored, expected)[0], [f"{expected[0]} skipped 2 ignored test(s)"])
 
     def test_unit_tests_are_test_targets_too(self):
         units = check_test_inventory.expected_unit_targets()
@@ -511,56 +540,103 @@ class Inventory(unittest.TestCase):
         self.assertEqual(check_test_inventory.check(windows, expected)[0], [])
 
 
-class MutationRepair(unittest.TestCase):
-    """A mutation run that was killed outright is repaired at the next start, without destroying newer work."""
+class MutationHarness(unittest.TestCase):
+    """scripts/mutation_check.py mutates a private copy of the tree, never the tree itself, and refuses a list that does not fit."""
 
     def setUp(self):
         import mutation_check
 
         self.m = mutation_check
-        self.saved = (mutation_check.ROOT, mutation_check.BACKUP)
         self.tmp = tempfile.TemporaryDirectory()
-        root = Path(self.tmp.name)
-        mutation_check.ROOT, mutation_check.BACKUP = root, root / "target" / "mutation-backup"
-        (root / "src").mkdir()
-        self.file = root / "src" / "engine.rs"
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / "repo"
+        self.copy = Path(self.tmp.name) / "work" / "tree"
+        (self.root / "src").mkdir(parents=True)
+        (self.root / "src" / "engine.rs").write_text("let gain = 0.25;\n", encoding="utf-8")
+        (self.root / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+        (self.root / "target" / "debug").mkdir(parents=True)
+        (self.root / "target" / "debug" / "big.o").write_text("build output", encoding="utf-8")
 
-    def tearDown(self):
-        self.m.ROOT, self.m.BACKUP = self.saved
-        self.tmp.cleanup()
+    def snapshot(self):
+        return {str(f.relative_to(self.root)): (f.read_bytes(), f.stat().st_mtime_ns) for f in self.root.rglob("*") if f.is_file()}
 
-    def kill_during(self, original, mutated):
-        self.file.write_text(mutated, encoding="utf-8")
-        return self.m.save_backup(Path("src/engine.rs"), original, mutated)
+    def test_the_copy_holds_the_sources_and_the_tree_is_only_read(self):
+        before = self.snapshot()
+        written, removed, digest = self.m.sync_tree(self.root, self.copy)
+        self.assertEqual((written, removed), (2, 0))
+        self.assertEqual((self.copy / "src" / "engine.rs").read_text(encoding="utf-8"), "let gain = 0.25;\n")
+        self.assertFalse((self.copy / "target").exists(), "build output is not copied")
+        self.assertEqual(self.snapshot(), before, "the tree the copy is made from is never written to")
+        # A second run changes nothing in the copy (cargo's cache for it stays valid) and gives the same digest.
+        stamp = (self.copy / "src" / "engine.rs").stat().st_mtime_ns
+        self.assertEqual(self.m.sync_tree(self.root, self.copy), (0, 0, digest))
+        self.assertEqual((self.copy / "src" / "engine.rs").stat().st_mtime_ns, stamp)
 
-    def test_a_file_left_mutated_is_restored(self):
-        backup = self.kill_during("good", "broken")
-        self.assertTrue(self.m.repair_interrupted_run())
-        self.assertEqual(self.file.read_text(encoding="utf-8"), "good")
-        self.assertFalse(backup.exists())
+    def test_a_copy_left_mutated_by_a_killed_run_is_put_right(self):
+        _, _, digest = self.m.sync_tree(self.root, self.copy)
+        (self.copy / "src" / "engine.rs").write_text("let gain = 0.5;\n", encoding="utf-8")
+        (self.copy / "src" / "left_over.rs").write_text("stale", encoding="utf-8")
+        self.assertEqual(self.m.sync_tree(self.root, self.copy), (1, 1, digest))
+        self.assertEqual((self.copy / "src" / "engine.rs").read_text(encoding="utf-8"), "let gain = 0.25;\n")
+        self.assertFalse((self.copy / "src" / "left_over.rs").exists())
+        # A change of the sources changes the digest the report quotes.
+        (self.root / "src" / "engine.rs").write_text("let gain = 0.125;\n", encoding="utf-8")
+        self.assertNotEqual(self.m.sync_tree(self.root, self.copy)[2], digest)
 
-    def test_a_file_changed_since_is_left_alone_and_the_run_stops(self):
-        backup = self.kill_during("good", "broken")
-        self.file.write_text("the user's newer work", encoding="utf-8")
-        self.assertFalse(self.m.repair_interrupted_run())
-        self.assertEqual(self.file.read_text(encoding="utf-8"), "the user's newer work")
-        self.assertTrue(backup.exists(), "the backup stays for the user to compare")
+    def test_a_list_that_does_not_fit_the_tree_is_an_error_not_a_survivor(self):
+        def problems(*mutations):
+            return self.m.pattern_problems(list(mutations), self.root)
 
-    def test_a_file_already_repaired_only_loses_its_backup(self):
-        backup = self.kill_during("good", "broken")
-        self.file.write_text("good", encoding="utf-8")
-        self.assertTrue(self.m.repair_interrupted_run())
-        self.assertEqual(self.file.read_text(encoding="utf-8"), "good")
-        self.assertFalse(backup.exists())
+        good = ("gain", "the gain is doubled", "src/engine.rs", "0.25", "0.5", ["core/lib"])
+        self.assertEqual(problems(good), [])
+        self.assertEqual(len(problems(("gone", "x", "src/engine.rs", "0.75", "0.5", ["core/lib"]))), 1, "a pattern that is not in the file")
+        self.assertEqual(len(problems(("twice", "x", "src/engine.rs", " ", "_", ["core/lib"]))), 1, "a pattern that occurs more than once")
+        self.assertEqual(len(problems(("nofile", "x", "src/absent.rs", "a", "b", ["core/lib"]))), 1)
+        self.assertEqual(len(problems(("same", "x", "src/engine.rs", "0.25", "0.25", ["core/lib"]))), 1, "a mutation that changes nothing")
+        self.assertEqual(len(problems(good, good)), 1, "a name used twice")
+        self.assertEqual(len(problems(("mixed", "x", "src/engine.rs", "0.25", "0.5", ["core/lib", "py/Pins"]))), 1, "guards of two kinds")
+        self.assertEqual(len(problems(("unknown", "x", "src/engine.rs", "0.25", "0.5", ["nowhere/lib"]))), 1)
 
-    def test_an_incomplete_or_unreadable_backup_restores_nothing(self):
-        self.file.write_text("current", encoding="utf-8")
-        self.m.BACKUP.joinpath("src").mkdir(parents=True)
-        self.m.BACKUP.joinpath("src", "engine.rs.json.partial").write_text('{"file": "src/engine.rs", "orig', encoding="utf-8")
-        self.m.BACKUP.joinpath("src", "other.rs.json").write_text("", encoding="utf-8")
-        self.assertFalse(self.m.repair_interrupted_run(), "an unreadable backup stops the run")
-        self.assertEqual(self.file.read_text(encoding="utf-8"), "current")
-        self.assertFalse(self.m.BACKUP.joinpath("src", "engine.rs.json.partial").exists())
+    def test_the_real_list_fits_this_tree_and_its_guards_are_named_correctly(self):
+        self.assertEqual(self.m.pattern_problems(self.m.MUTATIONS, ROOT), [])
+        self.assertGreater(len(self.m.MUTATIONS), 150)
+        for name, _what, _rel, _old, _new, guards in self.m.MUTATIONS:
+            argv, shown = self.m.command(guards, offline=True)
+            self.assertTrue(guards, name)
+            if guards[0].startswith("py/"):
+                for guard in guards:
+                    self.assertIn(guard[3:], globals(), f"{name}: no test class {guard[3:]} in this file")
+            else:
+                self.assertEqual(argv[:5], ["cargo", "test", "--locked", "--offline", "--no-fail-fast"], name)
+                self.assertNotIn("--offline", shown)
+
+    def test_a_new_report_keeps_the_analysis_written_by_hand(self):
+        out = Path(self.tmp.name) / "docs" / "mutation.md"
+        self.m.write_report(out, "# table one\n")
+        self.assertEqual(out.read_text(encoding="utf-8"), "# table one\n")
+        out.write_text("# table one\n\n" + self.m.KEPT + "\n\n## Survivors\n\nanalysed.\n", encoding="utf-8")
+        self.m.write_report(out, "# table two\n")
+        text = out.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("# table two\n"))
+        self.assertNotIn("table one", text)
+        self.assertTrue(text.endswith(self.m.KEPT + "\n\n## Survivors\n\nanalysed.\n"))
+        self.assertEqual(text.count(self.m.KEPT), 1)
+
+    def test_a_guard_that_has_not_been_written_is_not_run_and_verdicts_are_judged_from_what_ran(self):
+        (self.root / "crates" / "core" / "tests").mkdir(parents=True)
+        (self.root / "crates" / "core" / "tests" / "mor01_field.rs").write_text("", encoding="utf-8")
+        self.assertEqual(self.m.missing_targets(["core/lib", "core/mor01_field"], self.root), [])
+        self.assertEqual(self.m.missing_targets(["core/mor01_field", "core/mor07_state"], self.root), ["core/mor07_state"])
+        cargo = ["cargo", "test"]
+        failed = "     Running tests/x.rs\ntest a ... FAILED\ntest result: FAILED. 0 passed; 1 failed\n"
+        self.assertEqual(self.m.judge(cargo, 101, failed), ("KILLED", ["a"]))
+        self.assertEqual(self.m.judge(cargo, 0, "test result: ok. 3 passed; 0 failed\n")[0], "SURVIVED")
+        self.assertTrue(self.m.judge(cargo, 101, "error[E0425]: cannot find value\nerror: could not compile `x`\n")[0].startswith("INVALID"), "a compile error is not a detection")
+        self.assertTrue(self.m.judge(cargo, 101, "something else went wrong\n")[0].startswith("INVALID"), "a failure without a failing test is not a detection")
+        self.assertTrue(self.m.judge(cargo, None, "")[0].startswith("KILLED (the guard did not finish"))
+        self.assertTrue(self.m.passes(cargo, 0, "test result: ok. 3 passed; 0 failed\n"))
+        self.assertFalse(self.m.passes(cargo, 0, "test result: ok. 0 passed; 0 failed\n"), "a baseline that runs nothing guards nothing")
+        self.assertFalse(self.m.passes(cargo, 101, "test result: ok. 3 passed; 0 failed\n"))
 
 
 class Workflows(unittest.TestCase):
@@ -638,6 +714,12 @@ class Workflows(unittest.TestCase):
                 'MOR_REQUIRE_DISPLAY: "1"',
             ):
                 self.assertIn(needle, jobs[system], f"the {system} job lost `{needle}`")
+            # Every step that runs tests makes a missing display a failure: once in the job is not enough.
+            steps = re.split(r"(?m)^      - ", jobs[system])
+            running = [step for step in steps if re.search(r"(?m)^\s+(run: )?(xvfb-run -a )?(taskset -c 0 )?cargo test (?!.*--no-run)", step)]
+            self.assertGreaterEqual(len(running), 1, system)
+            for step in running:
+                self.assertIn('MOR_REQUIRE_DISPLAY: "1"', step, f"a test step of the {system} job may skip without a display: {step.splitlines()[0]}")
         for needle in ("cargo deny check licenses sources", "cargo about generate about.hbs", "scripts/check_pins.py"):
             self.assertIn(needle, jobs["audit"], f"the audit job lost `{needle}`")
         # cargo-about installs its command only with the `cli` feature (without it, `cargo install`
@@ -670,9 +752,41 @@ class Workflows(unittest.TestCase):
         for text in (self.ci, self.release):
             self.assertNotIn("continue-on-error", text, "a step that may fail without failing the job")
             self.assertNotRegex(text, r"morphogenesis-0\.\d+\.\d+", "a package path with a hard-coded version")
+        # The benchmark is informational and the artifact is the package directory.
+        for system in ("linux", "windows"):
+            self.assertIn("cargo xtask bench --seconds 5", jobs[system])
+            self.assertIn(f"name: morphogenesis-{system}-x86_64\n          path: dist/", jobs[system])
+            self.assertIn('cd "dist/$PACKAGE" && sha256sum -c SHA256SUMS', jobs[system])
         # The software OpenGL used for the Windows embedding tests is pinned by hash and never packaged.
         self.assertRegex(self.ci, r"\$sha = \"[0-9a-f]{64}\"")
         self.assertIn("Mesa archive checksum mismatch", self.ci)
+
+
+    def test_everything_the_workflows_call_exists(self):
+        # A workflow cannot be run here; what it names can be looked up.
+        for name, text in (("ci.yml", self.ci), ("release.yml", self.release)):
+            scripts = set(re.findall(r"scripts/[\w/.-]+\.(?:py|sh)", text))
+            self.assertTrue(scripts, name)
+            for script in sorted(scripts):
+                self.assertTrue((ROOT / script).is_file(), f"{name} runs {script}, which does not exist")
+            commands = set(re.findall(r"cargo xtask ([a-z-]+)", text))
+            self.assertTrue(commands, name)
+            xtask = (ROOT / "xtask" / "src" / "main.rs").read_text(encoding="utf-8")
+            for command in sorted(commands):
+                self.assertIn(f'"{command}" =>', xtask, f"{name} runs `cargo xtask {command}`, which xtask does not have")
+            for package in set(re.findall(r"-p (morphogenesis-[a-z0-9]+)", text)):
+                self.assertTrue(any(f'name = "{package}"' in f.read_text(encoding="utf-8") for f in (ROOT / "crates").glob("*/Cargo.toml")), f"{name}: no package {package}")
+            for target in set(re.findall(r"--test (\w+)", text)):
+                self.assertTrue(list((ROOT / "crates").glob(f"*/tests/{target}.rs")), f"{name}: no test target {target}")
+        for path in ("about.hbs", "about.toml", "deny.toml", "rust-toolchain.toml", "Cargo.lock", "LICENSE"):
+            self.assertTrue((ROOT / path).is_file(), path)
+        # The payload names the release scripts and the notes promise are the ones `xtask package` writes.
+        package = (ROOT / "xtask" / "src" / "package.rs").read_text(encoding="utf-8")
+        archive = (REL / "archive.sh").read_text(encoding="utf-8")
+        for item in ("Morphogenesis.clap", "Morphogenesis.vst3", "LICENSE", "THIRD-PARTY-NOTICES.md", "INSTALL.txt", "SHA256SUMS"):
+            self.assertIn(item, archive)
+            self.assertIn(item, package)
+        self.assertIn('package="morphogenesis-${version}-${platform}-x86_64"', archive)
 
 
 class LocaleIndependence(unittest.TestCase):
@@ -705,7 +819,7 @@ class LocaleIndependence(unittest.TestCase):
             p = subprocess.run([sys.executable, str(ROOT / "scripts" / "check_test_inventory.py"), str(log)], env=env, capture_output=True, encoding="utf-8", errors="replace")
         self.assertNotIn("Traceback", p.stderr, p.stderr)
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)  # a log with almost nothing in it: targets are missing, and it says so
-        self.assertIn("mor01_dynamics", p.stdout + p.stderr)
+        self.assertIn("tests/mor01_field.rs did not run", p.stdout + p.stderr)
 
     def test_the_workflows_put_python_in_utf8_mode(self):
         for name in ("ci.yml", "release.yml"):
@@ -762,18 +876,24 @@ class PackageExpectations(unittest.TestCase):
 
     def test_tampered_copies_fail(self):
         with tempfile.TemporaryDirectory() as d:
-            for case in ("corrupt", "missing", "extra", "renamed"):
+            for case in ("corrupt", "checksums", "missing", "missing notices", "extra", "renamed"):
                 copy = Path(d) / case / self.package.name
                 shutil.copytree(self.package, copy)
                 if case == "corrupt":
                     with open(copy / "Morphogenesis.clap", "ab") as f:
                         f.write(b"x")
+                elif case == "checksums":
+                    sums = (copy / "SHA256SUMS").read_text(encoding="utf-8")
+                    first = sums[0]
+                    (copy / "SHA256SUMS").write_text(("0" if first != "0" else "1") + sums[1:], encoding="utf-8")
                 elif case == "missing":
                     (copy / "LICENSE").unlink()
+                elif case == "missing notices":
+                    (copy / "THIRD-PARTY-NOTICES.md").unlink()
                 elif case == "extra":
                     (copy / "opengl32.dll").write_bytes(b"not part of the product")
                 else:
-                    renamed = copy.with_name("morphogenesis-0.0.0-linux-x86_64")
+                    renamed = copy.with_name(self.package.name.replace(self.version, "0.0.0"))
                     copy.rename(renamed)
                     copy = renamed
                 p = self.smoke(copy, self.version)

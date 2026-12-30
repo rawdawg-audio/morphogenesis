@@ -967,3 +967,70 @@ fn anchor_one_is_the_pure_reference_tone() {
         assert!(worst < 2e-6, "mode {mode}: {worst:e}");
     }
 }
+
+/// The fixed spectral phases are SplitMix64 outputs of the seed in their own
+/// domain ("MORPHASE"), against the sequential reference generator.
+#[test]
+fn shell_phases_are_the_documented_hash() {
+    for seed in [0u16, 7, 2026, 65_535] {
+        let mut reference = common::SplitMix(seed as u64 ^ 0x4D4F_5250_4841_5345);
+        // Output n of the generator is shell n's phase: output 0 is not used by any shell.
+        let _ = reference.unit();
+        for n in 1..=SHELLS {
+            assert_eq!(shell_phase(seed, n), reference.unit(), "seed {seed} shell {n}");
+        }
+    }
+    // The values for the default seed, as the dependency-free Python reference computes them.
+    assert_eq!(shell_phase(2026, 1), 0.3027455891148163);
+    assert_eq!(shell_phase(2026, 2), 0.7901998046470803);
+    assert_eq!(shell_phase(2026, 45), 0.14817349048812856);
+}
+
+/// "Flat" is a threshold, not only exact equality: a field whose contrast is
+/// rounding-sized gives exactly silent Scan and Spectrum tables, and one
+/// just above the threshold does not.
+#[test]
+fn a_nearly_flat_field_is_exactly_silent_and_a_faint_one_is_not() {
+    let pattern = |x: usize, y: usize| (2.0 * PI * 3.0 * x as f64 / 64.0).sin() * (2.0 * PI * 2.0 * y as f64 / 64.0).cos();
+    let run = |amplitude: f64| {
+        let field = field_with_q(|x, y| amplitude * pattern(x, y));
+        prepared(&field, &ReadoutInput { blend: 0.0, width: 0.4, ..ReadoutInput::default() })
+    };
+    let below = run(1.0e-11);
+    for c in 0..2 {
+        assert!(below.target().scan[c].is_silent() && below.target().spectrum[c].is_silent(), "channel {c}");
+    }
+    assert_eq!(below.measured().amplitudes, [[0.0; SHELLS + 1]; 2]);
+    let above = run(1.0e-7);
+    for c in 0..2 {
+        assert!(!above.target().scan[c].is_silent() && !above.target().spectrum[c].is_silent(), "channel {c}");
+    }
+    // And it is still not boosted: seven orders of magnitude below a full-contrast field.
+    let peak = above.target().scan[0].mip(MIPS - 1).iter().fold(0.0f64, |m, x| m.max(x.abs()));
+    assert!(peak < 1.0e-6 && peak > 1.0e-9, "{peak:e}");
+}
+
+/// A Colony note is struck on the tile activities of the most recent
+/// completed readout: the field as it is when the key goes down, not as it
+/// was when the engine was prepared.
+#[test]
+fn a_colony_strike_reads_the_latest_readout() {
+    use mor_core::midi::{EventKind, Origin};
+    let values = ParamValues::default().with(P::Mode, 2.0).with(P::Evolution, 480.0);
+    let mut e = Engine::new(PrepareSpec { sample_rate: FS, max_block: 1024 }, &values).unwrap();
+    let prepared_tiles = e.readouts().target().tiles;
+    let mut none = Timeline::new();
+    render_into(&mut e, &mut none, 48_000, &[512]);
+    let now = e.readouts().target().tiles;
+    assert!((0..TILES).any(|i| (now[i] - prepared_tiles[i]).abs() > 0.01), "the field has moved on");
+    e.handle(&EventKind::NoteOn { origin: Origin::Midi, channel: 0, key: 57, note_id: -1, velocity: 1.0 });
+    let voice = &e.bank().voices[0];
+    assert_eq!(voice.mode, Mode::Colony);
+    assert_eq!(voice.resonators().re, now);
+    assert_eq!(voice.resonators().im, [0.0; TILES]);
+    // A Scan voice holds no resonator state.
+    e.set_param(P::Mode, 0.0);
+    e.handle(&EventKind::NoteOn { origin: Origin::Midi, channel: 0, key: 60, note_id: -1, velocity: 1.0 });
+    assert_eq!(e.bank().voices[1].mode, Mode::Scan);
+    assert_eq!(e.bank().voices[1].resonators().re, [0.0; TILES]);
+}
