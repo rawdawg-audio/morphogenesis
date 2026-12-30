@@ -15,7 +15,7 @@
 use std::fmt::Write as _;
 
 /// Number of parameters.
-pub const PARAM_COUNT: usize = 27;
+pub const PARAM_COUNT: usize = 40;
 
 /// Which readout of the shared field a note plays (TDD §5). Latched at
 /// note-on; sounding notes keep theirs.
@@ -129,6 +129,20 @@ pub enum ParamId {
     Release = 24,
     Velocity = 25,
     OutputDb = 26,
+    // Appended by ADR 0006 (motion).
+    MotionRate = 27,
+    DriftFeed = 28,
+    DriftKill = 29,
+    DriftDiffusion = 30,
+    ScanOrbit = 31,
+    ScanSpin = 32,
+    ScanBreathe = 33,
+    ScanMorph = 34,
+    ProbeCross = 35,
+    SpectrumFocus = 36,
+    SpectrumAngle = 37,
+    SpectrumSpin = 38,
+    DisturbRate = 39,
 }
 
 /// First host-visible parameter ID.
@@ -164,6 +178,19 @@ impl ParamId {
         ParamId::Release,
         ParamId::Velocity,
         ParamId::OutputDb,
+        ParamId::MotionRate,
+        ParamId::DriftFeed,
+        ParamId::DriftKill,
+        ParamId::DriftDiffusion,
+        ParamId::ScanOrbit,
+        ParamId::ScanSpin,
+        ParamId::ScanBreathe,
+        ParamId::ScanMorph,
+        ParamId::ProbeCross,
+        ParamId::SpectrumFocus,
+        ParamId::SpectrumAngle,
+        ParamId::SpectrumSpin,
+        ParamId::DisturbRate,
     ];
 
     /// Index into [`DESCRIPTORS`] and [`ParamValues`].
@@ -172,7 +199,7 @@ impl ParamId {
         self as usize
     }
 
-    /// Host-visible stable numeric ID (100…126).
+    /// Host-visible stable numeric ID (100…139).
     #[inline]
     pub const fn id(self) -> u32 {
         FIRST_ID + self as u32
@@ -248,6 +275,8 @@ pub enum Group {
     Output,
     /// ADSR and velocity.
     Envelope,
+    /// The motion clock and what it moves in the chemistry (ADR 0006).
+    Motion,
 }
 
 /// Unit, used for text formatting and parsing.
@@ -270,6 +299,12 @@ pub enum Unit {
     Seconds,
     Decibels,
     Milliseconds,
+    /// Cycles per second.
+    Hertz,
+    /// Degrees of angle.
+    Degrees,
+    /// Events per second.
+    PerSecond,
 }
 
 /// Everything known about one parameter.
@@ -687,6 +722,174 @@ pub static DESCRIPTORS: [ParamDesc; PARAM_COUNT] = [
         G::Output,
         1,
         "Output level. Each voice also has a fixed 12 dB of headroom, so one note is quieter than a chord. Nothing normalizes a quiet field.",
+    ),    p(
+        P::MotionRate,
+        "motion_rate",
+        "Motion Rate",
+        U::Hertz,
+        (0.005, 2.0, 0.05),
+        Log,
+        S::SmoothedTick,
+        40.0,
+        G::Motion,
+        3,
+        "The base speed of everything that moves by itself: the drifts of the chemistry, the scan path and the spectral angle. Each of them runs at its own fixed fraction of this rate, so together they do not repeat. Counted on processed samples, like the field.",
+    ),
+    p(
+        P::DriftFeed,
+        "drift_feed",
+        "Feed Drift",
+        U::None,
+        (0.0, 1.0, 0.0),
+        Linear,
+        S::SmoothedTick,
+        40.0,
+        G::Motion,
+        3,
+        "Lets Feed swing slowly around its setting, by up to 0.012 either way at 1. 0 leaves it still. A swing that reaches a region where the pattern dies will kill it.",
+    ),
+    p(
+        P::DriftKill,
+        "drift_kill",
+        "Kill Drift",
+        U::None,
+        (0.0, 1.0, 0.0),
+        Linear,
+        S::SmoothedTick,
+        40.0,
+        G::Motion,
+        3,
+        "Lets Kill swing slowly around its setting, by up to 0.005 either way at 1, at its own pace. 0 leaves it still.",
+    ),
+    p(
+        P::DriftDiffusion,
+        "drift_diffusion",
+        "Diffusion Drift",
+        U::None,
+        (0.0, 1.0, 0.0),
+        Linear,
+        S::SmoothedTick,
+        40.0,
+        G::Motion,
+        3,
+        "Lets Diffusion U swing slowly around its setting, by up to 0.08 either way at 1: the structures grow and shrink, which moves the harmonics Spectrum emphasizes. 0 leaves it still.",
+    ),
+    p(
+        P::ScanOrbit,
+        "scan_orbit",
+        "Path Orbit",
+        U::None,
+        (0.0, 1.0, 0.0),
+        Linear,
+        S::SmoothedTick,
+        40.0,
+        G::Scan,
+        3,
+        "Scan only: the centre of the scan path wanders around its setting, up to a quarter of the field at 1, so the waveform keeps changing even on a pattern that stands still.",
+    ),
+    p(
+        P::ScanSpin,
+        "scan_spin",
+        "Path Spin",
+        U::None,
+        (-1.0, 1.0, 0.0),
+        Linear,
+        S::SmoothedTick,
+        40.0,
+        G::Scan,
+        3,
+        "Scan only: turns the Figure Eight and the Trefoil about their centre, one way or the other. A circle is the same whichever way it is turned, so this does nothing to it.",
+    ),
+    p(
+        P::ScanBreathe,
+        "scan_breathe",
+        "Path Breathe",
+        U::None,
+        (0.0, 1.0, 0.0),
+        Linear,
+        S::SmoothedTick,
+        40.0,
+        G::Scan,
+        3,
+        "Scan only: the scan path grows and shrinks around its radius, by up to half at 1. A larger path crosses more structures: the tone brightens and darkens. Never changes the pitch.",
+    ),
+    p(
+        P::ScanMorph,
+        "scan_morph",
+        "Path Morph",
+        U::None,
+        (0.0, 1.0, 0.0),
+        Linear,
+        S::SmoothedTick,
+        40.0,
+        G::Scan,
+        3,
+        "Scan only: bends the scan path towards the next shape (Circle to Figure Eight, Figure Eight to Trefoil, Trefoil to Circle) and back, up to all the way at 1.",
+    ),
+    p(
+        P::ProbeCross,
+        "probe_cross",
+        "Probe Cross",
+        U::None,
+        (0.0, 1.0, 0.0),
+        Linear,
+        S::SmoothedTick,
+        40.0,
+        G::Scan,
+        3,
+        "Scan only: a second probe half the field away bends where the first one reads along its path. The two regions interact in one waveform; the pitch is unchanged. 0 reads one path only.",
+    ),
+    p(
+        P::SpectrumFocus,
+        "spectrum_focus",
+        "Spectral Focus",
+        U::None,
+        (0.0, 1.0, 0.0),
+        Linear,
+        S::SmoothedTick,
+        40.0,
+        G::Spectrum,
+        3,
+        "Spectrum only: at 0 structures of every direction are averaged; towards 1 only those lying across the Spectral Angle are counted, so stripes and lattices sound different from different angles.",
+    ),
+    p(
+        P::SpectrumAngle,
+        "spectrum_angle",
+        "Spectral Angle",
+        U::Degrees,
+        (0.0, 180.0, 0.0),
+        Linear,
+        S::SmoothedTick,
+        40.0,
+        G::Spectrum,
+        1,
+        "Spectrum only: the direction Spectral Focus listens along. With Width, left and right listen up to 45 degrees to either side of it.",
+    ),
+    p(
+        P::SpectrumSpin,
+        "spectrum_spin",
+        "Spectral Spin",
+        U::None,
+        (-1.0, 1.0, 0.0),
+        Linear,
+        S::SmoothedTick,
+        40.0,
+        G::Spectrum,
+        3,
+        "Spectrum only: turns the Spectral Angle by itself, one way or the other, at a fraction of the Motion Rate. Needs Spectral Focus above 0 to be heard.",
+    ),
+    p(
+        P::DisturbRate,
+        "disturb_rate",
+        "Disturbance Rate",
+        U::PerSecond,
+        (0.0, 8.0, 0.0),
+        Linear,
+        S::SmoothedTick,
+        40.0,
+        G::Injection,
+        2,
+        "How often a held note disturbs the field again, each time a little further from its key's place, with the note's velocity and the current Injection and Radius. 0: only the note-on disturbs. Stops when the note is released.",
     ),
 ];
 
@@ -786,6 +989,9 @@ impl ParamDesc {
             Unit::Seconds => "s",
             Unit::Decibels => "dB",
             Unit::Milliseconds => "ms",
+            Unit::Hertz => "Hz",
+            Unit::Degrees => "°",
+            Unit::PerSecond => "/s",
         }
     }
 
@@ -823,6 +1029,15 @@ impl ParamDesc {
                 } else {
                     let _ = write!(s, "{:.2} s", v / 1000.0);
                 }
+            }
+            Unit::Hertz => {
+                let _ = write!(s, "{v:.d$} Hz");
+            }
+            Unit::Degrees => {
+                let _ = write!(s, "{v:.d$}°");
+            }
+            Unit::PerSecond => {
+                let _ = write!(s, "{v:.d$} /s");
             }
         }
         s
@@ -881,6 +1096,9 @@ impl ParamDesc {
             (Unit::Decibels, "db") => value,
             (Unit::Cells, "cells") | (Unit::Cells, "cell") => value,
             (Unit::Rate, "t/s") => value,
+            (Unit::Hertz, "hz") => value,
+            (Unit::Degrees, "°") | (Unit::Degrees, "deg") => value,
+            (Unit::PerSecond, "/s") => value,
             _ => return None,
         };
         self.sanitize_plain(plain)
@@ -1015,6 +1233,20 @@ mod tests {
             (124, "release_ms", 2.0, 20000.0, 1000.0),
             (125, "velocity", 0.0, 1.0, 0.8),
             (126, "output_db", -60.0, 6.0, -6.0),
+            // ADR 0006.
+            (127, "motion_rate", 0.005, 2.0, 0.05),
+            (128, "drift_feed", 0.0, 1.0, 0.0),
+            (129, "drift_kill", 0.0, 1.0, 0.0),
+            (130, "drift_diffusion", 0.0, 1.0, 0.0),
+            (131, "scan_orbit", 0.0, 1.0, 0.0),
+            (132, "scan_spin", -1.0, 1.0, 0.0),
+            (133, "scan_breathe", 0.0, 1.0, 0.0),
+            (134, "scan_morph", 0.0, 1.0, 0.0),
+            (135, "probe_cross", 0.0, 1.0, 0.0),
+            (136, "spectrum_focus", 0.0, 1.0, 0.0),
+            (137, "spectrum_angle", 0.0, 180.0, 0.0),
+            (138, "spectrum_spin", -1.0, 1.0, 0.0),
+            (139, "disturb_rate", 0.0, 8.0, 0.0),
         ];
         for (i, (id, key, min, max, default)) in want.iter().enumerate() {
             let d = &DESCRIPTORS[i];
@@ -1027,7 +1259,7 @@ mod tests {
             assert!(d.is_valid_plain(d.default));
         }
         assert_eq!(ParamId::from_id(99), None);
-        assert_eq!(ParamId::from_id(127), None);
+        assert_eq!(ParamId::from_id(140), None);
         assert_eq!(ParamId::from_key("rate"), None);
         let mut keys: Vec<&str> = DESCRIPTORS.iter().map(|d| d.key).collect();
         keys.sort_unstable();

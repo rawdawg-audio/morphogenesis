@@ -34,6 +34,55 @@ const TICK: usize = 800;
 /// saved sessions hold these documents.
 const DEFAULT_DOCUMENT: &str = r#"{
   "kind": "morphogenesis-state",
+  "version": 2,
+  "params": {
+    "mode": 0,
+    "feed": 0.035,
+    "kill": 0.06,
+    "diffusion_u": 0.16,
+    "diffusion_ratio": 0.5,
+    "evolution": 180.0,
+    "freeze": 0,
+    "seed": 2026,
+    "injection": 0.35,
+    "inject_radius": 4,
+    "field_blend": 0.65,
+    "scan_path": 0,
+    "scan_x": 0.5,
+    "scan_y": 0.5,
+    "scan_radius": 0.32,
+    "width": 0.3,
+    "anchor": 0.2,
+    "spectral_tilt": 0.25,
+    "colony_decay": 0.7,
+    "colony_inharm": 0.35,
+    "colony_excite": 0.65,
+    "attack_ms": 25.0,
+    "decay_ms": 350.0,
+    "sustain": 0.75,
+    "release_ms": 1000.0,
+    "velocity": 0.8,
+    "output_db": -6.0,
+    "motion_rate": 0.05,
+    "drift_feed": 0.0,
+    "drift_kill": 0.0,
+    "drift_diffusion": 0.0,
+    "scan_orbit": 0.0,
+    "scan_spin": 0.0,
+    "scan_breathe": 0.0,
+    "scan_morph": 0.0,
+    "probe_cross": 0.0,
+    "spectrum_focus": 0.0,
+    "spectrum_angle": 0.0,
+    "spectrum_spin": 0.0,
+    "disturb_rate": 0.0
+  }
+}
+"#;
+
+/// The default state as version 1 wrote it (27 parameters). Still read (ADR 0006).
+const V1_DOCUMENT: &str = r#"{
+  "kind": "morphogenesis-state",
   "version": 1,
   "params": {
     "mode": 0,
@@ -93,7 +142,7 @@ fn text_of(d: &ParamDesc, v: f64) -> String {
 }
 
 fn doc_with(params: &str) -> Vec<u8> {
-    format!(r#"{{"kind":"{STATE_KIND}","version":1,"params":{params}}}"#).into_bytes()
+    format!(r#"{{"kind":"{STATE_KIND}","version":2,"params":{params}}}"#).into_bytes()
 }
 
 fn default_params_json() -> String {
@@ -140,7 +189,7 @@ fn default_document_bytes_and_the_schema_are_pinned() {
     assert_eq!(String::from_utf8(PluginState::default().to_bytes()).unwrap(), DEFAULT_DOCUMENT);
     assert_eq!(
         (STATE_KIND, PRESET_KIND, STATE_VERSION, PRESET_EXTENSION),
-        ("morphogenesis-state", "morphogenesis-preset", 1, "morphogenesispreset")
+        ("morphogenesis-state", "morphogenesis-preset", 2, "morphogenesispreset")
     );
     assert_eq!((MAX_STATE_BYTES, MAX_NAME_BYTES, MAX_DESCRIPTION_BYTES), (65_536, 128, 512));
     // The identities of every parameter, in order: ID, key, whole-number or not (TDD §7).
@@ -175,9 +224,22 @@ fn default_document_bytes_and_the_schema_are_pinned() {
             (124, "release_ms", false),
             (125, "velocity", false),
             (126, "output_db", false),
+            (127, "motion_rate", false),
+            (128, "drift_feed", false),
+            (129, "drift_kill", false),
+            (130, "drift_diffusion", false),
+            (131, "scan_orbit", false),
+            (132, "scan_spin", false),
+            (133, "scan_breathe", false),
+            (134, "scan_morph", false),
+            (135, "probe_cross", false),
+            (136, "spectrum_focus", false),
+            (137, "spectrum_angle", false),
+            (138, "spectrum_spin", false),
+            (139, "disturb_rate", false),
         ]
     );
-    assert_eq!(PARAM_COUNT, 27);
+    assert_eq!(PARAM_COUNT, 40);
     // The keys appear in the document in schema order, once each, and nothing else does.
     let mut from = 0;
     for d in DESCRIPTORS.iter() {
@@ -187,9 +249,10 @@ fn default_document_bytes_and_the_schema_are_pinned() {
     assert_eq!(
         DEFAULT_DOCUMENT.matches('"').count(),
         2 * (3 + PARAM_COUNT) + 2,
-        "three top-level keys, 27 parameter keys, one string value"
+        "three top-level keys, 40 parameter keys, one string value"
     );
     // The document of the TDD (§9), written the way a person would: whole numbers for whole values.
+    // It is a version 1 document: the thirteen parameters of ADR 0006 take their defaults.
     let tdd = br#"{
       "kind": "morphogenesis-state",
       "version": 1,
@@ -277,7 +340,7 @@ fn every_parameter_round_trips_bit_exactly_at_extreme_and_awkward_values() {
     let mut keys: Vec<String> = DESCRIPTORS.iter().rev().map(|d| format!("\"{}\":{}", d.key, text_of(d, d.default))).collect();
     let seed = keys.iter().position(|k| k.starts_with("\"seed\"")).unwrap();
     keys[seed] = "\"seed\":2026.0".into();
-    let reordered = format!(r#"{{"params":{{{}}},"version":1,"kind":"{STATE_KIND}"}}"#, keys.join(","));
+    let reordered = format!(r#"{{"params":{{{}}},"version":2,"kind":"{STATE_KIND}"}}"#, keys.join(","));
     assert_eq!(PluginState::from_bytes(reordered.as_bytes()).unwrap(), PluginState::default());
     // A magnitude below 1e-30 is zero when it enters the instrument, here as everywhere.
     let tiny = String::from_utf8(doc_with(&default_params_json().replace("\"injection\":0.35", "\"injection\":1e-31"))).unwrap();
@@ -296,17 +359,19 @@ fn rejects_wrong_kind_and_version() {
         (text.replace("\"kind\": \"morphogenesis-state\"", "\"kind\": 7"), StateError::WrongKind),
         (text.replace("\"kind\": \"morphogenesis-state\"", "\"kind\": null"), StateError::WrongKind),
         (text.replace("  \"kind\": \"morphogenesis-state\",\n", ""), StateError::WrongKind),
-        (text.replace("\"version\": 1", "\"version\": 2"), StateError::UnsupportedVersion),
-        (text.replace("\"version\": 1", "\"version\": 0"), StateError::UnsupportedVersion),
-        (text.replace("\"version\": 1", "\"version\": -1"), StateError::UnsupportedVersion),
-        (text.replace("\"version\": 1", "\"version\": \"1\""), StateError::UnsupportedVersion),
-        (text.replace("\"version\": 1", "\"version\": 1.0"), StateError::UnsupportedVersion),
-        (text.replace("\"version\": 1", "\"version\": 1e0"), StateError::UnsupportedVersion),
-        (text.replace("\"version\": 1", "\"version\": 1.5"), StateError::UnsupportedVersion),
-        (text.replace("\"version\": 1", "\"version\": true"), StateError::UnsupportedVersion),
-        (text.replace("\"version\": 1", "\"version\": [1]"), StateError::UnsupportedVersion),
-        (text.replace("\"version\": 1", "\"version\": 18446744073709551617"), StateError::UnsupportedVersion),
-        (text.replace("  \"version\": 1,\n", ""), StateError::UnsupportedVersion),
+        (text.replace("\"version\": 2", "\"version\": 3"), StateError::UnsupportedVersion),
+        // A version 1 document has the first 27 keys only.
+        (text.replace("\"version\": 2", "\"version\": 1"), StateError::UnknownKey("params.motion_rate".into())),
+        (text.replace("\"version\": 2", "\"version\": 0"), StateError::UnsupportedVersion),
+        (text.replace("\"version\": 2", "\"version\": -1"), StateError::UnsupportedVersion),
+        (text.replace("\"version\": 2", "\"version\": \"1\""), StateError::UnsupportedVersion),
+        (text.replace("\"version\": 2", "\"version\": 1.0"), StateError::UnsupportedVersion),
+        (text.replace("\"version\": 2", "\"version\": 1e0"), StateError::UnsupportedVersion),
+        (text.replace("\"version\": 2", "\"version\": 1.5"), StateError::UnsupportedVersion),
+        (text.replace("\"version\": 2", "\"version\": true"), StateError::UnsupportedVersion),
+        (text.replace("\"version\": 2", "\"version\": [1]"), StateError::UnsupportedVersion),
+        (text.replace("\"version\": 2", "\"version\": 18446744073709551617"), StateError::UnsupportedVersion),
+        (text.replace("  \"version\": 2,\n", ""), StateError::UnsupportedVersion),
     ];
     for (t, want) in cases {
         assert_ne!(t, text, "the case changes the document");
@@ -338,9 +403,9 @@ fn rejects_malformed_truncated_duplicate_and_trailing_content() {
         doc_with(&all.replace(feed, "\"feed\":0.03,\"feed\":0.04")),
         doc_with(&all.replace(feed, "\"feed\":0.035,\"feed\":0.035")),
         doc_with(&format!("{},\"mode\":0}}", &all[..all.len() - 1])),
-        format!(r#"{{"kind":"{STATE_KIND}","kind":"{STATE_KIND}","version":1,"params":{all}}}"#).into_bytes(),
-        format!(r#"{{"kind":"{STATE_KIND}","version":1,"version":1,"params":{all}}}"#).into_bytes(),
-        format!(r#"{{"kind":"{STATE_KIND}","version":1,"params":{all},"params":{all}}}"#).into_bytes(),
+        format!(r#"{{"kind":"{STATE_KIND}","kind":"{STATE_KIND}","version":2,"params":{all}}}"#).into_bytes(),
+        format!(r#"{{"kind":"{STATE_KIND}","version":2,"version":2,"params":{all}}}"#).into_bytes(),
+        format!(r#"{{"kind":"{STATE_KIND}","version":2,"params":{all},"params":{all}}}"#).into_bytes(),
         // Numbers that are not finite numbers.
         doc_with(&all.replace(feed, "\"feed\":1e999")),
         doc_with(&all.replace(feed, "\"feed\":-1e999")),
@@ -392,10 +457,10 @@ fn rejects_missing_unknown_out_of_range_and_fractional_values_without_clamping()
         assert_eq!(witness.refuses(&doc), StateError::UnknownKey(format!("params.{extra}")));
     }
     for extra in ["ui", "field", "voices", "name", "description", "Kind"] {
-        let top = format!(r#"{{"kind":"{STATE_KIND}","version":1,"params":{all},"{extra}":{{}}}}"#);
+        let top = format!(r#"{{"kind":"{STATE_KIND}","version":2,"params":{all},"{extra}":{{}}}}"#);
         assert_eq!(witness.refuses(top.as_bytes()), StateError::UnknownKey(extra.into()));
     }
-    let no_params = format!(r#"{{"kind":"{STATE_KIND}","version":1}}"#);
+    let no_params = format!(r#"{{"kind":"{STATE_KIND}","version":2}}"#);
     assert_eq!(witness.refuses(no_params.as_bytes()), StateError::MissingKey("params".into()));
     for d in DESCRIPTORS.iter() {
         let key = format!("\"{}\":{}", d.key, text_of(d, d.default));
@@ -474,7 +539,7 @@ fn presets_carry_a_name_and_an_optional_description_and_are_not_states() {
     let text = String::from_utf8(bare.to_bytes()).unwrap();
     assert!(
         !text.contains("description")
-            && text.starts_with("{\n  \"kind\": \"morphogenesis-preset\",\n  \"version\": 1,\n  \"name\": \"A\",\n")
+            && text.starts_with("{\n  \"kind\": \"morphogenesis-preset\",\n  \"version\": 2,\n  \"name\": \"A\",\n")
     );
     assert_eq!(Preset::from_bytes(text.as_bytes()).unwrap(), bare);
     // The parameters of a preset are the parameters of a state, byte for byte.
@@ -538,11 +603,11 @@ fn presets_carry_a_name_and_an_optional_description_and_are_not_states() {
         StateError::BadValue("params.seed".into())
     );
     assert_eq!(
-        Preset::from_bytes(text.replace("\"version\": 1", "\"version\": 1.0").as_bytes()).unwrap_err(),
+        Preset::from_bytes(text.replace("\"version\": 2", "\"version\": 1.0").as_bytes()).unwrap_err(),
         StateError::UnsupportedVersion
     );
     // No paths, no code: a preset is these keys and nothing else.
-    assert_eq!(text.matches('"').count(), 2 * (4 + PARAM_COUNT) + 2 * 2, "four top-level keys, 27 parameter keys, two string values");
+    assert_eq!(text.matches('"').count(), 2 * (4 + PARAM_COUNT) + 2 * 2, "four top-level keys, 40 parameter keys, two string values");
     // Every factory patch is a valid preset document that survives a round trip exactly.
     for f in FACTORY.iter() {
         assert!(f.values().is_valid(), "{}", f.name);
@@ -559,7 +624,7 @@ fn presets_carry_a_name_and_an_optional_description_and_are_not_states() {
 
 #[test]
 fn a_state_holds_the_patch_and_nothing_of_the_transient_world() {
-    let v = sample().params.with(P::Freeze, 0.0).with(P::Mode, 2.0);
+    let v = sample().params.with(P::Freeze, 0.0).with(P::Mode, 2.0).with(P::DisturbRate, 0.0);
     let at_rest = PluginState::new(v).to_bytes();
     let mut e = engine(FS, &v);
     assert_eq!(PluginState::new(*e.values()).to_bytes(), at_rest);
@@ -574,7 +639,7 @@ fn a_state_holds_the_patch_and_nothing_of_the_transient_world() {
     assert!(field_bits(&e) != before && e.active_voices() == 2 && log.last.injections == 2 && played.peak() > 0.001);
     let saved = PluginState::new(*e.values()).to_bytes();
     assert_eq!(saved, at_rest, "playing does not change what is saved: no field, voices, bends or pedals");
-    assert!(saved.len() < 1024, "27 numbers, not 8192 cells: {} bytes", saved.len());
+    assert!(saved.len() < 2048, "40 numbers, not 8192 cells: {} bytes", saved.len());
     let text = String::from_utf8(saved.clone()).unwrap();
     assert_eq!(text.matches('"').count(), 2 * (3 + PARAM_COUNT) + 2);
     assert_eq!(text.matches(':').count(), 3 + PARAM_COUNT, "one value per key and no nested data");
@@ -1099,4 +1164,40 @@ fn instances_share_nothing() {
     let mut twin = engine(FS, &patches[0]);
     play(&mut twin, &note, 512);
     assert!(run(&mut b, 4000).bit_equal(&run(&mut twin, 4000)) && same_field(&b, &twin));
+}
+
+/// Version 1 (27 parameters) is still read, strictly: exactly its keys, and
+/// the parameters it did not have at their defaults, which is the sound it
+/// had (ADR 0006). It is never written.
+#[test]
+fn version_1_documents_load_with_the_motion_parameters_at_their_defaults() {
+    let state = PluginState::from_bytes(V1_DOCUMENT.as_bytes()).expect("a version 1 state loads");
+    assert_eq!(state, PluginState::default());
+    assert_eq!(state.to_bytes(), DEFAULT_DOCUMENT.as_bytes(), "and is written as version 2");
+    // Awkward values in the 27 survive bit for bit; the other thirteen are defaults.
+    let awkward = sample().params;
+    let mut text = String::from_utf8(PluginState::new(awkward).to_bytes()).unwrap().replace("\"version\": 2", "\"version\": 1");
+    let cut = text.find(",\n    \"motion_rate\"").unwrap();
+    text.replace_range(cut..text.rfind("\n  }").unwrap(), "");
+    let back = PluginState::from_bytes(text.as_bytes()).expect("a cut-down version 1 document");
+    for d in DESCRIPTORS.iter() {
+        let want = if d.id.index() < 27 { awkward.get(d.id) } else { d.default };
+        assert_eq!(back.params.get(d.id).to_bits(), want.to_bits(), "{}", d.key);
+    }
+    let mut witness = Witness::new();
+    // A version 1 document with a key it never had, or without one it had, is refused whole.
+    let extra = V1_DOCUMENT.replace("\"output_db\": -6.0", "\"output_db\": -6.0,\n    \"scan_orbit\": 0.5");
+    assert_eq!(witness.refuses(extra.as_bytes()), StateError::UnknownKey("params.scan_orbit".into()));
+    let short = V1_DOCUMENT.replace("    \"velocity\": 0.8,\n", "");
+    assert_eq!(witness.refuses(short.as_bytes()), StateError::MissingKey("params.velocity".into()));
+    // A version 2 document must have all forty.
+    let missing = DEFAULT_DOCUMENT.replace("    \"probe_cross\": 0.0,\n", "");
+    assert_eq!(witness.refuses(missing.as_bytes()), StateError::MissingKey("params.probe_cross".into()));
+    // The same for presets.
+    let preset = Preset { name: "Old".into(), description: String::new(), params: ParamValues::default() };
+    let v2 = String::from_utf8(preset.to_bytes()).unwrap();
+    let cut = v2.find(",\n    \"motion_rate\"").unwrap();
+    let mut v1 = v2.replace("\"version\": 2", "\"version\": 1");
+    v1.replace_range(cut..v1.rfind("\n  }").unwrap(), "");
+    assert_eq!(Preset::from_bytes(v1.as_bytes()).expect("a version 1 preset loads"), preset);
 }

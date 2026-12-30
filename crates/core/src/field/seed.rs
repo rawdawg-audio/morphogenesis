@@ -71,6 +71,15 @@ pub fn shell_phase(seed: u16, n: usize) -> f64 {
     unit(splitmix64(seed as u64 ^ PHASE_DOMAIN, n as u64))
 }
 
+/// Domain of the motion phases (ASCII "MOTIONMO"), apart from the patches and the shell phases.
+pub const MOTION_DOMAIN: u64 = 0x4D4F_5449_4F4E_4D4F;
+
+/// The starting phase of motion clock `j` for `seed`, in turns `[0, 1)` (ADR 0006).
+#[inline]
+pub fn motion_phase(seed: u16, j: usize) -> f64 {
+    unit(splitmix64(seed as u64 ^ MOTION_DOMAIN, j as u64))
+}
+
 /// Writes the initial field of `seed`: `u = 1 − ½w`, `v = ½w` with
 /// `w = max` over the patches of `½(1 + cos(π·d/r))` for `d < r` (periodic
 /// shortest distance). Total mass is `N²`. Bounded: six neighbourhoods of

@@ -371,7 +371,7 @@ const TYPES: (&std::ffi::CStr, &std::ffi::CStr) = (c"HWND", c"X11EmbedWindowID")
 const INITIAL: (i32, i32) = (mor_editor::INITIAL_SIZE.0 as i32, mor_editor::INITIAL_SIZE.1 as i32);
 const MINIMUM: (i32, i32) = (mor_editor::MIN_SIZE.0 as i32, mor_editor::MIN_SIZE.1 as i32);
 const MAXIMUM: (i32, i32) = (mor_editor::MAX_SIZE.0 as i32, mor_editor::MAX_SIZE.1 as i32);
-const BIGGER: (u16, u16) = (1200, 800);
+const BIGGER: (u16, u16) = (1200, 900);
 
 /// The host handler's calls, without the run-loop bookkeeping.
 fn handler_calls(log: &Arc<Mutex<Vec<String>>>) -> Vec<String> {

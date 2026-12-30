@@ -6,8 +6,8 @@
 //! ```json
 //! {
 //!   "kind": "morphogenesis-state",
-//!   "version": 1,
-//!   "params": { "mode": 0, "feed": 0.035, "kill": 0.06, … all 27 keys, plain units … }
+//!   "version": 2,
+//!   "params": { "mode": 0, "feed": 0.035, "kill": 0.06, … all 40 keys, plain units … }
 //! }
 //! ```
 //!
@@ -20,14 +20,19 @@
 //!
 //! Adapted from Attractor's `state.rs` (ADR 0001, provenance).
 //!
-//! Version 1 is strict. A document is accepted only if it is at most 64 KiB
-//! of valid JSON with exactly the expected keys (no unknown, missing or
-//! duplicate key at any level), the right `kind` and `version`, and all
-//! twenty-seven parameters present as finite numbers inside their ranges, whole
-//! where the parameter is discrete. Nothing is clamped, rounded or
-//! defaulted. Loading is transactional: the whole document is validated
-//! into a new value before anything is applied, so a rejected document
-//! changes nothing.
+//! Every version is strict. A document is accepted only if it is at most
+//! 64 KiB of valid JSON with exactly the expected keys (no unknown, missing
+//! or duplicate key at any level), the right `kind`, a known `version`, and
+//! all of that version's parameters present as finite numbers inside their
+//! ranges, whole where the parameter is discrete. Nothing is clamped or
+//! rounded. Loading is transactional: the whole document is validated into
+//! a new value before anything is applied, so a rejected document changes
+//! nothing.
+//!
+//! **Version 2** (ADR 0006) holds the forty parameters and is what is
+//! written. **Version 1** held the first twenty-seven and is still read:
+//! exactly those keys, the thirteen motion parameters at their defaults,
+//! which is the sound a version 1 patch had.
 
 use crate::params::{ParamId, ParamValues, DESCRIPTORS, PARAM_COUNT};
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
@@ -38,8 +43,10 @@ use std::fmt::Write as _;
 pub const STATE_KIND: &str = "morphogenesis-state";
 /// `kind` of a preset document.
 pub const PRESET_KIND: &str = "morphogenesis-preset";
-/// Current and only schema version.
-pub const STATE_VERSION: u64 = 1;
+/// The schema version that is written.
+pub const STATE_VERSION: u64 = 2;
+/// Parameters of a version 1 document: the first twenty-seven of the schema.
+pub const V1_PARAMS: usize = 27;
 /// Largest accepted document in bytes (64 KiB).
 pub const MAX_STATE_BYTES: usize = 64 * 1024;
 /// Preset file extension, without the dot.
@@ -75,9 +82,9 @@ impl fmt::Display for StateError {
             StateError::TooLarge(n) => write!(f, "document is {n} bytes; the limit is {MAX_STATE_BYTES}"),
             StateError::Malformed(e) => write!(f, "not a valid document: {e}"),
             StateError::WrongKind => write!(f, "not a Morphogenesis document of the expected kind"),
-            StateError::UnsupportedVersion => write!(f, "unsupported document version (this build reads version {STATE_VERSION})"),
+            StateError::UnsupportedVersion => write!(f, "unsupported document version (this build reads versions 1 and {STATE_VERSION})"),
             StateError::MissingKey(k) => write!(f, "`{k}` is missing"),
-            StateError::UnknownKey(k) => write!(f, "`{k}` is not part of version {STATE_VERSION}"),
+            StateError::UnknownKey(k) => write!(f, "`{k}` is not part of this document version"),
             StateError::BadValue(k) => write!(f, "`{k}` has the wrong type or is out of range"),
         }
     }
@@ -184,17 +191,19 @@ fn parse(bytes: &[u8]) -> Result<J, StateError> {
 }
 
 /// Checks `kind` and `version`, then that the document has exactly the
-/// `required` keys plus, at most, the `optional` ones.
-fn check_envelope(doc: &J, kind: &str, required: &[&str], optional: &[&str]) -> Result<(), StateError> {
+/// `required` keys plus, at most, the `optional` ones. Returns the number
+/// of parameters the document's version holds.
+fn check_envelope(doc: &J, kind: &str, required: &[&str], optional: &[&str]) -> Result<usize, StateError> {
     match doc.get("kind") {
         Some(J::Str(k)) if k == kind => {}
         _ => return Err(StateError::WrongKind),
     }
-    match doc.get("version") {
+    let count = match doc.get("version") {
         // An integer token only: `1.0` or `1e0` is not a version.
-        Some(J::Int(v)) if *v == STATE_VERSION as f64 => {}
+        Some(J::Int(v)) if *v == STATE_VERSION as f64 => PARAM_COUNT,
+        Some(J::Int(v)) if *v == 1.0 => V1_PARAMS,
         _ => return Err(StateError::UnsupportedVersion),
-    }
+    };
     let J::Obj(entries) = doc else { return Err(StateError::Malformed("not an object".into())) };
     for (key, _) in entries {
         if !required.contains(&key.as_str()) && !optional.contains(&key.as_str()) {
@@ -206,18 +215,20 @@ fn check_envelope(doc: &J, kind: &str, required: &[&str], optional: &[&str]) -> 
             return Err(StateError::MissingKey((*key).to_owned()));
         }
     }
-    Ok(())
+    Ok(count)
 }
 
-/// Reads the `params` object: exactly the twenty-seven keys, each a finite
-/// number inside its range, whole where the parameter is discrete.
-fn params_from(doc: &J) -> Result<ParamValues, StateError> {
+/// Reads the `params` object: exactly the first `count` keys of the schema
+/// (all of them for the current version), each a finite number inside its
+/// range, whole where the parameter is discrete. Parameters a version 1
+/// document does not have take their defaults.
+fn params_from(doc: &J, count: usize) -> Result<ParamValues, StateError> {
     let J::Obj(entries) = doc.get("params").ok_or_else(|| StateError::MissingKey("params".into()))? else {
         return Err(StateError::BadValue("params".into()));
     };
     let mut values = [f64::NAN; PARAM_COUNT];
     for (key, value) in entries {
-        let id = ParamId::from_key(key).ok_or_else(|| StateError::UnknownKey(format!("params.{key}")))?;
+        let id = ParamId::from_key(key).filter(|id| id.index() < count).ok_or_else(|| StateError::UnknownKey(format!("params.{key}")))?;
         match value {
             J::Num(n) | J::Int(n) if id.desc().is_valid_plain(*n) => values[id.index()] = crate::params::flush_tiny(*n),
             _ => return Err(StateError::BadValue(format!("params.{key}"))),
@@ -225,7 +236,11 @@ fn params_from(doc: &J) -> Result<ParamValues, StateError> {
     }
     for d in DESCRIPTORS.iter() {
         if values[d.id.index()].is_nan() {
-            return Err(StateError::MissingKey(format!("params.{}", d.key)));
+            if d.id.index() >= count {
+                values[d.id.index()] = d.default;
+            } else {
+                return Err(StateError::MissingKey(format!("params.{}", d.key)));
+            }
         }
     }
     Ok(ParamValues(values))
@@ -287,8 +302,8 @@ impl PluginState {
     /// returned, so the caller's patch stays as it was.
     pub fn from_bytes(bytes: &[u8]) -> Result<PluginState, StateError> {
         let doc = parse(bytes)?;
-        check_envelope(&doc, STATE_KIND, &["kind", "version", "params"], &[])?;
-        Ok(PluginState { params: params_from(&doc)? })
+        let count = check_envelope(&doc, STATE_KIND, &["kind", "version", "params"], &[])?;
+        Ok(PluginState { params: params_from(&doc, count)? })
     }
 }
 
@@ -339,7 +354,7 @@ impl Preset {
     /// Parses and validates a preset document (transactional).
     pub fn from_bytes(bytes: &[u8]) -> Result<Preset, StateError> {
         let doc = parse(bytes)?;
-        check_envelope(&doc, PRESET_KIND, &["kind", "version", "name", "params"], &["description"])?;
+        let count = check_envelope(&doc, PRESET_KIND, &["kind", "version", "name", "params"], &["description"])?;
         let name = match doc.get("name") {
             Some(J::Str(s)) => s.clone(),
             _ => return Err(StateError::BadValue("name".into())),
@@ -351,6 +366,6 @@ impl Preset {
             Some(_) => return Err(StateError::BadValue("description".into())),
         };
         validate_description(&description)?;
-        Ok(Preset { name, description, params: params_from(&doc)? })
+        Ok(Preset { name, description, params: params_from(&doc, count)? })
     }
 }

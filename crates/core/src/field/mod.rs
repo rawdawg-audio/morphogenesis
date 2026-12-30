@@ -167,6 +167,12 @@ impl Field {
         self.pending.add(key, velocity, amount, radius, tick);
     }
 
+    /// A pulse of a held note (ADR 0006): the same dose at cell coordinates `(cx, cy)`.
+    #[inline]
+    pub fn inject_at(&mut self, cx: f64, cy: f64, velocity: f64, amount: f64, radius: u32, tick: u32) {
+        self.pending.add_at(cx, cy, velocity, amount, radius, tick);
+    }
+
     /// Forgets the pending injection.
     #[inline]
     pub fn discard_pending(&mut self) {

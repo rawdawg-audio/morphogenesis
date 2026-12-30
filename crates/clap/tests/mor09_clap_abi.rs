@@ -111,6 +111,7 @@ fn module_name(group: Group) -> &'static str {
         Group::Colony => "Colony",
         Group::Output => "Output",
         Group::Envelope => "Envelope",
+        Group::Motion => "Motion",
     }
 }
 
@@ -189,7 +190,7 @@ fn ports_latency_and_parameters_match_the_schema() {
 
     let params = handle.get_extension::<PluginParams>().expect("params extension");
     assert_eq!(params.count(&mut handle) as usize, PARAM_COUNT);
-    assert_eq!(PARAM_COUNT, 27);
+    assert_eq!(PARAM_COUNT, 40);
     for (i, d) in DESCRIPTORS.iter().enumerate() {
         let mut buf = ParamInfoBuffer::new();
         let info = params.get_info(&mut handle, i as u32, &mut buf).expect("param info");
@@ -261,7 +262,7 @@ fn ports_latency_and_parameters_match_the_schema() {
     assert_eq!(params.get_value(&mut handle, ClapId::new(999)), None);
     assert_eq!(params.get_value(&mut handle, ClapId::new(1)), None);
     assert_eq!(params.get_value(&mut handle, ClapId::new(99)), None);
-    assert_eq!(params.get_value(&mut handle, ClapId::new(127)), None);
+    assert_eq!(params.get_value(&mut handle, ClapId::new(140)), None);
 
     // Activated, the latency is the same, at another rate too.
     let proc_ = start_at(&mut inst, 96_000.0, 256);
@@ -733,11 +734,11 @@ fn state_is_the_core_document_round_trips_and_rejects_bad_input_untouched() {
     // A fresh instance saves exactly the core's default document.
     assert_eq!(save_state(&mut a), MorState::default().to_bytes(), "CLAP state bytes are the core state document");
     let text = String::from_utf8(save_state(&mut a)).unwrap();
-    assert!(text.contains("\"kind\": \"morphogenesis-state\"") && text.contains("\"version\": 1"), "{text}");
+    assert!(text.contains("\"kind\": \"morphogenesis-state\"") && text.contains("\"version\": 2"), "{text}");
     for d in DESCRIPTORS.iter() {
         assert!(text.contains(&format!("\"{}\": ", d.key)), "the document names {}", d.key);
     }
-    // A recipe, not a snapshot: the document is the 27 parameters and nothing of the field.
+    // A recipe, not a snapshot: the document is the 40 parameters and nothing of the field.
     assert!(text.len() < 1_024, "{} bytes", text.len());
     // Every factory preset and a few extreme patches survive a round trip through the ABI bit for bit.
     for (i, patch) in patches().iter().enumerate() {
@@ -771,8 +772,8 @@ fn state_is_the_core_document_round_trips_and_rejects_bad_input_untouched() {
         good[..good.len() / 2].to_vec(),
         oversized,
         vec![0xFF, 0xFE, b'{', b'}'],
-        changed("\"version\": 1", "\"version\": 2"),
-        changed("\"version\": 1", "\"version\": 1.0"),
+        changed("\"version\": 2", "\"version\": 3"),
+        changed("\"version\": 2", "\"version\": 2.0"),
         changed("morphogenesis-state", "morphogenesis-preset"),
         changed("morphogenesis-state", "attractor-state"),
         changed("\"evolution\"", "\"evolutionn\""),

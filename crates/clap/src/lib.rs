@@ -1165,6 +1165,7 @@ fn module_of(group: Group) -> &'static [u8] {
         Group::Colony => b"Colony",
         Group::Output => b"Output",
         Group::Envelope => b"Envelope",
+        Group::Motion => b"Motion",
     }
 }
 

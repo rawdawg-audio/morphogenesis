@@ -25,7 +25,7 @@ pub use ui::EditorUi;
 pub use window::{EditorWindow, HostHooks, ParentWindow};
 
 /// Initial logical size of the editor (TDD §10).
-pub const INITIAL_SIZE: (u32, u32) = (1100, 700);
+pub const INITIAL_SIZE: (u32, u32) = (1100, 840);
 /// Smallest logical size the layout is designed for.
 pub const MIN_SIZE: (u32, u32) = (780, 520);
 /// Largest logical size offered to hosts.

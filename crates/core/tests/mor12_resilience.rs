@@ -116,14 +116,14 @@ fn soak(fs: f64, seconds: f64, seed: u64) -> Tally {
         last_phase = phase;
         events.clear();
         let n = match phase {
-            1 => 128,
+            1 => 96,
             2 => 1024,
             _ => sizes[rng.below(sizes.len() as u64) as usize],
         };
         match phase {
             1 => {
                 // The worst rate there is: one event per parameter per sample, end to end of
-                // each range (now and then anywhere inside it), 3456 events in 128 frames.
+                // each range (now and then anywhere inside it), 3840 events in 96 frames.
                 // Two new notes per call on top of that: the voices never stop being stolen.
                 let anywhere = tally.calls % 3 == 0;
                 for at in 0..n as u32 {
@@ -282,6 +282,10 @@ fn random_patches_events_and_block_sizes_at_every_rate_never_break_an_invariant(
         let mut events = EventBuffer::new();
         events.push(0, EventKind::NoteChoke { addr: NoteAddr::ALL });
         events.push(0, param(P::Freeze, 1.0));
+        // A moving readout is not at rest either (ADR 0006): the path and the spectral angle stand still.
+        for id in [P::ScanOrbit, P::ScanSpin, P::ScanBreathe, P::ScanMorph, P::SpectrumSpin] {
+            events.push(0, param(id, 0.0));
+        }
         for c in 0..16 {
             events.push(0, EventKind::PitchBend { channel: c, value: 0.0 });
         }

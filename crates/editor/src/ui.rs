@@ -58,12 +58,25 @@ pub const RECIPE_NOTE: &str = "A preset is the recipe (the patch), not the grown
 /// The chemistry and its clock, in display order.
 pub const FIELD: [ParamId; 7] =
     [ParamId::Feed, ParamId::Kill, ParamId::DiffusionU, ParamId::DiffusionRatio, ParamId::Evolution, ParamId::Freeze, ParamId::Seed];
-/// What a note-on does to the field.
-pub const INJECTION: [ParamId; 2] = [ParamId::Injection, ParamId::InjectRadius];
+/// The motion clock and the drifts of the chemistry (ADR 0006).
+pub const MOTION: [ParamId; 4] = [ParamId::MotionRate, ParamId::DriftFeed, ParamId::DriftKill, ParamId::DriftDiffusion];
+/// What a note does to the field: at its start, and again while it is held.
+pub const INJECTION: [ParamId; 3] = [ParamId::Injection, ParamId::InjectRadius, ParamId::DisturbRate];
 /// The Scan panel.
-pub const SCAN: [ParamId; 5] = [ParamId::ScanPath, ParamId::ScanX, ParamId::ScanY, ParamId::ScanRadius, ParamId::FieldBlend];
+pub const SCAN: [ParamId; 10] = [
+    ParamId::ScanPath,
+    ParamId::ScanX,
+    ParamId::ScanY,
+    ParamId::ScanRadius,
+    ParamId::FieldBlend,
+    ParamId::ScanOrbit,
+    ParamId::ScanSpin,
+    ParamId::ScanBreathe,
+    ParamId::ScanMorph,
+    ParamId::ProbeCross,
+];
 /// The Spectrum panel.
-pub const SPECTRUM: [ParamId; 1] = [ParamId::SpectralTilt];
+pub const SPECTRUM: [ParamId; 4] = [ParamId::SpectralTilt, ParamId::SpectrumFocus, ParamId::SpectrumAngle, ParamId::SpectrumSpin];
 /// The Colony panel.
 pub const COLONY: [ParamId; 3] = [ParamId::ColonyDecay, ParamId::ColonyInharm, ParamId::ColonyExcite];
 /// Stereo and pitch reference.
@@ -75,6 +88,7 @@ pub const STRIP: [ParamId; 6] = [ParamId::Attack, ParamId::Decay, ParamId::Susta
 pub fn sliders() -> Vec<ParamId> {
     FIELD
         .iter()
+        .chain(MOTION.iter())
         .chain(INJECTION.iter())
         .chain(SCAN.iter())
         .chain(SPECTRUM.iter())
@@ -618,15 +632,19 @@ impl EditorUi {
                     let column = ((width - side - SCALE_W - 28.0) * 0.5).clamp(MIN_COLUMN, 460.0).floor();
                     let metrics = metrics_for(column);
                     ui.horizontal_top(|ui| {
-                        ui.vertical(|ui| self.field_panel(ui, port, side));
+                        // The field and, under it, what the selected engine reads from it.
+                        ui.vertical(|ui| {
+                            ui.set_width(side + SCALE_W + 8.0);
+                            self.field_panel(ui, port, side);
+                            let picture = (main - side - 96.0).clamp(96.0, 300.0);
+                            self.readout_panel(ui, port, side + SCALE_W, picture);
+                        });
                         ui.vertical(|ui| {
                             ui.set_width(column);
                             self.shared_panel(ui, port, metrics);
                         });
                         ui.vertical(|ui| {
                             ui.set_width(column);
-                            let picture = (main - 356.0).clamp(96.0, 300.0);
-                            self.readout_panel(ui, port, column, picture);
                             self.engine_panels(ui, port, metrics, Mode::ALL.as_slice());
                         });
                     });
@@ -922,8 +940,13 @@ impl EditorUi {
                 });
             }
         }
-        title(ui, "Note injection", theme::ACCENT)
-            .on_hover_text("Every note-on converts some reactant to product around the key's place in the field. The disturbance stays after the note ends.");
+        title(ui, "Motion", theme::ACCENT).on_hover_text(
+            "What moves by itself, counted on the audio clock like the field: the drifts of the chemistry here, the scan path and the spectral angle in their engines. Each runs at its own fixed fraction of the Motion Rate, so together they do not repeat. Deterministic: the same seed and notes give the same performance.",
+        );
+        self.rows(ui, port, &MOTION, metrics);
+        title(ui, "Note injection", theme::ACCENT).on_hover_text(
+            "Every note-on converts some reactant to product around the key's place in the field; with a Disturbance Rate a held note does it again and again, each time a little further out. The disturbance stays after the note ends.",
+        );
         self.rows(ui, port, &INJECTION, metrics);
         title(ui, "Stereo and pitch", theme::ACCENT);
         self.rows(ui, port, &SPACE, metrics);
@@ -1403,16 +1426,17 @@ mod tests {
     #[test]
     fn every_parameter_has_exactly_one_place_and_it_is_its_groups() {
         let mut placed: Vec<ParamId> = vec![ParamId::Mode];
-        for list in [&FIELD[..], &INJECTION[..], &SCAN[..], &SPECTRUM[..], &COLONY[..], &SPACE[..], &STRIP[..]] {
+        for list in [&FIELD[..], &MOTION[..], &INJECTION[..], &SCAN[..], &SPECTRUM[..], &COLONY[..], &SPACE[..], &STRIP[..]] {
             placed.extend_from_slice(list);
         }
         let mut sorted = placed.clone();
         sorted.sort();
         sorted.dedup();
-        assert_eq!(sorted, ParamId::ALL.to_vec(), "all 27 parameters, each once");
+        assert_eq!(sorted, ParamId::ALL.to_vec(), "all 40 parameters, each once");
         assert_eq!(placed.len(), PARAM_COUNT);
         let in_group = |ids: &[ParamId], groups: &[Group]| ids.iter().all(|id| groups.contains(&id.desc().group));
         assert!(in_group(&FIELD, &[Group::Field]));
+        assert!(in_group(&MOTION, &[Group::Motion]));
         assert!(in_group(&INJECTION, &[Group::Injection]));
         assert!(in_group(&SCAN, &[Group::Scan]));
         assert!(in_group(&SPECTRUM, &[Group::Spectrum]));

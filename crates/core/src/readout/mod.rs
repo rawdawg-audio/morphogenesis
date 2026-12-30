@@ -24,7 +24,7 @@ pub mod wavetable;
 use crate::field::{Field, CELLS, N};
 use crate::params::ScanPath;
 use colony::{TILES, TILE_AXIS, TILE_CELLS};
-use scan::{PathShapes, ScanGeometry, STEREO_OFFSET};
+use scan::{PathMotion, PathShapes, ScanGeometry, STEREO_OFFSET};
 use spectrum::{ShellPower, SpectrumAnalyzer, SHELLS};
 use wavetable::{TableBuilder, TableSet, C64, MAX_HARMONIC, TABLE};
 
@@ -52,6 +52,12 @@ pub struct ReadoutInput {
     pub excite: f64,
     /// The seed the spectral phases come from.
     pub seed: u16,
+    /// How the scan path is bent, turned and cross-read (ADR 0006).
+    pub motion: PathMotion,
+    /// Spectral Focus `f`.
+    pub focus: f64,
+    /// The spectral angle in half turns (1 is 180°), spin included.
+    pub axis: f64,
 }
 
 impl Default for ReadoutInput {
@@ -63,6 +69,9 @@ impl Default for ReadoutInput {
             tilt: 0.25,
             excite: 0.65,
             seed: 2026,
+            motion: PathMotion::default(),
+            focus: 0.0,
+            axis: 0.0,
         }
     }
 }
@@ -101,6 +110,10 @@ impl Bank {
 pub struct Measured {
     /// The centred path samples of each channel, before scaling.
     pub scan_samples: [[f64; TABLE]; 2],
+    /// The second probe's samples of the last channel read, before their mean is removed (Probe Cross).
+    pub probe_samples: [f64; TABLE],
+    /// The directional shell powers of each channel (Spectral Focus; zero at focus 0).
+    pub lobes: [[f64; SHELLS + 1]; 2],
     /// The scale applied to each channel's Scan coefficients (`≤ 1`).
     pub scan_scale: [f64; 2],
     pub shells: ShellPower,
@@ -119,6 +132,8 @@ impl Measured {
     fn new() -> Measured {
         Measured {
             scan_samples: [[0.0; TABLE]; 2],
+            probe_samples: [0.0; TABLE],
+            lobes: [[0.0; SHELLS + 1]; 2],
             scan_scale: [1.0; 2],
             shells: ShellPower::default(),
             amplitudes: [[0.0; SHELLS + 1]; 2],
@@ -225,7 +240,21 @@ impl Readouts {
                 break;
             }
             let shift = if c == 0 { -STEREO_OFFSET * input.width } else { STEREO_OFFSET * input.width };
-            if scan::sample_path(&self.q, &self.shapes, &input.geometry, shift, &mut self.measured.scan_samples[c]) {
+            let sounding = if input.motion.is_still(input.geometry.path) {
+                scan::sample_path(&self.q, &self.shapes, &input.geometry, shift, &mut self.measured.scan_samples[c])
+            } else {
+                let m = &mut *self.measured;
+                scan::sample_moved_path(
+                    &self.q,
+                    &self.shapes,
+                    &input.geometry,
+                    &input.motion,
+                    shift,
+                    &mut m.probe_samples,
+                    &mut m.scan_samples[c],
+                )
+            };
+            if sounding {
                 self.measured.scan_scale[c] = scan::coefficients(&mut self.builder, &self.measured.scan_samples[c], &mut self.coefficients);
                 self.builder.build(&self.coefficients, &mut bank.scan[c]);
             } else {
@@ -262,10 +291,20 @@ impl Readouts {
                 right[0].copy_from(&left[0]);
                 break;
             }
+            if input.focus > 0.0 {
+                // Left listens 45°·W to one side of the angle, right to the other.
+                let side = if c == 0 { -0.25 } else { 0.25 } * input.width;
+                let (s, co) = crate::trig::sin_cos_turns(0.5 * (input.axis + side));
+                self.analyzer.lobe((co, s), &mut self.measured.lobes[c]);
+            } else {
+                self.measured.lobes[c] = [0.0; SHELLS + 1];
+            }
             let directional = if c == 0 { &self.measured.shells.x } else { &self.measured.shells.y };
             self.measured.spectrum_scale[c] = self.analyzer.coefficients(
                 &self.measured.shells,
                 directional,
+                &self.measured.lobes[c],
+                input.focus,
                 input.width,
                 input.tilt,
                 &self.phases,

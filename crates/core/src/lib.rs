@@ -22,6 +22,7 @@ pub mod engine;
 pub mod envelope;
 pub mod field;
 pub mod midi;
+pub mod motion;
 pub mod params;
 pub mod presets;
 pub mod readout;

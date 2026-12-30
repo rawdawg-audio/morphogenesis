@@ -81,6 +81,13 @@ impl Pending {
     /// clamped to 2…6 cells. At most 14×14 cells are visited, none twice.
     /// A dose of zero changes nothing and leaves no mark.
     pub fn add(&mut self, key: u8, velocity: f64, amount: f64, radius: u32, tick: u32) {
+        let (cx, cy) = key_position(key);
+        self.add_at(cx, cy, velocity, amount, radius, tick);
+    }
+
+    /// The same dose centred at cell coordinates `(cx, cy)`, anywhere on
+    /// the torus (ADR 0006: the pulses of a held note).
+    pub fn add_at(&mut self, cx: f64, cy: f64, velocity: f64, amount: f64, radius: u32, tick: u32) {
         let peak = amount * velocity;
         if !(peak > 0.0) {
             return;
@@ -88,7 +95,8 @@ impl Pending {
         let peak = if peak > 1.0 { 1.0 } else { peak };
         let r = radius.clamp(RADIUS_MIN, RADIUS_MAX);
         let rf = r as f64;
-        let (cx, cy) = key_position(key);
+        // Into [0, N): a key's place is there already and is not changed by this.
+        let (cx, cy) = (cx - N as f64 * (cx / N as f64).floor(), cy - N as f64 * (cy / N as f64).floor());
         // Both centres are positive: the cast is the floor.
         let (bx, by) = (cx as i64, cy as i64);
         let reach = r as i64;

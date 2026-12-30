@@ -771,7 +771,7 @@ fn parameters_are_the_schema_plus_hidden_midi_controllers() {
     // SAFETY: plain controller queries with valid out-pointers.
     unsafe {
         assert_eq!(c.getParameterCount() as usize, PARAM_COUNT + MIDI_PARAM_COUNT as usize);
-        assert_eq!((PARAM_COUNT, MIDI_PARAM_COUNT), (27, 80));
+        assert_eq!((PARAM_COUNT, MIDI_PARAM_COUNT), (40, 80));
         // The stepped parameters and their step counts (TDD §7); everything else is continuous.
         let stepped = [(P::Mode, 2), (P::Freeze, 1), (P::Seed, 65_535), (P::InjectRadius, 4), (P::ScanPath, 2)];
         // The two short lists of named values are shown as lists.
@@ -884,7 +884,7 @@ fn parameters_are_the_schema_plus_hidden_midi_controllers() {
         assert_ne!(c.getParamValueByString(P::Evolution.id(), std::ptr::null_mut(), &mut back), kResultOk);
         assert_ne!(c.getParamValueByString(P::Evolution.id(), garbage.as_mut_ptr(), std::ptr::null_mut()), kResultOk);
         assert_ne!(c.getParamValueByString(99, garbage.as_mut_ptr(), &mut back), kResultOk, "an unknown parameter");
-        assert_ne!(c.getParamStringByValue(127, 0.5, &mut text), kResultOk, "an unknown parameter");
+        assert_ne!(c.getParamStringByValue(140, 0.5, &mut text), kResultOk, "an unknown parameter");
         // The hidden controller parameters: not patch settings.
         for i in 0..MIDI_PARAM_COUNT {
             let mut info: ParameterInfo = std::mem::zeroed();
@@ -1519,9 +1519,9 @@ fn state_is_the_core_document_in_both_streams_and_rejections_change_nothing() {
         b"not json".to_vec(),
         good[..good.len() - 9].to_vec(),
         oversized,
-        replaced("\"version\": 1", "\"version\": 3"),
-        replaced("\"version\": 1", "\"version\": 0"),
-        replaced("\"version\": 1", "\"version\": \"1\""),
+        replaced("\"version\": 2", "\"version\": 3"),
+        replaced("\"version\": 2", "\"version\": 0"),
+        replaced("\"version\": 2", "\"version\": \"1\""),
         replaced("morphogenesis-state", "attractor-state"),
         replaced("morphogenesis-state", "mandelbrot-state"),
         replaced("morphogenesis-state", "morphogenesis-preset"),
@@ -2134,7 +2134,7 @@ fn malformed_events_are_dropped_and_over_budget_calls_are_rejected_whole() {
     input.points.push((P::Seed.id(), 0, f64::INFINITY));
     input.points.push((4242, 0, 0.5));
     input.points.push((99, 0, 0.5));
-    input.points.push((127, 0, 0.5));
+    input.points.push((140, 0, 0.5));
     input.points.push((midi_param_id(0, MidiKind::PitchBend), 0, f64::INFINITY));
     let before = component_state(&p);
     assert_eq!(process_block(&p.processor, &input, &mut out.l, &mut out.r), (kResultOk, 0b11));
@@ -2225,21 +2225,21 @@ fn malformed_events_are_dropped_and_over_budget_calls_are_rejected_whole() {
     let queue = |points: Vec<(i32, f64)>, claim: i32| {
         ComWrapper::new(Queue { id: P::Width.id(), points, claim }).to_com_ptr::<IParamValueQueue>().unwrap()
     };
-    // One queue per parameter the plugin has: 27 patch parameters and 80 controller parameters.
-    assert_eq!(PARAM_COUNT + MIDI_PARAM_COUNT as usize, 107);
-    let many = ComWrapper::new(Changes { queues: (0..108).map(|_| queue(vec![(0, 0.9)], 0)).collect() })
+    // One queue per parameter the plugin has: 40 patch parameters and 80 controller parameters.
+    assert_eq!(PARAM_COUNT + MIDI_PARAM_COUNT as usize, 120);
+    let many = ComWrapper::new(Changes { queues: (0..121).map(|_| queue(vec![(0, 0.9)], 0)).collect() })
         .to_com_ptr::<IParameterChanges>()
         .unwrap();
     let mut note = BlockInput::default();
     note.events.push(note_on_event(0, 1, 62, 5, 1.0));
     assert_eq!(process_block(&p.processor, &note, &mut out.l, &mut out.r), (kResultOk, 0));
-    assert_eq!(call(&many, &mut out), (kResultOk, 0b11), "108 queues");
+    assert_eq!(call(&many, &mut out), (kResultOk, 0b11), "121 queues");
     assert_eq!(saved(&p), good);
-    let exactly = ComWrapper::new(Changes { queues: (0..107).map(|_| queue(vec![(0, 0.9)], 0)).collect() })
+    let exactly = ComWrapper::new(Changes { queues: (0..120).map(|_| queue(vec![(0, 0.9)], 0)).collect() })
         .to_com_ptr::<IParameterChanges>()
         .unwrap();
     assert_eq!(process_block(&p.processor, &note, &mut out.l, &mut out.r), (kResultOk, 0));
-    assert_eq!(call(&exactly, &mut out), (kResultOk, 0), "107 queues are within the bound");
+    assert_eq!(call(&exactly, &mut out), (kResultOk, 0), "120 queues are within the bound");
     assert_eq!(saved(&p), good.with(P::Width, 0.9));
     let good = saved(&p);
     // A host that declares two billion points and delivers three: the

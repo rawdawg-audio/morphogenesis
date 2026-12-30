@@ -94,8 +94,8 @@ DEVICE = "journey"  # the ALSA device defined in the scratch home
 
 # Spectrum, seed 7, Feed and Kill in the "stripes and labyrinths" regime of the user guide, a slower field, a
 # smaller scan path, a shorter release, more output (the default patch: Scan, seed 2026, 0.035 / 0.060,
-# Evolution Rate 180, radius 0.32, release 1 s, -6 dB). All twenty-seven keys: version 1 of the state refuses
-# a document with one missing.
+# Evolution Rate 180, radius 0.32, release 1 s, -6 dB). The twenty-seven keys of a version 1 state, which the plugin still reads (ADR 0006): the
+# motion parameters then take their defaults. A document with one of the 27 missing is refused.
 STATE = {
     "kind": "morphogenesis-state",
     "version": 1,

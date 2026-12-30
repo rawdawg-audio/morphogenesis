@@ -50,6 +50,12 @@ pub const NOTE_END_CAPACITY: usize = MAX_EVENTS + MAX_VOICES + RESIDUALS;
 /// Fixed gain of every voice before the output gain: eight voices at full
 /// level sum to 2 (6 dB over one). It does not change with the voice count.
 pub const VOICE_GAIN: f64 = 0.25;
+/// A note's pulse number starts over after this many (ADR 0006).
+pub const PULSE_CYCLE: u32 = 256;
+/// Distance of pulse `j` from the key's place: `PULSE_REACH·√j` cells.
+pub const PULSE_REACH: f64 = 3.0;
+/// Direction of pulse `j`: `j` times this many turns (the golden angle).
+pub const PULSE_TURN: f64 = 0.381_966_011_250_105_1;
 
 const NO_VOICE: u8 = u8::MAX;
 
@@ -129,6 +135,10 @@ pub struct Voice {
     resonators: Resonators,
     /// Stereo contribution of the last rendered sample.
     last: (f64, f64),
+    /// Disturbance counter (ADR 0006): a pulse is due when it reaches 1.
+    disturb: f64,
+    /// Pulses this note has sent.
+    pulses: u32,
     /// Test hook: the next sample is not a number.
     poison: bool,
 }
@@ -150,6 +160,8 @@ impl Default for Voice {
             blend: MipBlend::SILENT,
             resonators: Resonators::default(),
             last: (0.0, 0.0),
+            disturb: 0.0,
+            pulses: 0,
             poison: false,
         }
     }
@@ -198,6 +210,8 @@ impl Voice {
             self.resonators.strike(&s.tiles);
         }
         self.last = (0.0, 0.0);
+        self.disturb = 0.0;
+        self.pulses = 0;
         self.poison = false;
     }
 
@@ -752,6 +766,27 @@ impl VoiceBank {
         for v in self.voices.iter_mut() {
             if !v.is_idle() && v.mode == Mode::Colony {
                 v.resonators.flush();
+            }
+        }
+    }
+
+    /// Once per field tick (ADR 0006): every voice whose key or pedal is
+    /// down adds `step` (Disturbance Rate / 60, below 1) to its counter;
+    /// a voice whose counter reaches 1 sends one pulse: `sink(key,
+    /// velocity, j)` with `j = 1, 2, …` the pulse's number in its note.
+    /// Voices are visited in slot order; the pending transfer they add to
+    /// does not depend on the order.
+    #[inline]
+    pub fn disturb(&mut self, step: f64, mut sink: impl FnMut(u8, f64, u32)) {
+        for v in self.voices.iter_mut() {
+            if v.is_idle() || v.env.stage() == Stage::Release {
+                continue;
+            }
+            v.disturb += step;
+            if v.disturb >= 1.0 {
+                v.disturb -= 1.0;
+                v.pulses = if v.pulses >= PULSE_CYCLE { 1 } else { v.pulses + 1 };
+                sink(v.key, v.velocity, v.pulses);
             }
         }
     }

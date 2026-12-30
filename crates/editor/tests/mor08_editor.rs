@@ -381,7 +381,7 @@ fn one_screen_shows_every_control_and_drawing_sends_nothing() {
     for picture in ["Field picture", "Scan target waveform"] {
         h.get_by_role_and_label(Role::Image, picture);
     }
-    // Every one of the 27 parameters has a control, and a name that explains it.
+    // Every one of the 40 parameters has a control, and a name that explains it.
     assert_eq!(sliders().len() + 3, DESCRIPTORS.len(), "no parameter is left without a place");
     let ui = &h.state().ui;
     for d in DESCRIPTORS.iter() {
@@ -886,7 +886,7 @@ fn choosing_presets_reports_exactly_the_changed_parameters_in_one_frame() {
     h.get_by_label(FACTORY[0].name).click();
     h.step();
     let events = h.state().port.take_events();
-    assert_eq!(sets(&events), P::ALL.to_vec(), "all 27 values are applied as gestures");
+    assert_eq!(sets(&events), P::ALL.to_vec(), "all 40 values are applied as gestures");
     assert!(well_formed(&events) && begins(&events) == PARAM_COUNT && events.len() == 3 * PARAM_COUNT);
     assert_eq!(values(&h), first, "the whole patch was there after one frame");
     h.run();

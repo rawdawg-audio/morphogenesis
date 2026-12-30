@@ -56,7 +56,7 @@ const INITIAL: (u32, u32) = mor_editor::INITIAL_SIZE;
 const MINIMUM: (u32, u32) = mor_editor::MIN_SIZE;
 const MAXIMUM: (u32, u32) = mor_editor::MAX_SIZE;
 /// A size the host resizes the editor to: inside the editor's range, not the initial one.
-const BIGGER: (u32, u32) = (1200, 800);
+const BIGGER: (u32, u32) = (1200, 900);
 const _: () = assert!(MINIMUM.0 <= INITIAL.0 && INITIAL.0 < BIGGER.0 && BIGGER.0 <= MAXIMUM.0);
 const _: () = assert!(MINIMUM.1 <= INITIAL.1 && INITIAL.1 < BIGGER.1 && BIGGER.1 <= MAXIMUM.1);
 
@@ -569,7 +569,11 @@ fn editor_embeds_resizes_takes_input_and_tears_down_in_a_native_parent() {
         gui.set_scale(&mut h, 1.0).expect("set_scale");
         assert!(gui.set_scale(&mut h, 0.0).is_err() && gui.set_scale(&mut h, f64::NAN).is_err(), "a scale that is not one is refused");
         assert_eq!(gui.get_size(&mut h), Some(initial), "initial size");
-        assert_eq!((INITIAL, MINIMUM, MAXIMUM), ((1100, 700), (780, 520), (2200, 1400)), "TDD §10");
+        assert_eq!(
+            (INITIAL, MINIMUM, MAXIMUM),
+            ((1100, 840), (780, 520), (2200, 1400)),
+            "TDD §10; the height grew with ADR 0006's controls"
+        );
         assert!(gui.can_resize(&mut h));
         let hints = gui.get_resize_hints(&mut h).expect("resize hints");
         assert!(hints.can_resize_horizontally && hints.can_resize_vertically);

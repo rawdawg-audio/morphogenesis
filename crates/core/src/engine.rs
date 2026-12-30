@@ -25,13 +25,14 @@ use crate::envelope::{smooth_coefficient, smooth_step, snap_distance, stage_samp
 use crate::field::clock::{Clock, MAX_SAMPLE_RATE, MIN_SAMPLE_RATE};
 use crate::field::{Chemistry, Field, DT, TICK_HZ};
 use crate::midi::{EventBuffer, EventKind, BEND_RANGE, CHANNELS};
+use crate::motion::{self, Motion};
 use crate::params::{flush_tiny, Mode, ParamId as P, ParamValues, Scope, PARAM_COUNT};
 use crate::readout::colony;
-use crate::readout::scan::ScanGeometry;
+use crate::readout::scan::{PathMotion, ScanGeometry};
 use crate::readout::telemetry::{at, flags, FieldFrame, FRAME_WORDS};
 use crate::readout::wavetable::{MIPS, TABLE};
 use crate::readout::{ReadoutInput, Readouts, LOW_CONTRAST};
-use crate::voice::{BankStats, Controls, NoteEnd, NoteStart, VoiceBank, STEAL_FADE};
+use crate::voice::{BankStats, Controls, NoteEnd, NoteStart, VoiceBank, PULSE_REACH, PULSE_TURN, STEAL_FADE};
 use std::fmt;
 
 /// Time constant of pitch-bend smoothing in milliseconds (in semitones).
@@ -243,6 +244,8 @@ pub struct Engine {
     /// Some smoothed control has not reached its target.
     gliding: bool,
     field: Field,
+    /// The motion clock (ADR 0006); restarts with the field.
+    motion: Motion,
     clock: Clock,
     readouts: Readouts,
     bank: VoiceBank,
@@ -318,6 +321,7 @@ impl Engine {
             }),
             gliding: false,
             field: Field::new(clean.seed()),
+            motion: Motion::new(clean.seed()),
             clock: Clock::new(fs as u32),
             readouts: Readouts::new(fs),
             bank: VoiceBank::new(),
@@ -449,32 +453,81 @@ impl Engine {
         }
     }
 
-    /// The chemistry the next substep would use: the smoothed values now.
+    /// The chemistry the next substep would use: the smoothed values now,
+    /// swung by the motion clock as far as the three drifts say (ADR 0006).
+    /// With the drifts at 0 these are the smoothed values themselves.
     #[inline]
     fn chemistry(&self) -> Chemistry {
+        let m = &self.motion;
+        let (feed, kill, du) = (P::Feed.desc(), P::Kill.desc(), P::DiffusionU.desc());
         Chemistry::new(
-            self.smooth[P::Feed.index()],
-            self.smooth[P::Kill.index()],
-            self.smooth[P::DiffusionU.index()],
+            m.swung(motion::FEED, self.smooth[P::Feed.index()], motion::FEED_SWING, self.smooth[P::DriftFeed.index()], feed.min, feed.max),
+            m.swung(motion::KILL, self.smooth[P::Kill.index()], motion::KILL_SWING, self.smooth[P::DriftKill.index()], kill.min, kill.max),
+            m.swung(
+                motion::DIFFUSION,
+                self.smooth[P::DiffusionU.index()],
+                motion::DIFFUSION_SWING,
+                self.smooth[P::DriftDiffusion.index()],
+                du.min,
+                du.max,
+            ),
             self.smooth[P::DiffusionRatio.index()],
         )
+    }
+
+    /// The motion clock.
+    pub fn motion(&self) -> &Motion {
+        &self.motion
     }
 
     /// What a readout measured now would be measured with.
     #[inline]
     fn readout_input(&self) -> ReadoutInput {
+        let m = &self.motion;
+        let orbit = motion::ORBIT * self.smooth[P::ScanOrbit.index()];
+        let (x, y) = (self.smooth[P::ScanX.index()], self.smooth[P::ScanY.index()]);
+        let morph = self.smooth[P::ScanMorph.index()];
+        let cross = self.smooth[P::ProbeCross.index()];
         ReadoutInput {
             blend: self.smooth[P::FieldBlend.index()],
             geometry: ScanGeometry {
                 path: self.values.scan_path(),
-                x: self.smooth[P::ScanX.index()],
-                y: self.smooth[P::ScanY.index()],
-                radius: self.smooth[P::ScanRadius.index()],
+                x: x + orbit * m.sine(motion::ORBIT_X),
+                y: y + orbit * m.sine(motion::ORBIT_Y),
+                radius: m.swung(
+                    motion::BREATHE,
+                    self.smooth[P::ScanRadius.index()],
+                    motion::BREATHE_DEPTH * self.smooth[P::ScanRadius.index()],
+                    self.smooth[P::ScanBreathe.index()],
+                    motion::RADIUS_FLOOR,
+                    motion::RADIUS_CEILING,
+                ),
             },
             width: self.smooth[P::Width.index()],
             tilt: self.smooth[P::SpectralTilt.index()],
             excite: self.smooth[P::ColonyExcite.index()],
             seed: self.field.seed(),
+            motion: PathMotion {
+                // 0 at the phase where the clock starts a cycle, `morph` half a cycle later.
+                morph: if morph == 0.0 { 0.0 } else { morph * (0.5 - 0.5 * crate::trig::cos_turns(m.phase(motion::MORPH))) },
+                // A circle that is not being bent has no angle.
+                angle: if morph == 0.0 && self.values.scan_path() == crate::params::ScanPath::Circle {
+                    0.0
+                } else {
+                    m.phase(motion::PATH_ANGLE)
+                },
+                cross,
+                // The second probe matters only when it is read: still at Probe Cross 0.
+                probe_x: if cross == 0.0 { 0.0 } else { x + motion::PROBE_OFFSET + orbit * m.sine(motion::PROBE_X) },
+                probe_y: if cross == 0.0 { 0.0 } else { y + motion::PROBE_OFFSET + orbit * m.sine(motion::PROBE_Y) },
+            },
+            focus: self.smooth[P::SpectrumFocus.index()],
+            // The angle only matters to a focused reading: still at Spectral Focus 0.
+            axis: if self.smooth[P::SpectrumFocus.index()] == 0.0 {
+                0.0
+            } else {
+                self.smooth[P::SpectrumAngle.index()] / 180.0 + m.phase(motion::SPECTRAL_ANGLE)
+            },
         }
     }
 
@@ -613,9 +666,28 @@ impl Engine {
         if self.reinit {
             // The newest seed; notes that arrived after the change are still pending.
             self.field.reseed(self.values.seed());
+            self.motion.restart(self.values.seed());
             self.clock.clear_credit();
             self.reinit = false;
             self.field_dirty = true;
+        }
+        // The motion clock counts every tick, whatever the field does.
+        self.motion.advance(self.smooth[P::MotionRate.index()], self.smooth[P::ScanSpin.index()], self.smooth[P::SpectrumSpin.index()]);
+        // Held notes disturb the field again (ADR 0006); their counters run
+        // whether or not the field is open to them.
+        let pulse = self.smooth[P::DisturbRate.index()];
+        if pulse > 0.0 {
+            let open = self.injection_open();
+            let (amount, radius, tick) = (self.values.get(P::Injection), self.values.inject_radius(), self.ticks as u32);
+            let field = &mut self.field;
+            self.bank.disturb(pulse / TICK_HZ as f64, |key, velocity, j| {
+                if open {
+                    let (cx, cy) = crate::field::injection::key_position(key);
+                    let (s, c) = crate::trig::sin_cos_turns(j as f64 * PULSE_TURN);
+                    let reach = PULSE_REACH * (j as f64).sqrt();
+                    field.inject_at(cx + reach * c, cy + reach * s, velocity, amount, radius, tick);
+                }
+            });
         }
         let rate = self.smooth[P::Evolution.index()];
         let chemistry = self.chemistry();
@@ -913,6 +985,7 @@ impl Engine {
         self.clear_bends();
         self.snap_controls();
         self.field.reset(self.values.seed());
+        self.motion.restart(self.values.seed());
         self.clock.reset();
         self.reinit = false;
         self.field_dirty = false;

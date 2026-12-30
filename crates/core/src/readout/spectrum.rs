@@ -20,6 +20,10 @@ use crate::trig::sin_cos_turns;
 use rustfft::{Fft, FftPlannerScalar};
 use std::sync::Arc;
 
+/// `1/mean(cos⁶⁴) = 2⁶⁴/C(64, 32)`: the gain that makes the directional
+/// reading of an isotropic field equal to its radial one.
+pub const LOBE_GAIN: f64 = 18_446_744_073_709_551_616.0 / 1_832_624_140_942_590_534.0;
+
 /// Radial shells: `round(√(32² + 32²)) = 45`.
 pub const SHELLS: usize = 45;
 
@@ -43,6 +47,8 @@ pub struct SpectrumAnalyzer {
     shell: Box<[u8]>,
     /// `kx²/(kx² + ky²)` of each bin (0 for DC).
     wx: Box<[f64]>,
+    /// `(kx, ky)/|k|` of each bin (0 for DC).
+    dir: Box<[(f64, f64)]>,
     /// `ln n` for `n = 1 … 45` (index 0 unused).
     ln_n: [f64; SHELLS + 1],
 }
@@ -91,6 +97,7 @@ impl SpectrumAnalyzer {
         let scratch = fft.get_inplace_scratch_len().max(1);
         let mut shell = vec![0u8; CELLS].into_boxed_slice();
         let mut wx = vec![0.0f64; CELLS].into_boxed_slice();
+        let mut dir = vec![(0.0f64, 0.0f64); CELLS].into_boxed_slice();
         for jy in 0..N {
             for jx in 0..N {
                 let (kx, ky) = (signed_k(jx) as f64, signed_k(jy) as f64);
@@ -98,6 +105,7 @@ impl SpectrumAnalyzer {
                 if k2 > 0.0 {
                     shell[jy * N + jx] = k2.sqrt().round() as u8;
                     wx[jy * N + jx] = kx * kx / k2;
+                    dir[jy * N + jx] = (kx / k2.sqrt(), ky / k2.sqrt());
                 }
             }
         }
@@ -112,6 +120,7 @@ impl SpectrumAnalyzer {
             scratch: vec![C64::new(0.0, 0.0); scratch].into_boxed_slice(),
             shell,
             wx,
+            dir,
             ln_n,
         }
     }
@@ -159,14 +168,41 @@ impl SpectrumAnalyzer {
         }
     }
 
+    /// The directional shell powers of the last [`analyze`](Self::analyze)
+    /// (ADR 0006): `out[n] = (128/35)·Σ|C|²·cos⁸(ψ − α)` over the shell,
+    /// `ψ` the bin's direction and `α` the direction of the unit vector
+    /// `axis`. `128/35` is one over the mean of `cos⁸`: a field with no
+    /// preferred direction gives the radial powers back.
+    pub fn lobe(&self, axis: (f64, f64), out: &mut [f64; SHELLS + 1]) {
+        *out = [0.0; SHELLS + 1];
+        let scale = LOBE_GAIN / (CELLS as f64 * CELLS as f64);
+        for i in 0..CELLS {
+            let n = self.shell[i] as usize;
+            if n == 0 {
+                continue;
+            }
+            let c = self.dir[i].0 * axis.0 + self.dir[i].1 * axis.1;
+            // cos⁶⁴ by six squarings.
+            let mut w = c * c;
+            for _ in 0..5 {
+                w *= w;
+            }
+            out[n] += self.grid[i].norm_sqr() * scale * w;
+        }
+    }
+
     /// The harmonic coefficients of one channel: `A_n = √P_n·n^(−tilt)`
-    /// with `P_n = (1 − W)·total + W·directional`, scaled by
-    /// `1/max(1, ΣA_n)`, `C_n = (A_n/2)·e^{iθ_n}`. `amplitudes[n]` receives
-    /// the scaled `A_n`. Returns the scale (`≤ 1`).
+    /// with `P_n = (1 − f)·((1 − W)·total + W·directional) + f·lobe`,
+    /// scaled by `1/max(1, ΣA_n)`, `C_n = (A_n/2)·e^{iθ_n}`.
+    /// `amplitudes[n]` receives the scaled `A_n`. Returns the scale (`≤ 1`).
+    /// With `focus` 0 the lobe is not read.
+    #[allow(clippy::too_many_arguments)]
     pub fn coefficients(
         &self,
         power: &ShellPower,
         directional: &[f64; SHELLS + 1],
+        lobe: &[f64; SHELLS + 1],
+        focus: f64,
         width: f64,
         tilt: f64,
         phases: &[(f64, f64); SHELLS + 1],
@@ -176,7 +212,8 @@ impl SpectrumAnalyzer {
         let mut sum = 0.0;
         amplitudes[0] = 0.0;
         for n in 1..=SHELLS {
-            let p = (1.0 - width) * power.total[n] + width * directional[n];
+            let radial = (1.0 - width) * power.total[n] + width * directional[n];
+            let p = if focus == 0.0 { radial } else { (1.0 - focus) * radial + focus * lobe[n] };
             let a = if p > 0.0 { p.sqrt() * (-tilt * self.ln_n[n]).exp() } else { 0.0 };
             amplitudes[n] = a;
             sum += a;
