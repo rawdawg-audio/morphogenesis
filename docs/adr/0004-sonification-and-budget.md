@@ -119,12 +119,26 @@ machine is not dedicated-hardware evidence.
 
 ## Proposed amendments for the owner (not applied; the code follows the TDD)
 
-1. **Colony level.** With the TDD's constants (strike on the tile activity, `/8`, voice gain ¼) Colony is about 25 dB
-   quieter than Scan and Spectrum from the same field at the same Output, and on the fresh default field (little
-   product yet) a strike peaks near −53 dBFS. Presets compensate with Output +6 dB, velocity, fields with more
-   product and long decays, but cannot close the gap. *Proposal:* an output scale of `1/2` instead of `1/8` (+12 dB;
-   the bound `|out| ≤ 1` then needs `Σ a_i·pan ≤ 2`, which holds for activities up to ½ and is otherwise caught by the
-   existing ceiling), or striking on `√a_i`. Evidence: the table above; `mor04_audio::the_three_engines_…`.
+1. **Colony level, and Colony on a new field.** With the TDD's constants (strike on the tile activity, `/8`, voice
+   gain ¼) Colony is about 25 dB quieter than Scan and Spectrum from the same developed field at the same Output.
+   On a *freshly seeded* field it is close to inaudible: the six seed patches give a mean tile activity of about
+   0.05, so a field-only strike at the very first sample peaks at 0.008–0.012 (−38 to −41 dBFS) and the listening
+   set's single-note files, which start on a new field, measure −52 to −68 dB(A) for the six Colony presets with the
+   Anchor at 0 (Scan and Spectrum: −25 to −35). Eight seconds later the same strike is 18 to 23 dB stronger
+   (`mor11_factory`), and the listening set's repeated-key file of Spore Bells peaks at −14.5 dBFS. In a host that
+   keeps processing, the field has usually grown before the first key; in an offline render from the first sample
+   it has not. Two further observations: a held Colony note does not swell as the field fills, because the
+   re-excitation pulls every resonator towards a *real* value for 2 ms while it rotates, which averages out for
+   every mode that turns more than about once in 2 ms (above 500 Hz) — re-excitation is therefore weak for all but
+   the lowest partials; and where a Colony preset has any Anchor, the sine is 10 to 25 dB above the field part on a
+   new field. Presets compensate with Output +6 dB, the fastest rate, fields that fill quickly and long decays, and
+   their descriptions say that the first strike is faint; they cannot close the gap.
+   *Proposal (any subset):* (a) an output scale of `1/2` instead of `1/8` (+12 dB; the existing ceiling covers the
+   rare sum above 1); (b) strike on `√a_i` instead of `a_i`, which lifts sparse fields most (+13 dB at activity
+   0.05, +3 dB at 0.5); (c) re-excite along the resonator's current phase (`z ← z + e·a·z/|z|`) instead of towards
+   the real axis, so that activity changes feed every partial. Evidence: the table above; `mor04_audio::the_three_
+   engines_…`; `mor11_factory::colony_presets_are_faint_on_a_new_field_and_this_is_measured`; the "How much of each
+   preset is the field" table of `docs/verification/listening-manifest.md`.
 2. **Table interpolation.** The −35 dB worst-case images come from linear interpolation at four points per cycle of
    the top harmonic. *Proposal:* 1024- or 2048-point tables (memory and FFT cost only: 28 inverse FFTs per tick
    would grow from about 30 µs to about 0.2 ms), or four-point cubic interpolation, which the TDD allows "only if

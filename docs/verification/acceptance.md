@@ -142,4 +142,136 @@ keys of its scan circle, a later note differs by 72 % rms from the same note wit
 product is still in the field eight seconds on. The extinction diagnostic fades to exact zeros with the note held,
 without a fault, and is flagged low contrast.
 
-The remaining gates (MOR-05, 06, 07, 08, 09, 10, 12) are recorded below as their suites are run.
+## MOR-03 and MOR-04 additions after the first mutation run
+
+Six mutants survived the first run of `scripts/mutation_check.py` (see [mutation.md](mutation.md)); each was a test
+gap and is now pinned: the fundamental's taper level for the anchor and for field audio (key 127 bent up at 32 kHz
+is 0.44·f_s: the anchor measures 0.125 = ¼·½ within 5e-4, the field its single-harmonic table amplitude times ⅛
+within 0.5 %); the spectral phases against the sequential reference generator and three values from the Python
+reference; the scope equal to the first output frames; a field with contrast 1e-11 gives exactly silent tables and
+one with 1e-7 does not (and is not boosted); a Colony voice is struck on the latest readout's tiles. `mor03` is now 25
+tests and `mor04` 15. All eight affected mutants are killed (re-run 2026-12-30).
+
+## MOR-05 Timeline and voices — `mor05_timeline` (15 tests), `mor05_voices` (20 tests)
+
+| What | Result |
+|---|---|
+| Tick schedule at 32, 44.1, 48, 88.2, 96, 176.4 and 192 kHz | ticks fall on exactly the samples the integer clock names; the first on `⌈f_s/60⌉ − 1` |
+| Offsets | a note-on at offset `k` starts on sample `k` with the closed-form sine; events take effect on their own sample, not at the block boundary; with the field frozen a shifted timeline is a pure delay in every engine |
+| **Partition invariance** | audio **and the final field** are bit-identical for block sizes 1, 7, 64, 127, 256, 511, 1024, a random and a mixed partition, at all seven rates, for a timeline with all three engines, bend, pedal, injection, a Seed change, Freeze on and off, a state load, parameter ramps and steals (0.75 s per rate) |
+| Same-sample order | buffer order decides; Seed-then-note keeps the injection, note-then-Seed drops it; Freeze discards pending and ignores notes whatever the order on a frame |
+| Zero-frame flush | parameters applied, notes ignored and counted, `samples()` unchanged |
+| Offset equal to the block length | identical to offset 0 of the next call |
+| Reseed and Freeze on block boundaries and on tick samples | as mid-block |
+| Malformed single events | dropped and counted, the call is not rejected |
+| **Rejected call** (overflow, decreasing offsets, offset beyond the block) | output exactly zero, voices, ledger, pedals, bends cleared, pending injection dropped, **the field equal to an engine that processed the same frames without events**, counted, the next call plays; a rejected zero-frame call passes no time |
+| A call far longer than the prepared block | an ordinary call |
+| Polyphony, steals | eight voices; the ninth steals the quietest releasing voice (lowest slot on ties), else the oldest; a 32-sample linear residual with its own identity and note end; a burst evicts the oldest residual and still ends every note once |
+| Ownership | FIFO repeats; a late off never releases a newer note; velocity 0 per dialect; a key-up only ends a note of its own dialect; native note IDs, wildcards and chokes; sustain per channel; CC120/121/123; bend per channel |
+| Choke | cuts the voice and its residual; the field is identical to a run without the choke |
+| Reset | nothing left behind; the engine then renders bit-identically to a new one |
+| Full ledger (4096) | fails closed, drops the pending injection, keeps the committed field |
+| Note ends | every note that starts ends exactly once; a refusing sink loses nothing and nothing is reported twice |
+| Latching | the engine of a note at its start; envelope stage lengths at stage entry; exact silence within the declared tail |
+
+## MOR-06 Real time — `mor06_realtime` (8 tests), the ABI tests, [bench.md](bench.md)
+
+Under the counting allocator (`test-support/alloc_guard.rs`, which is itself checked to count): **zero allocations
+and zero frees** in `Engine::process` with ticks at 16 substeps, eight voices on all three engines, note storms with
+steals, automation, flushes, resets, restores, rejected calls, ledger overflow, reseeds, and the solver, readout and
+voice fault paths; in the audio side of the transport (edit queue, mailbox, meter, telemetry with a full ring,
+`write_frame`). A tick never runs more than 16 substeps whatever is asked. An extinct field and decayed resonators
+never hold a subnormal number, and the extinct field's blocks stay within a factor of four of the usual time. A
+source scan finds no lock, I/O, formatting, thread or panic call in the audio-path files. The same guard runs on
+the real CLAP and VST3 process callbacks (MOR-09, MOR-10).
+
+Timing (`cargo xtask bench --seconds 10 --target-minutes 10 --package …`, 2026-12-30, load average 5 falling to 2,
+shared WSL2 machine): the TDD §14 case over 10 minutes of audio, 112 500 blocks each:
+
+| Instrument | p99 | p99.9 | max | blocks over 5.333 ms |
+|---|---|---|---|---|
+| core (telemetry on) | 0.435 ms | 0.597 ms | 1.454 ms | 0 |
+| CLAP (packaged) | 0.432 ms | 0.617 ms | 1.714 ms | 0 |
+| VST3 (packaged) | 0.481 ms | 0.748 ms | 1.474 ms | 0 |
+
+Target: p99 ≤ 1.6 ms, p99.9 ≤ 2.7 ms, no miss. **Met in this run; the TDD asks for a dedicated machine, which this
+is not**, so the gate stays PARTIAL. An earlier run of the same tool while six build jobs loaded the machine (load
+average 11) showed p99.9 of 3.4–3.9 ms and two missed blocks for the packaged adapters: the measurement is of the
+machine as much as of the plugin. Blocks of 16 frames and of 1 frame miss their deadline on tick blocks by design
+(the tick costs about 0.3 ms whatever the block size), as TDD §14 expects.
+
+## MOR-07 State — `mor07_state` (15 tests)
+
+The default document is pinned byte for byte (27 keys in schema order, integers for the five discrete
+parameters); every parameter round-trips bit-exactly at extreme and awkward values; wrong kind or version
+(including `1.0`), malformed, truncated, duplicate keys at every level, trailing content, missing and unknown keys,
+out-of-range and fractional discrete values, and documents over 64 KiB are rejected without changing the patch;
+presets carry a name and an optional description and are not states. A state holds nothing of the transient world
+(the document is the same after the field has evolved and while notes are held). A load rebuilds the seed field on
+the next tick even with an unchanged seed; from then on the field is bit-identical to a freshly prepared engine at
+the same clock phase from the first tick, and the audio from the second (one tick of crossfade); sounding notes
+keep engine, phase, envelope and resonators; injections before the load are dropped and those after it kept. The
+mailbox delivers whole patches, the latest first, and settles one that was not taken; a load supersedes older edits
+and later edits win; instances share nothing.
+
+Accepted as is: a discrete value written as `2026.0` is accepted (it is whole), while `"version": 1.0` is not.
+
+## MOR-08 Editor — `mor08_editor` (31 tests), 16 unit tests, the embedding tests
+
+Real pointer, wheel, keyboard and text input through `egui_kittest` against the real `EditorUi`, fed by a real
+`Engine` through `Telemetry::publish`: every one of the 24 sliders by drag, wheel, arrow keys, typed text and
+double-click reset, each exactly one begin/set/end; the three switches; Reseed as one `Seed + 1` gesture wrapping at
+65535; the next-note label and the engine's own voice counts; preset load in one frame through the host path, the
+diagnostics absent from the menu; host automation and restores shown without an echoed edit. **The frame on screen
+equals `Engine::capture_frame` word for word**, the picture matches cell for cell, it is rebuilt once per new frame
+and does not change over 105 editor frames without new audio. Injection marks against the keys' places, the seed
+places, the three scan paths point by point; frozen, stopped, fault, low contrast, preview and after-gap labels
+exactly when the flags say so; the gap counter. **Audio is bit-identical** with no telemetry, an open draining
+editor, a starved one, and one that opens and closes mid-performance. The scope equals the output. Three fixes
+ported from Attractor are pinned (preset recognised after the normalized round trip; the Overwrite question
+withdrawn; arrows step to the neighbour and a moving or long press still acts).
+
+Screenshots (real captures of the production window on WSLg with software OpenGL, a real engine thread playing):
+`screenshots/editor-1100x700-{scan,spectrum,colony,preview-before-audio,at-150-percent}.png`,
+`editor-780x520-{scan,at-200-percent}.png`. Inspected: no clipping, overlap or unreadable text; at the minimum size
+the field and the shared controls are above the fold and the rest scrolls. Not captured: the U and Blend layers
+(covered by tests), 200 % at the default size (does not fit the 1920×1080 screen).
+
+## MOR-09 CLAP — `mor09_clap_abi` (22), `mor09_clap_editor_path` (18), `mor09_clap_gui` (1)
+
+Through the real exported `clap_entry` of the built library: descriptor and features, ports, all 27 parameters
+(info, value, text round trip, flags), CLAP notes with IDs and wildcards, MIDI, sustain, bend, CC120/121/123,
+`NOTE_END` (ADR 0005), sample-accurate offsets, **bit-exact parity with the engine** for all three engines, a Seed
+change, Freeze and a state load mid-stream, state save/load/flush order, invalid state, latency 0, tail,
+`CONTINUE` with exactly zero output while the field evolves and `SLEEP` only when it is at rest, reset, two
+instances, unsupported rates refused. Counting allocator on the real callbacks: 96 rounds at Evolution 480, at
+least 20 ticks of 16 substeps, eight voices over three engines, storms, rejections, loads, flushes, a reset,
+telemetry drained and stalled: zero allocations, zero frees. The editor path under real threads; field frames word
+for word; audio identical with the editor closed, open or stalled. The embedding test opens the real editor in a
+real X11 child window (clipped stage, bounded pump, watchdog), drags Scan Center X with real pointer input, and
+closes mid-drag: one whole gesture reaches the host on the right thread. Also passes on one core (`taskset -c 0`).
+
+## MOR-10 VST3 — `mor10_vst3_abi` (29), `mor10_vst3_gui` (1), 4 unit tests
+
+Through the real exported `GetPluginFactory`: factory and class info, both byte layouts of the two class IDs and
+their difference from the eight sibling IDs, buses and arrangements, 64-bit samples refused, 27 parameters and 80
+controller parameters with conversions and strings, `IMidiMapping`, note IDs and the legacy key fallback, the tie
+order at one offset, an offset equal to the block length, the zero-frame flush, **bit-exact parity with the engine
+at 32, 44.1, 48, 88.2, 96 and 192 kHz** over many partitions down to single samples, each engine over 90 ticks, a
+Seed change, Freeze, a state load mid-stream, state round trip over the 18 presets, 26 invalid documents on three
+entry points, telemetry frames word for word, a rejected call that keeps the field on its timeline, instance
+independence, COM reference counts at teardown. Counting allocator on the real `process`: zero allocations and
+frees (145 of 153 ticks at 16 substeps, 77 field pictures, 6 reseeds inside guarded calls; a 96-round storm with 8
+rejected calls). The embedding test attaches, resizes, clips and closes the real `IPlugView` while a gesture is
+held, with a processor of the same module rendering bit-identically before, during and after five openings.
+
+## MOR-12 Resilience — `mor12_resilience` (10 tests), the soak, [mutation.md](mutation.md)
+
+A compressed soak (20 s at 192 kHz, 40 s at 48 kHz) and random patches, events and block sizes at every rate: output
+always finite and at most 0.99, exact zeros whenever nothing sounds, no fault of any kind; every corner of the
+chemistry at the highest rate stays inside the envelope; legal extremes and full-range sweeps of every control with
+eight voices; repeated presses, restores and invalid documents. Injected faults: a solver fault keeps the last good
+field bit for bit, pauses, counts once, and a Seed change, a load or a reset each recovers; a readout fault keeps
+the last good tables; a voice fault in a chord costs one voice through a residual and nothing else. Instances are
+independent on any thread. The 30-minute soak of the core and both packaged adapters and the mutation run are
+recorded in [README.md](README.md).

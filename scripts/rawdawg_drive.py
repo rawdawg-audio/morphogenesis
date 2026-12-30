@@ -7,12 +7,22 @@ then sends real pointer events through the XTEST extension and saves window
 contents with XGetImage. Nothing in rawDAWg is patched, and nothing is read
 from or written to the user's real rawDAWg settings, catalogue or plugins.
 
-    RAWDAWG_BIN=/path/to/rawdawg RAWDAWG_SCRATCH=/scratch/dir \\
+    RAWDAWG_BIN=/path/to/rawdawg RAWDAWG_SCRATCH=/scratch/dir [RAWDAWG_DEVICE=alsa:<name>] \\
         python3 scripts/rawdawg_drive.py <project> <ui-preset|-> <step>...
 
 RAWDAWG_SCRATCH must contain `home/` (with the plugins under `home/.clap` and
 `home/.vst3`) and `catalog.json` (written by `rawdawg --scan-plugins --catalog`).
 The commands used for the recorded evidence are in docs/verification/rawdawg.md.
+
+A second use, as the reader at the end of an ALSA `file` device (rawdawg_journey.py writes
+the `.asoundrc` for it into the scratch home):
+
+    python3 scripts/rawdawg_drive.py --pace <rate> <channels> <ALSA format name> <prefix>
+
+reads raw samples from standard input no faster than <rate> frames a second and writes them to
+`<prefix>.<time>.raw`. The host's audio thread blocks on the full pipe, so a host whose only
+device is ALSA's unpaced `null` runs in real time, and what it played is kept. Nothing is sent
+to a sound server or a sound card.
 
 Steps (coordinates are pixels relative to the current origin window):
 
@@ -20,6 +30,7 @@ Steps (coordinates are pixels relative to the current origin window):
     origin:<title regex>         make that window the origin (default: rawDAWg's main window)
     movewin:<title regex>=<x>,<y> move a top-level window (root coordinates)
     click:<x>,<y>                left click          dclick:<x>,<y>   double click
+    move:<x>,<y>                 move the pointer there (off a control, so that no tooltip covers the next grab)
     open:<x>,<y>=<title regex>   left click until a window with that title exists (up to 3 times)
     rclick:<x>,<y>               right click
     drag:<x1>,<y1>,<x2>,<y2>     left drag
@@ -92,6 +103,12 @@ def load_x11():
     return x11, xtst
 
 
+# Xlib's default error handler calls exit(), which would skip the `finally` below and leave the
+# host running and a button down. Errors are recorded instead and the step that caused one fails.
+X_ERRORS = []
+X_ERROR_HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(lambda _display, _event: X_ERRORS.append(1) or 0)
+
+
 WINDOW_LINE = re.compile(r"^\s*(0x[0-9a-f]+) \"([^\"]*)\".*?\s(\d+)x(\d+)\+(-?\d+)\+(-?\d+)\s+\+(-?\d+)\+(-?\d+)", re.M)
 
 
@@ -130,7 +147,46 @@ def write_png(path, width, height, bgrx, stride):
         f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(bytes(rows))) + chunk(b"IEND", b""))
 
 
+PACED_FORMATS = {"FLOAT_LE": 4, "S32_LE": 4, "S16_LE": 2}  # bytes per sample
+
+
+def pace(rate, channels, sample_format, prefix):
+    """Standard input to a file, at `rate` frames a second. A stream that carries no samples
+    (the host opening the device only to ask what it supports) leaves no file."""
+    frame = channels * PACED_FORMATS[sample_format]
+    chunk = max(1, rate // 200) * frame  # 5 ms
+    source = sys.stdin.fileno()
+    path = f"{prefix}.{int(time.time() * 1000)}.raw"
+    out, start, done = None, time.monotonic(), 0
+    try:
+        while True:
+            due = start + done / (rate * frame)
+            now = time.monotonic()
+            if due > now:
+                time.sleep(due - now)
+            elif now - due > 0.1:
+                # the writer fell behind (it was starved): it must not make that up in a burst
+                start = now - done / (rate * frame)
+            data = os.read(source, chunk)
+            if not data:
+                break
+            if out is None:
+                with open(path + ".info", "w", encoding="utf-8") as info:
+                    info.write(f"{rate} {channels} {sample_format}\n")
+                out = open(path, "wb")  # noqa: SIM115
+            out.write(data)
+            done += len(data)
+    finally:
+        if out is not None:
+            out.close()
+    return 0
+
+
 def main():
+    if len(sys.argv) == 6 and sys.argv[1] == "--pace":
+        if sys.argv[4] not in PACED_FORMATS:
+            return 2  # the stream fails to open: nothing is paced or kept in a format this cannot count
+        return pace(int(sys.argv[2]), int(sys.argv[3]), sys.argv[4], sys.argv[5])
     if len(sys.argv) < 3 or sys.argv[1] in ("-h", "--help"):
         print(__doc__)
         return 2
@@ -153,7 +209,9 @@ def main():
         XDG_STATE_HOME=f"{scratch}/home/.local/state",
         LIBGL_ALWAYS_SOFTWARE="1",
     )
-    command = [binary, "--open", project, "--device", "alsa:null", "--catalog", f"{scratch}/catalog.json"]
+    # RAWDAWG_DEVICE: one of the ids `rawdawg --list-audio-devices` prints (default: ALSA's `null`,
+    # which every machine has and which is not paced).
+    command = [binary, "--open", project, "--device", os.environ.get("RAWDAWG_DEVICE", "alsa:null"), "--catalog", f"{scratch}/catalog.json"]
     if preset != "-":
         command += ["--ui-preset", preset]
     # Extra host options for an experiment, e.g. RAWDAWG_EXTRA_ARGS="--buffer 256".
@@ -162,6 +220,7 @@ def main():
     host = subprocess.Popen(command, cwd=scratch, env=env, stdout=log, stderr=subprocess.STDOUT)
 
     x11, xtst = load_x11()
+    x11.XSetErrorHandler(X_ERROR_HANDLER)
     display = x11.XOpenDisplay(None)
     status = 0
     try:
@@ -256,6 +315,9 @@ def main():
                     if op == "open":
                         print(f"open: no window matches {wanted!r} after 3 clicks")
                         status = 1
+            elif op == "move":
+                x, y = (int(v) for v in arg.split(","))
+                move(x, y)
             elif op == "drag":
                 x1, y1, x2, y2 = (int(v) for v in arg.split(","))
                 move(x1, y1)
@@ -303,8 +365,10 @@ def main():
                     else:
                         print(f"movewin: {found[1]!r} rests at {previous or start}")
                 else:
+                    del X_ERRORS[:]
                     image = x11.XGetImage(display, found[0], 0, 0, found[2], found[3], 0xFFFFFFFF, 2)
-                    if not image or image.contents.bits_per_pixel != 32:
+                    x11.XSync(display, 0)
+                    if X_ERRORS or not image or image.contents.bits_per_pixel != 32:
                         print(f"grab: no 32-bit image for {found[1]!r}")
                         status = 1
                         continue

@@ -57,8 +57,9 @@ Decay**). When a region's content changes, its resonator is struck again, gently
   keeps being played by the chemistry.
 - **Inharmonicity** stretches the sixteen resonators away from the harmonic series and lets each region's fullness
   detune its own resonator. At 0 they are harmonics 1 to 16.
-- Colony needs product in the field. **On a freshly loaded or reseeded field the first strike is faint**; a second
-  later, with a fast Evolution Rate, it is not. Colony is also quieter overall than the other engines at the same
+- Colony needs product in the field. **On a freshly loaded or reseeded field the first strike is faint** (close to
+  inaudible without the Anchor); a second or two later, with a fast Evolution Rate, it is not. In a host that keeps
+  processing, the field has usually grown before you play; an offline render that starts on a note has not. Colony is also quieter overall than the other engines at the same
   Output (about 25 dB in measurements); its presets sit at +6 dB. This is a known shortcoming recorded for the
   owner's decision.
 - The regions are a coarse measure. Colony does not count or track colonies.
