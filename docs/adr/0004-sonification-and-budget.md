@@ -139,6 +139,26 @@ machine is not dedicated-hardware evidence.
    the real axis, so that activity changes feed every partial. Evidence: the table above; `mor04_audio::the_three_
    engines_…`; `mor11_factory::colony_presets_are_faint_on_a_new_field_and_this_is_measured`; the "How much of each
    preset is the field" table of `docs/verification/listening-manifest.md`.
+   *Heard and prototyped, 2026-12-30.* The owner listened to one-minute held notes of the second preset set and
+   reported several inaudible ones. Measured on those files: Metallic Habitat, Insectoid Cavern and Crumbling
+   Shell are at −60…−99 dBFS after the first two seconds; Spore Bells, Glass Germination and Symbiotic Pulse are
+   a steady −31…−37 dBFS that is their anchor's sine. Proposals (a) and (c) were then patched in temporarily,
+   measured with the 60-second acceptance measure, and removed again (the tree is unchanged):
+
+   | Preset, one key held 60 s, dB(A) | as shipped | (c) alone | (a) and (c) |
+   |---|---:|---:|---:|
+   | Insectoid Cavern (field only, ring 0.8 s, restless field) | −67.1 | −35.2 | −23.1 |
+   | Symbiotic Pulse (ring 4 s) | −45.2 (the anchor) | −30.8 (the field) | −18.9 |
+   | Spore Bells | −48.0 | −48.0 | −38.4 |
+   | Glass Germination | −44.5 | −44.1 | −37.4 |
+   | Metallic Habitat (ring 0.5 s) | −75.0 | −67.2 | −55.2 |
+   | Crumbling Shell (ring 0.1 s) | −85.1 | −61.6 | −49.6 |
+
+   (c) is what makes a held Colony note sound at all where the field keeps changing: 32 dB for Insectoid Cavern.
+   The two short-ring presets are percussion; a held note of them is meant to die away, and they should be
+   judged on repeated strikes (as shipped the repeated-key files peak at −19 and −20 dBFS, the single first
+   strike on a new field at −40 and −41). Not prototyped: (b), the boundedness proof of (c) written out, the
+   tests, and the retuning of the six presets that either change would need.
 2. **Table interpolation.** The −35 dB worst-case images come from linear interpolation at four points per cycle of
    the top harmonic. *Proposal:* 1024- or 2048-point tables (memory and FFT cost only: 28 inverse FFTs per tick
    would grow from about 30 µs to about 0.2 ms), or four-point cubic interpolation, which the TDD allows "only if
