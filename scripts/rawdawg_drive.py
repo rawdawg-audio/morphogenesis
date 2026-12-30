@@ -32,6 +32,8 @@ Steps (coordinates are pixels relative to the current origin window):
     click:<x>,<y>                left click          dclick:<x>,<y>   double click
     move:<x>,<y>                 move the pointer there (off a control, so that no tooltip covers the next grab)
     open:<x>,<y>=<title regex>   left click until a window with that title exists (up to 3 times)
+    save:<x1>,<y1>,<x2>,<y2>=<file>  click the menu at x1,y1 and its entry at x2,y2, and wait until <file> has been
+                                 rewritten; the entry is clicked once more if it has not (a busy host can miss it)
     rclick:<x>,<y>               right click
     drag:<x1>,<y1>,<x2>,<y2>     left drag
     grab:<title regex>=<file>    save that window's pixels as a PNG
@@ -299,8 +301,10 @@ def main():
                         break
                     for _ in range(2 if op == "dclick" else 1):
                         button(True, which)
-                        time.sleep(0.08)
-                        button(False, which)
+                        try:
+                            time.sleep(0.12)  # longer than a slow frame of the host: it must see the press before the release
+                        finally:
+                            button(False, which)
                         time.sleep(0.12)
                     if op != "open":
                         expect_at(x, y, f"after {step}")
@@ -315,6 +319,44 @@ def main():
                     if op == "open":
                         print(f"open: no window matches {wanted!r} after 3 clicks")
                         status = 1
+            elif op == "save":
+                where, _, written = arg.partition("=")
+                x1, y1, x2, y2 = (int(v) for v in where.split(","))
+
+                def stamp():
+                    return os.stat(written).st_mtime_ns if os.path.exists(written) else None
+
+                def press(x, y, when):
+                    move(x, y)
+                    time.sleep(0.3)
+                    expect_at(x, y, when)
+                    if not ours_under_pointer(when):
+                        return False
+                    button(True)
+                    try:
+                        time.sleep(0.12)
+                    finally:
+                        button(False)
+                    return True
+
+                before, done = stamp(), False
+                if press(x1, y1, f"before {step} (menu)"):
+                    time.sleep(1.5)
+                    for attempt in range(2):
+                        if not press(x2, y2, f"before {step} (entry)"):
+                            break
+                        end = time.time() + 3.0
+                        while time.time() < end and stamp() == before:
+                            time.sleep(0.1)
+                        if stamp() != before:
+                            done = True
+                            break
+                        print(f"save: {written} was not rewritten after click {attempt + 1} on the entry")
+                if done:
+                    print(f"save: {os.path.basename(os.path.dirname(written))} rewritten by the host")
+                else:
+                    print("save: no save happened")
+                    status = 1
             elif op == "move":
                 x, y = (int(v) for v in arg.split(","))
                 move(x, y)

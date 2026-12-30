@@ -1,10 +1,7 @@
-    Blocking waiting for file lock on package cache
-   Compiling morphogenesis-core v0.1.0 (/home/leonardo/GitHub/morphogenesis/crates/core)
-   Compiling morphogenesis-editor v0.1.0 (/home/leonardo/GitHub/morphogenesis/crates/editor)
    Compiling morphogenesis-vst3 v0.1.0 (/home/leonardo/GitHub/morphogenesis/crates/vst3)
    Compiling morphogenesis-clap v0.1.0 (/home/leonardo/GitHub/morphogenesis/crates/clap)
    Compiling xtask v0.1.0 (/home/leonardo/GitHub/morphogenesis/xtask)
-    Finished `test` profile [optimized + debuginfo] target(s) in 8.62s
+    Finished `test` profile [optimized + debuginfo] target(s) in 3.04s
      Running unittests src/lib.rs (target/debug/deps/morphogenesis_clap-f0ac65ca94205954)
 
 running 0 tests
@@ -44,41 +41,11 @@ test entry_factory_and_descriptor_have_the_stable_instrument_identity ... ok
 [CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
 test ports_latency_and_parameters_match_the_schema ... ok
 test an_event_stamped_at_the_block_length_is_the_first_of_the_next_call ... ok
-[CLAP_PLUGIN_ERROR] not a valid document: EOF while parsing a value at line 1 column 0
-[CLAP_PLUGIN_ERROR] not a valid document: expected ident at line 1 column 2
-[CLAP_PLUGIN_ERROR] not a valid document: EOF while parsing a value at line 17 column 13
-test note_ends_follow_steals_chokes_wildcards_and_note_ids ... ok
-[CLAP_PLUGIN_ERROR] document is 65537 bytes; the limit is 65536
-[CLAP_PLUGIN_ERROR] not a valid document: expected value at line 1 column 1
-[CLAP_PLUGIN_ERROR] unsupported document version (this build reads version 1)
-[CLAP_PLUGIN_ERROR] unsupported document version (this build reads version 1)
-[CLAP_PLUGIN_ERROR] not a Morphogenesis document of the expected kind
-[CLAP_PLUGIN_ERROR] not a Morphogenesis document of the expected kind
-[CLAP_PLUGIN_ERROR] `params.evolutionn` is not part of version 1
-[CLAP_PLUGIN_ERROR] `params.extra` is not part of version 1
-[CLAP_PLUGIN_ERROR] not a valid document: duplicate key `evolution` at line 11 column 15
-[CLAP_PLUGIN_ERROR] `params.output_db` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] `params.feed` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] `params.feed` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] not a valid document: number out of range at line 28 column 20
-[CLAP_PLUGIN_ERROR] `params.mode` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] `params.mode` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] `params.freeze` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] `params.scan_path` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] `params.inject_radius` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] `params.seed` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] `params.seed` has the wrong type or is out of range
-[CLAP_PLUGIN_ERROR] `params.mode` is missing
-[CLAP_PLUGIN_ERROR] not a valid document: trailing characters at line 34 column 1
-test reset_silences_everything_restarts_the_field_and_the_tail_follows_held_notes ... ok
 test malformed_and_unknown_events_are_dropped_without_touching_the_rest ... ok
-test a_call_the_engine_rejects_is_silence_publishes_nothing_keeps_the_field_clock_and_the_next_call_plays ... ok
-[CLAP_PLUGIN_ERROR] unsupported sample rate 0 Hz (supported: whole numbers of hertz from 32000 to 192000)
+test note_ends_follow_steals_chokes_wildcards_and_note_ids ... ok
 [CLAP_PLUGIN_ERROR] not a valid document: EOF while parsing a value at line 1 column 0
 [CLAP_PLUGIN_ERROR] not a valid document: expected ident at line 1 column 2
 [CLAP_PLUGIN_ERROR] not a valid document: EOF while parsing a value at line 17 column 13
-test instances_are_independent ... ok
-test events_at_the_edges_of_a_block_and_ties_keep_their_order ... ok
 [CLAP_PLUGIN_ERROR] document is 65537 bytes; the limit is 65536
 [CLAP_PLUGIN_ERROR] not a valid document: expected value at line 1 column 1
 [CLAP_PLUGIN_ERROR] unsupported document version (this build reads version 1)
@@ -101,21 +68,51 @@ test events_at_the_edges_of_a_block_and_ties_keep_their_order ... ok
 [CLAP_PLUGIN_ERROR] `params.seed` has the wrong type or is out of range
 [CLAP_PLUGIN_ERROR] `params.mode` is missing
 [CLAP_PLUGIN_ERROR] not a valid document: trailing characters at line 34 column 1
-[CLAP_PLUGIN_ERROR] unsupported sample rate 8000 Hz (supported: whole numbers of hertz from 32000 to 192000)
+[CLAP_PLUGIN_ERROR] not a valid document: EOF while parsing a value at line 1 column 0
+[CLAP_PLUGIN_ERROR] not a valid document: expected ident at line 1 column 2
+[CLAP_PLUGIN_ERROR] not a valid document: EOF while parsing a value at line 17 column 13
+test reset_silences_everything_restarts_the_field_and_the_tail_follows_held_notes ... ok
+[CLAP_PLUGIN_ERROR] document is 65537 bytes; the limit is 65536
+[CLAP_PLUGIN_ERROR] unsupported sample rate 0 Hz (supported: whole numbers of hertz from 32000 to 192000)
+[CLAP_PLUGIN_ERROR] not a valid document: expected value at line 1 column 1
+[CLAP_PLUGIN_ERROR] unsupported document version (this build reads version 1)
+[CLAP_PLUGIN_ERROR] unsupported document version (this build reads version 1)
+[CLAP_PLUGIN_ERROR] not a Morphogenesis document of the expected kind
+[CLAP_PLUGIN_ERROR] not a Morphogenesis document of the expected kind
+[CLAP_PLUGIN_ERROR] `params.evolutionn` is not part of version 1
+[CLAP_PLUGIN_ERROR] `params.extra` is not part of version 1
+[CLAP_PLUGIN_ERROR] not a valid document: duplicate key `evolution` at line 11 column 15
+[CLAP_PLUGIN_ERROR] `params.output_db` has the wrong type or is out of range
+[CLAP_PLUGIN_ERROR] `params.feed` has the wrong type or is out of range
+[CLAP_PLUGIN_ERROR] `params.feed` has the wrong type or is out of range
+[CLAP_PLUGIN_ERROR] not a valid document: number out of range at line 28 column 20
+test a_call_the_engine_rejects_is_silence_publishes_nothing_keeps_the_field_clock_and_the_next_call_plays ... [CLAP_PLUGIN_ERROR] ok`
+params.mode` has the wrong type or is out of range
+[CLAP_PLUGIN_ERROR] `params.mode` has the wrong type or is out of range
+[CLAP_PLUGIN_ERROR] `params.freeze` has the wrong type or is out of range
+[CLAP_PLUGIN_ERROR] `params.scan_path` has the wrong type or is out of range
+[CLAP_PLUGIN_ERROR] `params.inject_radius` has the wrong type or is out of range
+[CLAP_PLUGIN_ERROR] `params.seed` has the wrong type or is out of range
+[CLAP_PLUGIN_ERROR] `params.seed` has the wrong type or is out of range
+[CLAP_PLUGIN_ERROR] `params.mode` is missing
+[CLAP_PLUGIN_ERROR] not a valid document: trailing characters at line 34 column 1
 test state_is_the_core_document_round_trips_and_rejects_bad_input_untouched ... ok
-[CLAP_PLUGIN_ERROR] unsupported sample rate 31999 Hz (supported: whole numbers of hertz from 32000 to 192000)
 test a_zero_frame_flush_applies_parameters_only_and_is_visible_at_once ... ok
+[CLAP_PLUGIN_ERROR] unsupported sample rate 8000 Hz (supported: whole numbers of hertz from 32000 to 192000)
+[CLAP_PLUGIN_ERROR] unsupported sample rate 31999 Hz (supported: whole numbers of hertz from 32000 to 192000)
+test instances_are_independent ... ok
 [CLAP_PLUGIN_ERROR] unsupported sample rate 192001 Hz (supported: whole numbers of hertz from 32000 to 192000)
+test events_at_the_edges_of_a_block_and_ties_keep_their_order ... ok
 [CLAP_PLUGIN_ERROR] unsupported sample rate 384000 Hz (supported: whole numbers of hertz from 32000 to 192000)
-test note_ends_of_notes_without_ids_follow_the_header_one_voice_per_port_channel_and_key ... ok
-test instances_tear_down_cleanly_in_every_state_and_the_library_loads_again ... [CLAP_PLUGIN_ERROR] okunsupported sample rate 
-44100.5 Hz (supported: whole numbers of hertz from 32000 to 192000)
-test a_state_loaded_while_playing_replaces_the_patch_restarts_the_field_and_keeps_the_notes_sounding ... ok
+[CLAP_PLUGIN_ERROR] unsupported sample rate 44100.5 Hz (supported: whole numbers of hertz from 32000 to 192000)
+test instances_tear_down_cleanly_in_every_state_and_the_library_loads_again ... ok
 [CLAP_PLUGIN_ERROR] unsupported sample rate 47999.999 Hz (supported: whole numbers of hertz from 32000 to 192000)
 [CLAP_PLUGIN_ERROR] unsupported sample rate -48000 Hz (supported: whole numbers of hertz from 32000 to 192000)
-test the_allocation_guard_observes_the_statically_linked_adapter ... ok
+test note_ends_of_notes_without_ids_follow_the_header_one_voice_per_port_channel_and_key ... ok
 [CLAP_PLUGIN_ERROR] unsupported sample rate NaN Hz (supported: whole numbers of hertz from 32000 to 192000)
+test a_state_loaded_while_playing_replaces_the_patch_restarts_the_field_and_keeps_the_notes_sounding ... ok
 [CLAP_PLUGIN_ERROR] unsupported sample rate inf Hz (supported: whole numbers of hertz from 32000 to 192000)
+test the_allocation_guard_observes_the_statically_linked_adapter ... ok
 test the_midi_dialect_plays_the_same_notes_with_midi_semantics_and_without_note_ends ... ok
 test single_sample_blocks_and_blocks_longer_than_announced_match_the_engine_too ... ok
 test an_evolving_field_keeps_the_plugin_awake_in_exact_silence_and_only_rest_lets_it_sleep ... ok
@@ -124,31 +121,31 @@ test each_engine_a_seed_change_and_a_freeze_match_the_engine_sample_for_sample .
 test notes_automation_and_controllers_match_the_engine_at_every_rate_and_block_size ... ok
 test process_flush_and_reset_do_not_allocate_or_free_under_worst_case_load ... ok
 
-test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
 
      Running tests/mor09_clap_editor_path.rs (target/debug/deps/mor09_clap_editor_path-1f87e79c4cd261f5)
 
 running 18 tests
-test a_host_that_keeps_refusing_reports_does_not_hold_back_the_edits ... ok
 test a_host_that_refuses_for_a_while_still_gets_every_gesture ... ok
-test a_value_the_audio_thread_published_after_a_restore_was_posted_does_not_survive_it ... ok
-test an_editor_gesture_reaches_the_engine_and_the_host_exactly_once ... ok
-test an_edit_queued_before_a_restore_cannot_override_it ... ok
-test a_value_the_full_backlog_refuses_is_not_published_either ... ok
 test many_restores_and_edits_interleaved_always_end_on_the_newest_writer ... ok
+test a_value_the_audio_thread_published_after_a_restore_was_posted_does_not_survive_it ... ok
+test a_value_the_full_backlog_refuses_is_not_published_either ... ok
+test a_host_that_keeps_refusing_reports_does_not_hold_back_the_edits ... ok
+test an_edit_queued_before_a_restore_cannot_override_it ... ok
+test an_editor_gesture_reaches_the_engine_and_the_host_exactly_once ... ok
 test an_edit_made_after_a_restore_waits_for_the_restore_to_arrive ... ok
-test a_full_host_output_queue_delays_events_but_loses_none_and_keeps_their_order ... ok
-test a_flood_of_edits_is_bounded_visible_and_never_breaks_a_gesture ... ok
 test a_restore_the_audio_thread_never_took_survives_deactivation ... ok
+test a_flood_of_edits_is_bounded_visible_and_never_breaks_a_gesture ... ok
+test a_full_host_output_queue_delays_events_but_loses_none_and_keeps_their_order ... ok
 test what_the_host_refused_keeps_the_plugin_awake_until_it_is_delivered ... ok
 test a_state_loaded_while_a_call_runs_keeps_the_plugin_awake_until_it_is_taken ... ok
 test the_panic_button_silences_sounding_notes_through_the_real_process_callback ... ok
-test an_editor_edit_wakes_a_sleeping_plugin_and_survives_a_rejected_call ... ok
 test a_reset_shows_the_editor_the_new_field_and_the_meter_at_once ... ok
+test an_editor_edit_wakes_a_sleeping_plugin_and_survives_a_rejected_call ... ok
 test the_field_frames_scope_and_meter_the_editor_reads_are_the_plugin_s_real_field_and_output ... ok
 test editor_threads_and_restores_running_concurrently_stay_consistent ... ok
 
-test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
 
      Running tests/mor09_clap_gui.rs (target/debug/deps/mor09_clap_gui-018962420e27e986)
 
@@ -183,13 +180,13 @@ running 1 test
 [CLAP_PLUGIN_ERROR] no editor window
 test editor_embeds_resizes_takes_input_and_tears_down_in_a_native_parent ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.63s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.40s
 
      Running unittests src/lib.rs (target/debug/deps/mor_core-81d7509ad079b5ca)
 
 running 46 tests
-test analysis::tests::timeline_orders_events_stably ... ok
 test analysis::tests::rng_is_the_pinned_sequence ... ok
+test analysis::tests::timeline_orders_events_stably ... ok
 test engine::tests::ceiling_is_linear_then_bounded_odd_monotonic_and_smooth ... ok
 test envelope::tests::exact_endpoints_of_every_stage ... ok
 test envelope::tests::release_starts_from_the_current_value_in_any_stage_and_always_ends ... ok
@@ -198,55 +195,55 @@ test envelope::tests::stage_lengths_round_and_never_reach_zero ... ok
 test envelope::tests::sustain_moves_the_decay_target_and_the_sustain_level_continuously ... ok
 test field::clock::tests::step_credit_is_exact_bounded_and_carries_the_fraction ... ok
 test field::seed::tests::patches_stay_inside_their_jitter_and_radius_ranges ... ok
-test field::clock::tests::sixty_ticks_per_second_at_every_rate_with_jitter_of_one_sample ... ok
-test field::seed::tests::splitmix_matches_the_published_sequence ... ok
 test midi::tests::address_matching_honours_wildcards ... ok
-test engine::tests::tail_constants_and_pitch_reference ... ok
-test midi::tests::midi1_controllers_and_bend ... ok
 test midi::tests::checked_constructors_reject_malformed_protocol_values ... ok
-test params::tests::automation_is_clamped_rounded_or_refused ... ok
-test midi::tests::midi1_notes_follow_the_velocity_zero_rule ... ok
-test params::tests::stable_schema_snapshot ... ok
-test params::tests::text_formats_and_parses ... ok
+test midi::tests::midi1_controllers_and_bend ... ok
 test midi::tests::unsupported_and_malformed_midi_is_ignored ... ok
-test analysis::tests::fft_spectrum_finds_bin_centred_tones_at_their_amplitude ... ok
-test params::tests::mappings_hit_their_ends_exactly_and_round_trip ... ok
-test rt::tests::backlog_pumps_in_order_into_the_queue ... ok
 test params::tests::patch_accessors ... ok
-test rt::tests::edit_age_orders_generations_across_the_wrap ... ok
+test params::tests::mappings_hit_their_ends_exactly_and_round_trip ... ok
+test field::seed::tests::splitmix_matches_the_published_sequence ... ok
+test field::clock::tests::sixty_ticks_per_second_at_every_rate_with_jitter_of_one_sample ... ok
+test params::tests::stable_schema_snapshot ... ok
+test midi::tests::midi1_notes_follow_the_velocity_zero_rule ... ok
+test params::tests::automation_is_clamped_rounded_or_refused ... ok
+test rt::tests::backlog_pumps_in_order_into_the_queue ... ok
+test params::tests::text_formats_and_parses ... ok
+test analysis::tests::fft_spectrum_finds_bin_centred_tones_at_their_amplitude ... ok
 test rt::tests::backlog_is_bounded_coalesces_values_and_never_breaks_a_gesture ... ok
-test rt::tests::edit_events_cross_the_queue_exactly ... ok
+test rt::tests::edit_age_orders_generations_across_the_wrap ... ok
 test rt::tests::every_meter_field_crosses_exactly ... ok
-test rt::tests::queue_is_fifo_bounded_and_reports_full ... ok
-test rt::tests::shared_params_and_meter ... ok
-test trig::tests::mask_is_flat_then_a_raised_cosine_then_zero ... ok
-test trig::tests::exact_points_and_unit_modulus ... ok
-test rt::tests::ring_is_fifo_bounded_lossy_and_survives_two_threads ... ok
+test rt::tests::edit_events_cross_the_queue_exactly ... ok
 test presets::tests::eighteen_distinct_valid_presets_six_per_engine ... ok
-test rt::tests::a_meter_reading_never_mixes_two_blocks ... ok
+test rt::tests::shared_params_and_meter ... ok
+test rt::tests::queue_is_fifo_bounded_and_reports_full ... ok
+test trig::tests::exact_points_and_unit_modulus ... ok
+test trig::tests::mask_is_flat_then_a_raised_cosine_then_zero ... ok
+test rt::tests::ring_is_fifo_bounded_lossy_and_survives_two_threads ... ok
+test engine::tests::tail_constants_and_pitch_reference ... ok
+test midi::tests::sorting_orders_by_offset_then_rank_then_push_order ... ok
 test midi::tests::buffer_is_bounded_and_an_overflow_is_flagged_not_grown ... ok
 test rt::tests::frames_cross_the_ring_whole_in_order_and_a_full_ring_refuses ... ok
 test rt::tests::a_frame_is_never_torn_between_two_threads ... ok
-test midi::tests::sorting_orders_by_offset_then_rank_then_push_order ... ok
-test analysis::tests::tone_measures_amplitude_and_phase_of_a_known_sine ... ok
+test rt::tests::a_meter_reading_never_mixes_two_blocks ... ok
 test rt::tests::mailbox_delivers_whole_tagged_sets_once ... ok
+test analysis::tests::tone_measures_amplitude_and_phase_of_a_known_sine ... ok
 test engine::tests::prepare_accepts_whole_rates_in_range_only ... ok
-test rt::tests::telemetry_publishes_the_real_field_and_marks_a_loss ... ok
 test rt::tests::queue_survives_a_real_producer_and_consumer ... ok
+test rt::tests::telemetry_publishes_the_real_field_and_marks_a_loss ... ok
 test trig::tests::matches_the_library_over_the_range_the_engine_uses ... ok
 
-test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
 
      Running tests/mor01_field.rs (target/debug/deps/mor01_field-246933733d0d238e)
 
 running 15 tests
-test diffusion_by_hand ... ok
 test feed_and_removal_by_hand ... ok
+test diffusion_by_hand ... ok
 test reaction_by_hand ... ok
 test the_grid_and_step_are_the_contract ... ok
-test the_envelope_check_names_each_violation ... ok
-test boundaries_are_periodic_and_x_y_are_not_swapped ... ok
 test a_fault_keeps_the_last_good_field_and_pauses ... ok
+test boundaries_are_periodic_and_x_y_are_not_swapped ... ok
+test the_envelope_check_names_each_violation ... ok
 test constant_equilibria ... ok
 test the_initial_field_is_the_seeded_reference ... ok
 test mass_in_each_stage ... ok
@@ -256,60 +253,60 @@ test an_extinct_field_reaches_exact_zero_without_subnormals ... ok
 test the_admitted_domain_never_faults_or_leaves_the_envelope ... ok
 test step_halving_converges_at_first_order_to_the_rk4_reference ... ok
 
-test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.39s
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.60s
 
      Running tests/mor02_interaction.rs (target/debug/deps/mor02_interaction-15704a193ddbea18)
 
 running 16 tests
 test every_key_has_its_place ... ok
 test zero_doses_and_discarding ... ok
-test the_kernel_matches_the_reference_for_every_radius_and_across_the_seams ... ok
-test simultaneous_notes_compose_in_any_order_and_stay_bounded ... ok
-test rate_zero_keeps_injections ... ok
 test the_transfer_preserves_mass_cell_by_cell ... ok
-test a_state_load_restarts_the_field_and_orders_injections ... ok
+test simultaneous_notes_compose_in_any_order_and_stay_bounded ... ok
+test the_kernel_matches_the_reference_for_every_radius_and_across_the_seams ... ok
+test rate_zero_keeps_injections ... ok
 test different_keys_disturb_different_regions ... ok
+test a_state_load_restarts_the_field_and_orders_injections ... ok
 test reset_rebuilds_the_field_immediately ... ok
-test the_transfer_lands_on_the_next_tick_before_the_substeps ... ok
-test nothing_but_an_admitted_note_on_injects ... ok
 test freeze_ignores_and_forgets_injections ... ok
+test the_transfer_lands_on_the_next_tick_before_the_substeps ... ok
 test velocity_amount_and_radius_are_the_notes_own ... ok
+test nothing_but_an_admitted_note_on_injects ... ok
 test seed_changes_and_notes_are_chronological ... ok
-test the_field_does_not_know_the_wall_clock ... ok
 test earlier_notes_change_how_a_later_note_sounds ... ok
+test the_field_does_not_know_the_wall_clock ... ok
 
-test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
 
      Running tests/mor03_sonification.rs (target/debug/deps/mor03_sonification-988675d0bcce4981)
 
 running 25 tests
+test colony_output_is_masked_panned_and_scaled_by_an_eighth ... ok
 test excitation_pulls_a_resonator_towards_its_tile_by_the_stated_total ... ok
 test resonator_ratios_follow_inharmonicity_and_activity ... ok
-test a_plane_wave_lands_in_its_shell_with_its_power_and_direction ... ok
-test colony_output_is_masked_panned_and_scaled_by_an_eighth ... ok
 test shell_phases_are_the_documented_hash ... ok
 test a_free_resonator_rotates_at_its_frequency_and_decays_at_its_rate ... ok
-test a_readout_that_is_not_finite_is_not_played ... ok
+test a_plane_wave_lands_in_its_shell_with_its_power_and_direction ... ok
 test bilinear_sampling_wraps_across_both_seams ... ok
+test a_readout_that_is_not_finite_is_not_played ... ok
 test the_three_paths_are_closed_and_as_specified ... ok
+test a_tick_ramps_from_the_previous_readout_to_the_new_one ... ok
 test tables_hold_exactly_the_harmonics_up_to_their_cutoff ... ok
 test scan_removes_the_mean_bounds_the_peak_and_never_boosts ... ok
-test a_tick_ramps_from_the_previous_readout_to_the_new_one ... ok
 test a_nearly_flat_field_is_exactly_silent_and_a_faint_one_is_not ... ok
-test a_known_field_gives_the_expected_waveform ... ok
 test q_is_the_bounded_blend_of_depletion_and_saturated_product ... ok
+test a_known_field_gives_the_expected_waveform ... ok
 test scan_samples_are_the_centred_path_readings_of_each_channel ... ok
 test tiles_measure_the_saturated_product_of_their_sixteen_by_sixteen_cells ... ok
-test spectrum_amplitudes_tilt_stereo_and_phases ... ok
 test the_table_blend_follows_the_frequency_and_is_continuous ... ok
+test spectrum_amplitudes_tilt_stereo_and_phases ... ok
 test colony_on_a_steady_field_is_one_strike_that_decays ... ok
 test a_colony_strike_reads_the_latest_readout ... ok
 test a_uniform_field_is_exactly_silent_without_the_anchor ... ok
-test anchor_one_is_the_pure_reference_tone ... ok
 test the_2d_transform_is_the_direct_dft_and_obeys_parseval ... ok
+test anchor_one_is_the_pure_reference_tone ... ok
 test resonators_stay_inside_the_unit_disc ... ok
 
-test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
 
      Running tests/mor04_audio.rs (target/debug/deps/mor04_audio-0e087aa0b0acf406)
 
@@ -330,19 +327,19 @@ test alias_and_interpolation_error_against_direct_additive_synthesis ... ok
 test the_pitch_reference_is_in_tune ... ok
 test field_only_scan_and_spectrum_are_harmonic_on_the_note ... ok
 
-test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.32s
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.87s
 
      Running tests/mor05_timeline.rs (target/debug/deps/mor05_timeline-8058d089650a9db9)
 
 running 15 tests
 test a_rejected_zero_frame_call_drops_the_notes_and_no_time_passes ... ok
-test an_offset_equal_to_the_block_length_is_offset_zero_of_the_next_call ... ok
 test malformed_single_events_are_dropped_and_counted_without_rejecting_the_call ... ok
-test with_the_field_frozen_a_shifted_timeline_is_a_pure_delay_in_every_engine ... ok
-test a_note_on_at_offset_k_starts_on_sample_k_with_the_closed_form_sine ... ok
+test an_offset_equal_to_the_block_length_is_offset_zero_of_the_next_call ... ok
 test a_zero_frame_call_is_a_parameter_flush_and_nothing_else ... ok
 test freeze_discards_pending_injections_and_ignores_notes_whatever_the_order_on_a_frame ... ok
+test a_note_on_at_offset_k_starts_on_sample_k_with_the_closed_form_sine ... ok
 test events_on_one_frame_apply_in_buffer_order ... ok
+test with_the_field_frozen_a_shifted_timeline_is_a_pure_delay_in_every_engine ... ok
 test a_seed_change_discards_the_injections_before_it_and_keeps_the_ones_after_it ... ok
 test a_malformed_call_is_rejected_as_a_whole_and_the_field_keeps_its_place_on_the_timeline ... ok
 test reseed_and_freeze_on_block_boundaries_and_on_tick_samples ... ok
@@ -351,24 +348,24 @@ test events_take_effect_on_their_own_sample_not_at_the_block_boundary ... ok
 test the_field_ticks_on_exactly_the_samples_the_integer_clock_names_at_every_rate ... ok
 test audio_and_field_are_bit_identical_for_every_block_partition_at_every_named_rate ... ok
 
-test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.56s
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.55s
 
      Running tests/mor05_voices.rs (target/debug/deps/mor05_voices-f6142ed75ad824fb)
 
 running 20 tests
-test ended_notes_wait_for_a_sink_that_refuses_and_are_never_reported_twice ... ok
-test a_stolen_voice_fades_linearly_over_thirty_two_samples_under_its_own_identity ... ok
 test a_burst_of_steals_evicts_the_oldest_residual_and_still_ends_every_note_once ... ok
+test a_stolen_voice_fades_linearly_over_thirty_two_samples_under_its_own_identity ... ok
+test ended_notes_wait_for_a_sink_that_refuses_and_are_never_reported_twice ... ok
 test a_release_during_the_attack_starts_from_where_the_envelope_is_and_ends_on_its_exact_sample ... ok
-test repeated_keys_pair_first_in_first_out_and_a_late_off_never_releases_a_newer_note ... ok
 test envelope_stage_lengths_are_latched_when_the_stage_is_entered ... ok
+test repeated_keys_pair_first_in_first_out_and_a_late_off_never_releases_a_newer_note ... ok
 test a_key_up_only_ends_a_note_of_its_own_dialect ... ok
-test a_choke_cuts_the_voice_and_its_residual_but_never_the_field ... ok
+test native_note_ids_wildcards_and_chokes ... ok
 test channel_mode_messages_do_what_they_say ... ok
+test a_choke_cuts_the_voice_and_its_residual_but_never_the_field ... ok
+test polyphony_grows_to_eight_and_the_ninth_note_steals_the_oldest ... ok
 test the_sustain_pedal_holds_its_own_channel_only ... ok
 test a_steal_takes_the_quietest_releasing_voice_first_with_the_lowest_slot_on_ties ... ok
-test native_note_ids_wildcards_and_chokes ... ok
-test polyphony_grows_to_eight_and_the_ninth_note_steals_the_oldest ... ok
 test velocity_zero_follows_each_dialect ... ok
 test a_full_ledger_fails_closed_drops_the_pending_injection_and_keeps_the_committed_field ... ok
 test the_engine_of_a_note_is_latched_when_it_starts ... ok
@@ -377,7 +374,7 @@ test reset_leaves_nothing_behind_and_replays_like_a_new_engine ... ok
 test every_note_that_starts_ends_exactly_once_and_nothing_hangs ... ok
 test the_engine_is_exactly_silent_within_the_declared_tail ... ok
 
-test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.81s
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s
 
      Running tests/mor06_realtime.rs (target/debug/deps/mor06_realtime-7687de780dc3354e)
 
@@ -391,7 +388,7 @@ test the_audio_side_of_the_transport_never_allocates_or_frees ... ok
 test an_extinct_field_and_decayed_resonators_never_reach_subnormal_numbers ... ok
 test note_storms_automation_flushes_resets_and_restores_never_allocate_or_free ... ok
 
-test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.72s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.64s
 
      Running tests/mor07_state.rs (target/debug/deps/mor07_state-bcf04f3592445df7)
 
@@ -401,18 +398,18 @@ test presets_carry_a_name_and_an_optional_description_and_are_not_states ... ok
 test the_mailbox_delivers_whole_patches_latest_first_and_settles_what_was_not_taken ... ok
 test rejects_wrong_kind_and_version ... ok
 test a_load_supersedes_older_edits_and_later_edits_win ... ok
-test rejects_missing_unknown_out_of_range_and_fractional_values_without_clamping ... ok
 test size_limit_is_enforced_before_parsing ... ok
-test a_load_discards_the_injections_before_it_and_keeps_the_ones_after_it ... ok
+test rejects_missing_unknown_out_of_range_and_fractional_values_without_clamping ... ok
 test rejects_malformed_truncated_duplicate_and_trailing_content ... ok
+test a_load_discards_the_injections_before_it_and_keeps_the_ones_after_it ... ok
+test a_load_keeps_the_sounding_notes_and_crossfades_their_readout ... ok
 test every_parameter_round_trips_bit_exactly_at_extreme_and_awkward_values ... ok
 test a_load_rebuilds_the_seed_field_on_the_next_tick_even_when_the_seed_is_unchanged ... ok
-test a_load_keeps_the_sounding_notes_and_crossfades_their_readout ... ok
-test a_state_holds_the_patch_and_nothing_of_the_transient_world ... ok
 test after_a_load_the_field_replays_from_the_first_tick_and_the_audio_from_the_second ... ok
+test a_state_holds_the_patch_and_nothing_of_the_transient_world ... ok
 test instances_share_nothing ... ok
 
-test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
 
      Running tests/mor11_factory.rs (target/debug/deps/mor11_factory-b4b2e4437a0fbd9b)
 
@@ -425,7 +422,7 @@ test colony_presets_are_faint_on_a_new_field_and_this_is_measured ... ok
 test every_preset_is_bounded_faultless_and_audible ... ok
 test presets_are_distinct_sounds ... ok
 
-test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.37s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.00s
 
      Running tests/mor12_resilience.rs (target/debug/deps/mor12_resilience-e7c2420de2239655)
 
@@ -441,7 +438,7 @@ test every_corner_of_the_chemistry_at_the_highest_rate_stays_inside_the_envelope
 test random_patches_events_and_block_sizes_at_every_rate_never_break_an_invariant ... ok
 test a_compressed_soak_at_192_khz_and_48_khz_never_breaks_an_invariant ... ok
 
-test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.33s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.94s
 
      Running unittests src/lib.rs (target/debug/deps/mor_editor-3f99624d2cf0aa65)
 
@@ -449,44 +446,42 @@ running 16 tests
 test field_view::tests::layers_have_fixed_bounded_scales ... ok
 test field_view::tests::labels_follow_the_flags ... ok
 test field_view::tests::the_picture_and_the_overlay_use_one_geometry ... ok
-test ui::tests::every_parameter_has_exactly_one_place_and_it_is_its_groups ... ok
-test port::tests::well_formed_accepts_whole_gestures_only ... ok
 test field_view::tests::a_path_that_crosses_an_edge_is_cut_there_and_one_that_does_not_is_closed ... ok
 test field_view::tests::the_palette_is_one_ramp_that_only_gets_lighter_and_can_be_read_back ... ok
-test ui::tests::the_arrows_go_to_the_neighbour_in_a_list_of_any_length ... ok
-test views::tests::bars_tiles_and_scope_geometry ... ok
-test views::tests::the_harmonic_mask_is_the_production_table_selection ... ok
 test port::tests::loopback_records_and_can_refuse ... ok
-test views::tests::plots_are_drawn_at_a_stated_power_of_two_range ... ok
+test port::tests::well_formed_accepts_whole_gestures_only ... ok
 test library::tests::invalid_and_oversized_files_are_refused ... ok
+test views::tests::bars_tiles_and_scope_geometry ... ok
+test views::tests::plots_are_drawn_at_a_stated_power_of_two_range ... ok
+test views::tests::the_harmonic_mask_is_the_production_table_selection ... ok
+test ui::tests::every_parameter_has_exactly_one_place_and_it_is_its_groups ... ok
+test ui::tests::the_arrows_go_to_the_neighbour_in_a_list_of_any_length ... ok
 test library::tests::names_are_sanitized_and_empty_names_refused ... ok
 test library::tests::save_list_load_roundtrip_without_leftovers ... ok
 test library::tests::never_overwrites_without_confirmation ... ok
 
-test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.08s
 
      Running tests/mor08_editor.rs (target/debug/deps/mor08_editor-af6f0e28233bea94)
 
 running 31 tests
-test host_automation_and_restores_show_up_and_are_never_echoed ... ok
 test a_reopened_editor_shows_no_meter_until_it_has_a_complete_reading ... ok
+test host_automation_and_restores_show_up_and_are_never_echoed ... ok
+test diagnostics_from_the_engine_are_shown_not_hidden ... ok
+test one_screen_shows_every_control_and_drawing_sends_nothing ... ok
 test closing_in_the_middle_of_a_drag_ends_the_gesture_and_stops_the_pictures ... ok
 test dragging_a_slider_is_exactly_one_gesture ... ok
-test one_screen_shows_every_control_and_drawing_sends_nothing ... ok
 test a_steady_level_is_shown_as_itself_and_the_ceiling_indicator_follows_the_knee ... ok
-test diagnostics_from_the_engine_are_shown_not_hidden ... ok
 test a_restore_during_a_drag_ends_the_gesture_and_wins ... ok
 test before_any_audio_the_field_is_the_labelled_preview_of_the_patch ... ok
-test the_engine_selector_is_latched_and_the_counts_are_the_engines ... ok
-test the_panic_button_asks_the_plugin_once_and_changes_no_value ... ok
 test a_full_edit_queue_is_visible_and_breaks_nothing ... ok
-test a_pending_overwrite_question_does_not_outlive_the_sound_it_was_about ... ok
-test reseed_is_the_next_seed_through_one_host_gesture ... ok
+test the_panic_button_asks_the_plugin_once_and_changes_no_value ... ok
 test meters_and_scope_show_real_engine_output_or_say_there_is_none ... ok
+test the_engine_selector_is_latched_and_the_counts_are_the_engines ... ok
+test reseed_is_the_next_seed_through_one_host_gesture ... ok
 test a_factory_preset_is_recognised_after_the_normalized_round_trip_and_nothing_else_is ... ok
 test the_readout_views_show_what_the_frame_measured_for_each_engine ... ok
 test the_three_switches_are_whole_gestures_from_pointer_and_keyboard_and_reset_by_their_names ... ok
-test presets_save_load_and_never_overwrite_silently ... ok
 test at_the_initial_size_nothing_is_clipped_or_overlapping_at_any_scale ... ok
 test typed_values_take_units_clamp_and_reject_nonsense ... ok
 test a_button_pressed_with_a_moving_or_resting_pointer_still_acts ... ok
@@ -494,20 +489,22 @@ test choosing_presets_reports_exactly_the_changed_parameters_in_one_frame ... ok
 test the_field_view_draws_the_production_field_and_nothing_else ... ok
 test the_status_labels_appear_exactly_when_the_frames_flags_say_so ... ok
 test the_status_line_is_the_frames_own_numbers ... ok
+test a_pending_overwrite_question_does_not_outlive_the_sound_it_was_about ... ok
 test the_audio_is_bit_identical_whatever_the_editor_does ... ok
 test the_injection_overlay_the_seeds_and_the_scan_paths_match_the_frame ... ok
 test the_arrows_step_to_the_neighbour_also_after_an_edit ... ok
 test the_minimum_size_and_high_dpi_keep_every_control_reachable ... ok
 test every_slider_takes_drag_wheel_keys_text_and_reset_as_whole_gestures ... ok
+test presets_save_load_and_never_overwrite_silently ... ok
 
-test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.47s
+test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.97s
 
      Running unittests src/lib.rs (target/debug/deps/morphogenesis_vst3-aa25d0493416dc03)
 
 running 4 tests
-test util::tests::strings_are_bounded_and_terminated ... ok
 test tests::one_calls_input_is_merged_in_the_documented_order ... ok
 test util::tests::try_cell_never_gives_two_guards ... ok
+test util::tests::strings_are_bounded_and_terminated ... ok
 test tests::a_call_that_finds_the_engine_taken_is_silent_and_counted ... ok
 
 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
@@ -515,61 +512,61 @@ test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
      Running tests/mor10_vst3_abi.rs (target/debug/deps/mor10_vst3_abi-a7171d7eaa09f338)
 
 running 29 tests
+test buses_are_an_event_input_and_a_stereo_output_and_nothing_else ... ok
 test class_ids_are_this_products_own_and_no_siblings ... ok
 test a_controller_without_a_processor_is_a_complete_parameter_store ... ok
 test factory_exports_two_classes_with_the_stable_instrument_identity ... ok
 test midi_mapping_assigns_bend_pedal_and_channel_modes_on_every_channel ... ok
-test buses_are_an_event_input_and_a_stereo_output_and_nothing_else ... ok
 test parameters_are_the_schema_plus_hidden_midi_controllers ... ok
 test a_normalized_value_too_small_to_mean_anything_is_stored_as_zero ... ok
-test com_reference_counts_are_balanced_at_teardown ... ok
 test editor_edits_reach_the_host_as_gestures_and_a_restore_supersedes_queued_ones ... ok
+test com_reference_counts_are_balanced_at_teardown ... ok
 test an_offset_equal_to_the_block_length_is_the_next_calls_first_sample ... ok
-test state_is_the_core_document_in_both_streams_and_rejections_change_nothing ... ok
 test malformed_events_are_dropped_and_over_budget_calls_are_rejected_whole ... ok
-test note_ids_the_legacy_key_fallback_and_the_mapped_controllers ... ok
-test the_tie_order_between_queues_and_the_event_list_is_the_documented_one ... ok
+test state_is_the_core_document_in_both_streams_and_rejections_change_nothing ... ok
 test a_state_set_while_playing_replaces_the_patch_at_the_next_call_without_cutting_notes ... ok
-test the_wire_conversion_is_the_schemas_and_survives_the_round_trip ... ok
-test process_does_not_allocate_or_free_under_a_storm_of_events ... ok
 test state_and_automation_are_ordered_by_arrival ... ok
+test the_wire_conversion_is_the_schemas_and_survives_the_round_trip ... ok
+test the_tie_order_between_queues_and_the_event_list_is_the_documented_one ... ok
+test note_ids_the_legacy_key_fallback_and_the_mapped_controllers ... ok
 test telemetry_meter_and_panic_cross_the_processor_controller_link ... ok
 test the_allocation_guard_observes_the_statically_linked_adapter ... ok
+test a_rejected_call_keeps_the_field_on_its_timeline ... ok
 test instances_are_independent_and_release_cleanly ... ok
 test opening_the_editors_telemetry_does_not_change_the_audio ... ok
-test a_rejected_call_keeps_the_field_on_its_timeline ... ok
+test process_does_not_allocate_or_free_under_a_storm_of_events ... ok
 test loading_the_patch_it_already_has_still_starts_the_field_over ... ok
-test process_does_not_allocate_or_free_at_the_largest_field_tick ... ok
 test lifecycle_tail_latency_and_sample_rate_changes ... ok
 test seed_freeze_and_reset_by_activation_follow_the_core_timeline ... ok
+test process_does_not_allocate_or_free_at_the_largest_field_tick ... ok
 test notes_automation_and_mapped_controllers_match_the_engine_for_any_block_size ... ok
 test each_engine_plays_the_evolving_field_exactly_as_the_core_does ... ok
 
-test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
 
      Running tests/mor10_vst3_gui.rs (target/debug/deps/mor10_vst3_gui-8ebe7c619e1ef3f3)
 
 running 1 test
 test view_embeds_resizes_and_tears_down_in_a_native_parent ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.97s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.86s
 
      Running unittests src/main.rs (target/debug/deps/xtask-1d81582011197cb0)
 
 running 26 tests
 test bench::tests::ticks_are_predicted_from_the_sample_count ... ok
-test host::tests::canonical_forms_are_what_each_adapter_computes ... ok
-test listen::tests::slugs_and_job_lists_are_what_the_manifest_documents ... ok
-test bench::tests::every_case_is_the_whole_instrument_and_feeds_are_partition_independent ... ok
 test package::tests::names_and_layouts_are_the_documented_ones ... ok
+test listen::tests::slugs_and_job_lists_are_what_the_manifest_documents ... ok
+test host::tests::canonical_forms_are_what_each_adapter_computes ... ok
 test png::tests::checksums_match_their_published_check_values ... ok
+test bench::tests::every_case_is_the_whole_instrument_and_feeds_are_partition_independent ... ok
 test soak::tests::counters_that_start_over_are_still_summed ... ok
-test package::tests::a_forced_install_that_cannot_write_one_folder_leaves_the_installed_plugins ... ok
 test survey::tests::labels_follow_the_stated_thresholds ... ok
-test package::tests::a_forced_install_that_fails_half_way_puts_the_installed_plugins_back ... ok
 test package::tests::an_install_cleans_up_after_one_that_was_killed ... ok
 test survey::tests::the_plans_cover_the_domain_and_the_named_regimes ... ok
 test tests::overrides_are_validated_and_applied_in_order ... ok
+test package::tests::a_forced_install_that_cannot_write_one_folder_leaves_the_installed_plugins ... ok
+test package::tests::a_forced_install_that_fails_half_way_puts_the_installed_plugins_back ... ok
 test package::tests::install_never_writes_through_a_link_that_points_nowhere ... ok
 test package::tests::verification_fails_closed_on_any_deviation ... ok
 test package::tests::install_goes_only_where_told_verifies_first_and_never_overwrites_silently ... ok
@@ -577,14 +574,14 @@ test tests::parallel_keeps_the_order_of_its_items ... ok
 test png::tests::a_picture_is_a_well_formed_png_whose_stored_blocks_hold_the_pixels ... ok
 test bench::tests::a_short_core_run_plays_the_stated_voices_at_the_stated_substeps ... ok
 test abi::tests::the_reference_performances_do_what_the_smoke_test_claims ... ok
-test scenario::tests::a_tail_of_zero_gives_exactly_the_nominal_length_and_a_load_restarts_the_field ... ok
 test survey::tests::solver_and_engine_runs_agree_and_notes_inject ... ok
+test scenario::tests::a_tail_of_zero_gives_exactly_the_nominal_length_and_a_load_restarts_the_field ... ok
 test listen::tests::differences_and_distances_are_zero_only_for_the_same_file ... ok
 test scenario::tests::every_fixture_builds_renders_and_is_deterministic ... ok
 test listen::tests::every_factory_preset_renders_finite_and_bounded ... ok
 test soak::tests::a_short_core_soak_covers_what_it_claims_and_the_fault_drill_passes ... ok
 
-test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.02s
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.01s
 
    Doc-tests morphogenesis_clap
 

@@ -941,6 +941,8 @@ fn host_automation_and_restores_show_up_and_are_never_echoed() {
     h.run_steps(5);
     assert!(h.state().port.take_events().is_empty());
     assert!(has_text(&h, "The host restored a state"));
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(INITIAL_SIZE.0 as f32, INITIAL_SIZE.1 as f32)).shrink(4.0);
+    assert!(screen.contains_rect(h.get_by_label("The host restored a state").rect()), "the message is clipped");
     assert!(has_text(&h, "Seed value 777") && has_label(&h, "Next note: Spectrum"));
     // No audio is running: the picture is the preview of the restored patch.
     let frame = h.state().ui.field_frame().unwrap();
@@ -1060,6 +1062,9 @@ fn the_panic_button_asks_the_plugin_once_and_changes_no_value() {
     assert!(port.take_events().is_empty(), "panic is not a parameter edit");
     assert_eq!(values(&h), before);
     assert!(has_text(&h, "Panic: every note was silenced"));
+    // The message is in view at the default size (it used to be cut off by the window's lower edge).
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(INITIAL_SIZE.0 as f32, INITIAL_SIZE.1 as f32)).shrink(4.0);
+    assert!(screen.contains_rect(h.get_by_label("Panic: every note was silenced").rect()), "the message is clipped");
     h.run_steps(10);
     assert_eq!(port.panics.load(Ordering::Acquire), 1, "it is not repeated by later frames");
     assert_eq!(h.state().ui.panic_rect(), Some(h.get_by_label("Panic").rect()));

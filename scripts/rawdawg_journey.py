@@ -349,7 +349,7 @@ def main():
         done = subprocess.run(
             [sys.executable, os.path.join(HERE, "rawdawg_drive.py"), project, preset, *steps_], env=denv, capture_output=True, encoding="utf-8", errors="replace", check=False
         )
-        problems = [line for line in done.stdout.splitlines() if "no window" in line or "exited early" in line or "unknown" in line or line.startswith("grab: no")]
+        problems = [line for line in done.stdout.splitlines() if "no window" in line or "exited early" in line or "unknown" in line or line.startswith("grab: no") or line.startswith("save: no")]
         for line in done.stdout.splitlines():
             if line.startswith("movewin:"):
                 print("  " + line)
@@ -541,7 +541,11 @@ def main():
         s = lambda n: shot(f"{fmt}-{n}")  # noqa: E731
         opening = ("wait:5", f"origin:{MAIN}")
         editor = (f"open:{OPEN_PLUGIN}={EDITOR_WINDOW}", "wait:1.5", f"movewin:{EDITOR_WINDOW}=860,250", "wait:1", f"origin:{EDITOR_CHILD}", f"move:{EDITOR_AWAY}", "wait:0.5")
-        save = (f"click:{FILE_MENU}", "wait:1", f"click:{FILE_SAVE}", "wait:2")
+
+        def save(path):
+            # File › Save, until the host has rewritten the project file (it does at every Save, changed or not)
+            return (f"save:{FILE_MENU},{FILE_SAVE}={os.path.join(path, 'project.json')}", "wait:1")
+
         # The pointer leaves a control a moment after the release, never in the same frame: the editor reads a
         # release and a move that arrive together as a drag that ended where the pointer went.
         away = ("wait:0.3", f"move:{EDITOR_AWAY}")
@@ -563,7 +567,7 @@ def main():
                 f"click:{PLAY}", "wait:1.5", f"grab:{EDITOR_CHILD}={s('07-editor-playing')}", f"grab:{MAIN}={s('07b-host-playing')}", "wait:1.2",
                 f"grab:{EDITOR_CHILD}={s('07c-editor-playing-later')}",
                 f"click:{STOP}", "wait:2", f"grab:{MAIN}={s('08-host-stopped')}",
-                *save, f"grab:{MAIN}={s('09-host-saved')}", f"grab:{EDITOR_CHILD}={s('09b-editor-after-stop-and-save')}", "kill",
+                "wait:1", *save(live), f"grab:{MAIN}={s('09-host-saved')}", f"grab:{EDITOR_CHILD}={s('09b-editor-after-stop-and-save')}", "kill",
             )  # fmt: skip
             check(f"the editor opened as a {EDITOR_SIZE[0]}x{EDITOR_SIZE[1]} child of the host's window", len(read_png(s("02-editor-opened"))) == EDITOR_SIZE[1])
             n, _ = changed(s("02-editor-opened"), s("02b-editor-a-second-later"), EDITOR_FIELD)
@@ -611,7 +615,7 @@ def main():
                 f"origin:{MAIN}", f"drag:{HOST_PARAM_DRAG}", "wait:1.2", f"grab:{EDITOR_CHILD}={s('12-editor-after-host-edit')}", f"grab:{MAIN}={s('12b-host-after-host-edit')}",
                 f"click:{UNDO}", "wait:1", f"grab:{EDITOR_CHILD}={s('13-editor-after-host-undo')}", f"click:{REDO}", "wait:1", f"grab:{EDITOR_CHILD}={s('13b-editor-after-host-redo')}",
                 f"click:{PLAY}", "wait:1.5", f"grab:{MAIN}={s('14-host-playing-again')}", f"click:{STOP}", "wait:2", f"grab:{MAIN}={s('14b-host-stopped-again')}",
-                *save, f"grab:{MAIN}={s('15-host-saved-again')}", "kill",
+                *save(live), f"grab:{MAIN}={s('15-host-saved-again')}", "kill",
             )  # fmt: skip
             check(f"after reopening, the editor's value of `{DRAGGED}` is the one saved (pixel-identical to before the save)", same(s("11-editor-reopened"), s("06b-editor-after-redo"), EDITOR_PARAM_VALUE))
             check("after reopening, the editor's Seed is the reseeded one (pixel-identical)", same(s("11-editor-reopened"), s("04-editor-reseeded"), EDITOR_SEED_VALUE))
@@ -655,7 +659,7 @@ def main():
 
         if "pedal" in steps:
             print(f"\n== 6a. {fmt}: sustain pedal from the host's pattern (a host finding, measured in the audio)")
-            capture = drive(project(f"pedal-{fmt}", fmt, pattern="pedal", anchor=1.0), "advanced", *opening, f"click:{PLAY}", "wait:3.8", f"click:{STOP}", "wait:2", "kill")
+            capture = drive(project(f"pedal-{fmt}", fmt, pattern="pedal", anchor=1.0), "advanced", *opening, f"click:{PLAY}", "wait:5", f"click:{STOP}", "wait:2", "kill")
             bursts = capture.bursts()
             length = bursts[0][1] - bursts[0][0] if bursts else 0.0
             # the key is down for 0.5 s and the release is RELEASE_S; the pedal is down from 0.25 s to 3 s
@@ -665,7 +669,7 @@ def main():
 
         if "bend" in steps:
             print(f"\n== 6b. {fmt}: pitch bend from the host's pattern (a host finding, measured in the audio)")
-            capture = drive(project(f"bend-{fmt}", fmt, pattern="bend", anchor=1.0), "advanced", *opening, f"click:{PLAY}", "wait:3.8", f"click:{STOP}", "wait:2", "kill")
+            capture = drive(project(f"bend-{fmt}", fmt, pattern="bend", anchor=1.0), "advanced", *opening, f"click:{PLAY}", "wait:5", f"click:{STOP}", "wait:2", "kill")
             bursts = capture.bursts()
             if bursts and bursts[0][1] - bursts[0][0] > 3.4:
                 start = bursts[0][0]
@@ -681,7 +685,7 @@ def main():
             auto = project(f"auto-{fmt}", fmt, pattern="note", automation=((0, 0.0), (2880, -30.0), (3840, -30.0)), anchor=1.0, output_db=0.0)
             capture = drive(
                 auto, "advanced", *opening, *editor, f"grab:{EDITOR_CHILD}={s('30-editor-before-automation')}", f"origin:{MAIN}", f"click:{PLAY}", "wait:1",
-                f"grab:{EDITOR_CHILD}={s('31-editor-automation-early')}", "wait:1.7", f"grab:{EDITOR_CHILD}={s('32-editor-automation-late')}", "wait:0.5", f"click:{STOP}", "wait:2", "kill",
+                f"grab:{EDITOR_CHILD}={s('31-editor-automation-early')}", "wait:1.7", f"grab:{EDITOR_CHILD}={s('32-editor-automation-late')}", "wait:2", f"click:{STOP}", "wait:2", "kill",
             )  # fmt: skip
             bursts = capture.bursts(threshold=1e-5)
             if bursts and bursts[0][1] - bursts[0][0] > 3.0:
@@ -716,7 +720,7 @@ def main():
             outcomes = []
             for trial in range(args.trials):
                 clicked = project(f"click-{fmt}-{trial:02d}", fmt, pattern="chord")
-                drive(clicked, "advanced", *opening, *editor, "wait:0.5", f"click:{EDITOR_RESEED}", *away, "wait:2", f"origin:{MAIN}", *save, "kill")
+                drive(clicked, "advanced", *opening, *editor, "wait:0.5", f"click:{EDITOR_RESEED}", *away, "wait:2", f"origin:{MAIN}", *save(clicked), "kill")
                 revision, states = saved(clicked)
                 seeds = sorted({seed for _, seed, _, _ in states.values()})
                 outcomes.append((revision, seeds))

@@ -26,16 +26,16 @@ the host produced**, where Attractor's journey could only read the source.
 | 4 | Plugin output events (`NOTE_END`, gestures) are not read | **Still true**. It has a consequence that was not known: finding 9 | read from source; the consequence confirmed by running |
 | 5 | An instrument's latency is read and compensated | Not rechecked with an instrument: Morphogenesis reports 0. The mixer shows the insert chain's latency (2048 frames with Mutation) | read from a screenshot (the chain); otherwise not exercised |
 | 6 | Project file shape, command line, isolation by `HOME` and the XDG variables | **Still true**; new: a project lock file, and `--device` takes any ALSA device of the (scratch) home's `.asoundrc` | confirmed by running |
-| 7 | The `null` audio device is not paced | **Still true** (52 times real time for the host's own test tone, some 40 times with the plugin). A way round it without a sound card is described | confirmed by running |
+| 7 | The `null` audio device is not paced | **Still true** (the host's own one-second test tone runs 50 to 270 seconds of audio; some 40 times real time with the plugin). A way round it without a sound card is described | confirmed by running |
 | 8 | Parameter values are carried as 32-bit floats | **Still true** | confirmed by running |
 
 New on this revision (not in Attractor's or Mandelbrot's findings):
 
 | # | Finding | Formats | How established |
 |---|---|---|---|
-| 9 | **A click in a plugin's own window is missed by the host about once in six**: not recorded as an edit, not offered to Undo, and **not written by File › Save** if nothing else is edited afterwards | CLAP | **confirmed by running** (3 of 12 and 2 of 12 trials lost the click; VST3 0 of 18), and read from source (a deterministic cause) |
+| 9 | **A click in a plugin's own window is often missed by the host** (8 of 24 here): not recorded as an edit, not offered to Undo, and **not written by File › Save** if nothing else is edited afterwards | CLAP | **confirmed by running** (3 of 12 and 5 of 12 trials lost the click; VST3 0 of 18), and read from source (a cause that accounts for one in six) |
 | 10 | **Automation that plays is not passed to the VST3 edit controller**: the sound follows the curve, the plugin's own window keeps showing the old value | VST3 | confirmed by running, and read from source |
-| 11 | The state the host records when a drag in its own parameter list ends can lack the drag's last value | CLAP | observed once in three runs; read from source |
+| 11 | The state the host records when a drag in its own parameter list ends can lack the drag's last value | CLAP | observed in two of four CLAP runs (B and E); read from source |
 
 Hosting that works on this revision, by running, in both formats: scan and classification, a saved state restored
 on load, the embedded editor, pointer input, edits in both directions, Undo and Redo of both (they reload the
@@ -81,7 +81,7 @@ produced; Pitch Anchor 1, so the note carries a sine at its pitch; release 0.3 s
 
 | Pattern | CLAP | VST3 |
 |---|---|---|
-| C4 for 0.5 s; CC64 down at 0.25 s, up at 3 s | the note sounds for 3.32 s (held until the pedal comes up) | the note sounds for **0.82 s** (it ends with its key: the pedal never arrived) |
+| C4 for 0.5 s; CC64 down at 0.25 s, up at 3 s | the note sounds for 3.32 s (held until the pedal comes up) | the note sounds for **0.80 s** (it ends with its key: the pedal never arrived) |
 | A4 for 3.5 s; pitch bend to the top of the wheel at 2 s | 440 Hz, then 494 Hz: +200 cents (the plugin's range is 2 semitones) | 440 Hz, then **440 Hz**: +0 cents |
 
 From source: `grep -rci midimapping crates/` finds nothing in the host. The VST3 adapter's event translation
@@ -178,14 +178,16 @@ Status: **confirmed by running**.
 
 `rawdawg --list-audio-devices` offers `alsa:null` and `alsa:pulse` on this machine. ALSA's `null` takes samples as
 fast as they are written and the host's audio thread does not pace itself: the host's own one-second test tone
-(`--audio-smoke --device alsa:null`) ran 2 511 120 frames in 1.5 s where a second is 48 000, and with Morphogenesis
+(`--audio-smoke --device alsa:null`) ran millions of frames in its second (between 2 511 120 and 13 232 880 in the
+runs here) where a second is 48 000, and with Morphogenesis
 as the instrument the plugin's own tick counter (60 ticks per second of audio) read 22 898 eight seconds after the
 host started and 27 812 two seconds later: about forty times real time. At that pace nothing timed can be observed,
 and Morphogenesis's field (which advances with the processed samples) has settled before a screenshot can be taken.
 
 `alsa:pulse` is WSLg's sound server (it leads to the Windows machine's loudspeakers). It was **not used for the
 journey**: it would have been audible, and it is unreliable here (a one-second stream of digital silence through it
-failed with "ALSA function 'snd_pcm_avail_delay' failed with error 'I/O error (5)'" in 16 of 27 tries).
+failed with "ALSA function 'snd_pcm_avail_delay' failed with error 'I/O error (5)'" in 16 of 27 tries, and at once
+in the three sessions of the host's window that were tried on it).
 
 What the journey uses instead, defined entirely in the *scratch* home's `.asoundrc`:
 
@@ -219,7 +221,7 @@ Status: **confirmed by running** (`set_param(&mut self, id, normalized: f32)` at
 For Morphogenesis the difference is far below anything audible or visible (the editor shows `350.4 t/s` either
 way), and its editor compares a patch with the factory presets with a tolerance for this reason.
 
-## 9. CLAP: a click in the plugin's own window is missed about once in six, and then it is not saved
+## 9. CLAP: a click in the plugin's own window is often missed, and then it is not saved
 
 Status: **confirmed by running**, and read from source. New.
 
@@ -229,13 +231,16 @@ quit, read `project.json`:
 
 | Format | Trials | The click is missing from the saved project (Seed 7, revision 0) |
 |---|---|---|
-| CLAP | 12 (by hand, while the journey was written) | **3** |
-| CLAP | 12 (`rawdawg_journey.py --steps scan,lostedit`, the recorded run D) | **2** |
+| CLAP | 12 (the same steps typed as driver commands, while the journey was written) | **3** (trials 2, 3, 12) |
+| CLAP | 12 (`rawdawg_journey.py --steps scan,lostedit`, the recorded run D) | **5** (trials 1, 3, 6, 11, 12) |
 | VST3 | 6 + 12 (the same two series) | 0 |
 
-In the lost trials the host shows no "unsaved" mark and its Undo stays grey, although its parameter list shows the
-new value. The same miss is why, in two of the journey's CLAP sessions, one Undo took back several edits made in the
-plugin's window at once (a missed click is recorded only together with the next edit that is noticed).
+In every one of the 42 trials the host did save: it rewrote `project.json` and left `recovery/project.previous.json`
+(checked for each), and in the screenshots kept of the first series its status line reads "Saved …". In the lost
+trials its Undo button is grey (it recorded no edit), although its own parameter list shows Seed 8, and so does the
+plugin's window. The same miss is why, in the recorded run A, one Undo in the CLAP session took back three edits
+made in the plugin's window at once: a click that was missed is recorded only together with the next edit that is
+noticed.
 
 Cause, from source: the host reads no output events (finding 4), so it learns of an edit in a CLAP plugin's window
 by polling. Two places poll, one after the other, in every UI frame (`crates/app/src/ui/mod.rs:3381-3382`):
@@ -250,9 +255,10 @@ In a sixth frame the first call has already put the new value into the cache whe
 change that arrived since the frame before is **not seen as an edit**: no commit is scheduled
 (`crates/app/src/plugins.rs:397-415`), nothing enters the undo history, and File › Save, which commits only the
 edits that are waiting (`ui/project_files.rs:1249-1256`), writes the project without it. A drag is noticed because
-it lasts many frames; a click changes the value once, and one frame in six is the wrong one: 5 of 24 is what that
-predicts. The VST3 adapter is told of every edit by `performEdit` (`vst3.rs:1176-1188`, `had_edits`) and does not
-depend on the comparison.
+it lasts many frames; a click changes the value once, and one frame in six is the wrong one. That accounts for 4 of
+24; 8 were measured, on a machine that was busy with other work at the time (slow, uneven UI frames), and the
+difference was not investigated. The VST3 adapter is told of every edit by `performEdit` (`vst3.rs:1176-1188`,
+`had_edits`) and does not depend on the comparison.
 
 The plugin does what CLAP asks: it reports the value and the gesture in its output events (which this host
 discards) and its `get_value` and `state.save` read the same store (`crates/clap/src/lib.rs:1204-1207`,
@@ -260,13 +266,13 @@ discards) and its `get_value` and `state.save` read the same store (`crates/clap
 missing: CLAP says a parameter change implies it, and this host does not implement that extension either.)
 
 Consequence for Morphogenesis's users in rawDAWg, CLAP build: **a last click in the plugin's window (Reseed, Freeze,
-an Engine or Scan Path button, a preset arrow) can be missing after Save and reopen**, about once in six. Any
-further edit that is noticed (any drag) puts it in. The VST3 build is not affected. Nothing in the plugin can or
+an Engine or Scan Path button, a preset arrow) can be missing after Save and reopen**: a third of the time in
+these trials. Any further edit that is noticed (any drag) puts it in. The VST3 build is not affected. Nothing in the plugin can or
 should work around it.
 
 **Minimal reproduction (any CLAP plugin whose window has a button that changes a parameter):** click it once, wait,
-save, quit, reopen; repeat a dozen times. Expected: the change is there every time. Actual: missing about once in
-six. With this repository:
+save, quit, reopen; repeat a dozen times. Expected: the change is there every time. Actual: missing several times
+in a dozen. With this repository:
 
 ```bash
 python3 scripts/rawdawg_journey.py --rawdawg-bin <rawDAWg build>/rawdawg --rawdawg-src <rawDAWg checkout> \
@@ -283,10 +289,10 @@ formats. The audio follows it identically: −23.9 dBFS at 0.6 s, −43.9 dBFS a
 
 | | CLAP | VST3 |
 |---|---|---|
-| The Output control, one second into the curve and 1.7 s later | −10.4 dB, then −29.6 dB: it moves | **0.0 dB both times**: it does not move |
-| The plugin's level meters at those moments | about −23 dB, then −41 dB | −22.6 dB, then −39.6 dB |
+| The Output control, one second into the curve and 1.7 s later | −10.8 dB, then −28.3 dB: it moves | **0.0 dB both times**: it does not move |
+| The plugin's level meters at those moments | −25.3 dB, then −42.8 dB | −25.4 dB, then −42.9 dB |
 
-(Screenshots `rawdawg-clap-31/32-…`, `rawdawg-vst3-31/32-…`.)
+(Screenshots `rawdawg-clap-32-…`, `rawdawg-vst3-31-…`, `rawdawg-vst3-32-…`; run E.)
 
 From source: the engine sends a playing curve to the plugin's processing half as parameter events
 (`crates/audio-engine/src/engine.rs:3222`, `3234`; `crates/plugin-host/src/vst3.rs:1776-1781` puts them into the
@@ -307,18 +313,20 @@ follows. Actual: it stands still while the sound changes.
 
 ## 11. CLAP: the state recorded at the end of a drag in the host's list can lack the last value
 
-Status: **observed once** (recorded run B; not in run A, not in run C), and read from source. New, minor.
+Status: **observed in two of four runs** of the CLAP build (recorded runs B and E; not in A, not in C; never with
+VST3), and read from source. New, minor.
 
 A drag of Evolution Rate in the host's own parameter list ended on 134.4 t/s (the host's list and the plugin's
 window both showed it). Undo brought 350.4 back; **Redo brought 153.6**, the value of the drag's last step but one,
-and File › Save wrote 153.59999656677246.
+and File › Save wrote 153.59999656677246. In the other two runs Redo brought 134.4 and Save wrote
+134.4000005722046.
 
 From source: for an active CLAP instance the host's `set_param` only updates its cache; the value travels to the
 plugin with the next audio block (`clap.rs:747-766`). When the drag ends, `finish_gesture`
 (`crates/app/src/ui/instrument_panel.rs:236-248`) asks the plugin for its state in the same UI frame. If the last
 value was set in that very frame, the audio thread has not delivered it yet and the recorded state is one step
 behind. A person who stops moving before letting go does not meet it; the journey's synthetic drag (ten steps, 50 ms
-apart, release right after the last) did once, when a UI frame was slow.
+apart, release right after the last) did when a UI frame was slow.
 
 ## 12. What the journey confirmed about hosting (by running)
 

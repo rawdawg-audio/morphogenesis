@@ -129,6 +129,8 @@ pub struct EditorUi {
     edit_focus: bool,
     /// Last user-visible message.
     pub status: String,
+    /// The message was drawn in the header on this frame (otherwise at the end of the page).
+    status_in_header: bool,
     /// The factory preset loaded or recognised most recently: where the
     /// arrows step from, also when the patch was edited since.
     last_factory: Option<usize>,
@@ -303,6 +305,7 @@ impl EditorUi {
             edit_text: String::new(),
             edit_focus: false,
             status: String::new(),
+            status_in_header: false,
             last_factory: None,
             library_open: false,
             save_name: String::new(),
@@ -757,6 +760,21 @@ impl EditorUi {
             if activated(&panic) {
                 port.panic();
                 self.status = "Panic: every note was silenced".into();
+            }
+            // The last message sits in the header, which is always in view: at the bottom of
+            // the scrolling page it was cut off by the window's edge at the default size. It
+            // is shortened to the room left on the row (the whole text is its tooltip), so a
+            // long message never wraps the header and moves everything below it. Where the
+            // header has no room (a narrow window), the message stays at the end of the page.
+            self.status_in_header = false;
+            let room = ui.available_size_before_wrap();
+            if !self.status.is_empty() && room.x >= 160.0 {
+                // A box of exactly the room that is left: inside it the label can only shorten.
+                let status = &self.status;
+                ui.allocate_ui_with_layout(Vec2::new(room.x, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(RichText::new(status).color(theme::WARN)).truncate()).on_hover_text(status);
+                });
+                self.status_in_header = true;
             }
         });
     }
@@ -1282,10 +1300,11 @@ impl EditorUi {
         if refused > 0 {
             notes.push(format!("{refused} gesture report(s) dropped: the host kept refusing them (the edits were applied)"));
         }
-        if !self.status.is_empty() || !notes.is_empty() {
+        let message = !self.status.is_empty() && !self.status_in_header;
+        if message || !notes.is_empty() {
             ui.separator();
         }
-        if !self.status.is_empty() {
+        if message {
             ui.colored_label(theme::WARN, &self.status);
         }
         if !notes.is_empty() {

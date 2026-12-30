@@ -1,0 +1,453 @@
+# The rawDAWg journey of Morphogenesis 0.1.0 (MOR-14), 2026-12-30, WSL2 (Ubuntu 22.04), software OpenGL, no sound card.
+# Host: rawDAWg 9c4b8a0 built in a scratch clone; plugin: dist/morphogenesis-0.1.0-linux-x86_64 built from 0bc0e76.
+# What is here, in this order:
+#   Run E (08:40-08:45): the whole journey, both formats, the final scripts. Exit status 0. COMPLETE LOG.
+#   Run D (08:32-08:39): the lost-edit trials (step 9), both formats. Exit status 0. COMPLETE LOG.
+#   Runs A (08:06-08:11), B (08:22-08:28), C (08:29-08:32): earlier complete runs with earlier versions of the checks. EXCERPTS: every line
+#   that says FAIL, FINDING or "observed", and the tally. Nothing that failed in them is hidden; why each
+#   failed is in docs/verification/rawdawg.md ("Reliability of the driver and of the checks").
+# Paths are shortened by the script: <scratch>, <rawDAWg> (the clone that was built), <rawDAWg build>, <morphogenesis>.
+
+# ---------------------------------------------------------------------------------------------------------------
+# Run E: python3 scripts/rawdawg_journey.py --rawdawg-bin <rawDAWg build>/rawdawg --rawdawg-src <rawDAWg>
+#        --package dist/morphogenesis-0.1.0-linux-x86_64 --scratch <scratch> --out <shots>
+#        --mutation <mutation>/dist/mutation-0.1.0-linux-x86_64/Mutation.clap
+#        --event-horizon "<event-horizon>/dist/event-horizon-0.1.0-linux-x86_64/Event Horizon.clap"
+# ---------------------------------------------------------------------------------------------------------------
+
+$ <rawDAWg build>/rawdawg --version
+$ git -C <rawDAWg> rev-parse HEAD
+$ git -C <rawDAWg> status --porcelain
+host: rawdawg 0.1.0, built from 9c4b8a0ac9bbe246a189d7b4a10bde9e436162a0 (clean checkout)
+host binary SHA-256 5ecaaa9d773a7a067ed927dd03514febe0d62a9833c0113d4c9ad46ead84666e
+
+== 1. copy the bundles into the scratch plugin folders, define the audio device, scan
+  SHA-256 41a54f81f85639ebc613917a4dda7dbe7382fa3137627d81f0d503461b5fcce6  <scratch>/home/.clap/Morphogenesis.clap
+  SHA-256 e53cfae32607739b9eedbf3962eae1c0b90869ec3b9a7d9262e7bf4cd930cb00  <scratch>/home/.vst3/Morphogenesis.vst3/Contents/x86_64-linux/Morphogenesis.so
+  SHA-256 14cb9874676925b367935f78ed1c8dbc33f359ce9d31f066069d623c47f6478e  <scratch>/home/.clap/Mutation.clap
+  SHA-256 620c8506c21b453c07d30830e3ca98549af31fe4b70deec887335a541c14e2c2  <scratch>/home/.clap/Event Horizon.clap
+$ <rawDAWg build>/rawdawg --list-audio-devices
+  audio devices the host offers: alsa:null, alsa:pulse, alsa:journey
+  ok   the host offers the paced device alsa:journey defined in the scratch home
+$ <rawDAWg build>/rawdawg --audio-smoke --device alsa:null
+  observed: on alsa:null the host's test tone ran 9550320 frames at 48000 Hz in 1.4 s (a second of tone is 48000 frames): the null device is not paced
+$ <rawDAWg build>/rawdawg --scan-plugins --catalog <scratch>/catalog.json
+  scanned clap com.leo-aa88.event-horizon 'Event Horizon' 0.1.0 vendor leo-aa88 instrument=False effect=True gui=True
+  scanned clap com.leo-aa88.morphogenesis 'Morphogenesis' 0.1.0 vendor leo-aa88 instrument=True effect=False gui=True
+  scanned clap com.leo-aa88.mutation 'Mutation' 0.1.0 vendor leo-aa88 instrument=False effect=True gui=True
+  scanned vst3 29DADC96D6A74DADAFBB299077E6F839 'Morphogenesis' 0.1.0 vendor leo-aa88 instrument=True effect=False gui=True
+  ok   nothing quarantined
+  ok   clap Morphogenesis is listed as an instrument with an editor, not an effect
+  ok   clap name, vendor and version are the declared ones
+  ok   vst3 Morphogenesis is listed as an instrument with an editor, not an effect
+  ok   vst3 name, vendor and version are the declared ones
+  ok   the sibling effects scanned as effects (Mutation, Event Horizon)
+
+== 2. offline render (host finding: are third-party instruments in it?)
+$ <rawDAWg build>/rawdawg --headless-render <scratch>/projects/base.rawdawg --output <scratch>/base.wav --mode pattern --tail 2
+  rendered 192000 frames at 48000 Hz to <scratch>/base.wav (peak 0.340, clipped 0, nonfinite blocks 0, dropped events 0, 101.6x realtime)
+  ok   headless render of base exits 0
+$ <rawDAWg build>/rawdawg --headless-render <scratch>/projects/offline-clap.rawdawg --output <scratch>/offline-clap.wav --mode pattern --tail 2
+  rendered 192000 frames at 48000 Hz to <scratch>/offline-clap.wav (peak 0.000, clipped 0, nonfinite blocks 0, dropped events 0, 300.3x realtime)
+  ok   headless render of offline-clap exits 0
+$ <rawDAWg build>/rawdawg --headless-render <scratch>/projects/offline-vst3.rawdawg --output <scratch>/offline-vst3.wav --mode pattern --tail 2
+  rendered 192000 frames at 48000 Hz to <scratch>/offline-vst3.wav (peak 0.000, clipped 0, nonfinite blocks 0, dropped events 0, 257.3x realtime)
+  ok   headless render of offline-vst3 exits 0
+  ok   the native synth is in the offline render (peak 0.34)
+  FINDING: offline render with Morphogenesis as the instrument is silent, exit 0 (clap peak 0.0, vst3 peak 0.0)
+
+== 3. clap: open with a saved state, open the editor, Freeze, Reseed, drag a slider, Undo, Redo, play a chord, stop, save
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through live-clap.rawdawg (advanced), its audio stream kept, in real time (34.4 s of audio in 34.5 s, 1 stream(s))
+  ok   the editor opened as a 1100x700 child of the host's window
+  ok   the field view moves while the host only processes (no note, transport stopped) (140387 pixels of the field view changed in a second)
+  ok   Freeze in the editor: the field view is still (0 pixels changed in a second)
+  ok   the host's parameter list followed the Freeze made in the editor
+  ok   Reseed in the editor: the Seed value changed
+  ok   after Freeze is released and the field reseeded, the field view moves again (113799 pixels changed in a second)
+  ok   the editor's value of `evolution` changed with the drag
+  ok   the host's parameter list followed the editor's edits
+  ok   the host's Undo takes the editor's last edit back (the editor shows the value of `evolution` it opened with)
+  observed: that Undo took back the drag alone (the Seed is still the reseeded one)
+  ok   the host's Redo brings the edit back
+  ok   master meter is dark before playback (0 lit pixels)
+  ok   master meter shows level while the pattern plays Morphogenesis (1026 lit pixels)
+  ok   the editor's own level bars: dark, lit while playing, dark again 5 s after Stop (bright pixels 0, 722, 0)
+  ok   2 s after Stop the master meter is dark again (the notes ended with the host's note-offs) (0 lit pixels)
+  ok   the chord: the host's output is exactly zero before Play (23.98 s of zeros)
+  ok   the chord: sound while the pattern plays, below the ceiling (peak 0.160 (-15.9 dBFS), RMS -28.6 dBFS over 3.82 s)
+  ok   the chord: after Stop the output returns to exactly zero and stays there (the last 6.57 s are zeros)
+  observed: sounding stretches (s) 23.98-27.80; the notes are 3.5 s long with a release of 0.3 s, the pattern 4 s
+  ok   the project was saved by the host (revision 5)
+  ok   the saved plugin state holds the patch and the editor's edits (Spectrum, the next seed, Freeze off, another rate) ((mode, seed, freeze, evolution) {'clap_state_b64': (1, 8, 0, 350.4)})
+
+== 4. clap: reopen, check the editor, edit in the host's parameter list, Undo, Redo, play, stop, save
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through live-clap.rawdawg (advanced), its audio stream kept, in real time (23.3 s of audio in 23.4 s, 1 stream(s))
+  ok   after reopening, the editor's value of `evolution` is the one saved (pixel-identical to before the save)
+  ok   after reopening, the editor's Seed is the reseeded one (pixel-identical)
+  observed: the reopened editor's field view is not pixel-identical to the one before the save (a state is a recipe: the field starts again from the seed)
+  ok   the editor's value of `evolution` follows the host's parameter change
+  ok   the host's Undo of its own parameter edit reaches the editor
+  ok   the host's Redo of it reaches the editor
+  observed: the value that Redo brought back is NOT the one the drag ended on: the host had recorded another (read the screenshots 12 and 13b)
+  ok   the reopened project plays again, and Stop ends it again (master meter) (1056 lit pixels playing, 0 after Stop)
+  ok   the reopened project: the host's output is exactly zero before Play (15.50 s of zeros)
+  ok   the reopened project: sound while the pattern plays, below the ceiling (peak 0.208 (-13.6 dBFS), RMS -27.7 dBFS over 2.44 s)
+  ok   the reopened project: after Stop the output returns to exactly zero and stays there (the last 5.35 s are zeros)
+  ok   the saved plugin state holds the host's edit (revision 8, (mode, seed, freeze, evolution) {'clap_state_b64': (1, 8, 0, 153.59999656677246)})
+  saved (mode, seed, freeze, evolution) after the editor's edits: {'clap_state_b64': (1, 8, 0, 350.4)}; after the host's edit: {'clap_state_b64': (1, 8, 0, 153.59999656677246)}
+
+== 5. clap: Evolution Rate 0 (no chemistry): only a note can change the field
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through inject-clap.rawdawg (advanced), its audio stream kept, in real time (16.2 s of audio in 16.1 s, 1 stream(s))
+  ok   with Evolution Rate 0 the field view is still before any note (0 pixels changed in a second)
+  ok   after one chord the field view is another picture (three notes were injected) (5459 pixels changed, inside x 0..401, y 176..257 of the view)
+  ok   and it stays that picture: the field keeps what the notes did after they ended (0 pixels changed in a second)
+  ok   the chord on the resting field: the host's output is exactly zero before Play (10.90 s of zeros)
+  ok   the chord on the resting field: sound while the pattern plays, below the ceiling (peak 0.144 (-16.8 dBFS), RMS -29.1 dBFS over 2.40 s)
+  ok   the chord on the resting field: after Stop the output returns to exactly zero and stays there (the last 2.88 s are zeros)
+
+== 6a. clap: sustain pedal from the host's pattern (a host finding, measured in the audio)
+  ok   rawDAWg driven through pedal-clap.rawdawg (advanced), its audio stream kept, in real time (13.4 s of audio in 13.4 s, 1 stream(s))
+  ok   the pedal measurement is one of the two possible outcomes (the note sounds for 3.32 s; 0.8 s without the pedal, 3.3 s with it)
+  FINDING: clap: the host's CC64 reaches the plugin (the note is held until the pedal comes up)
+
+== 6b. clap: pitch bend from the host's pattern (a host finding, measured in the audio)
+  ok   rawDAWg driven through bend-clap.rawdawg (advanced), its audio stream kept, in real time (13.4 s of audio in 13.4 s, 1 stream(s))
+  ok   the bend measurement is valid: A4 before the bend (440 Hz before, 494 Hz after)
+  FINDING: clap: the host's pitch bend reaches the plugin: +200 cents after the wheel went to its top (the plugin's range is 2 semitones)
+
+== 7. clap: host automation of Output (0 dB falling to -30 dB over 3 s of the pattern)
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through auto-clap.rawdawg (advanced), its audio stream kept, in real time (17.3 s of audio in 17.2 s, 1 stream(s))
+  ok   the level of a held note follows the curve (-23.9 dBFS at 0.6 s, -43.9 dBFS at 2.6 s: -20.0 dB, the curve says -20 dB)
+  FINDING: clap: while the automation plays, the editor's Output control moves with it
+
+== 8. clap: Morphogenesis → Mutation → Event Horizon as inserts of its mixer strip
+  ok   rawDAWg driven through routed-clap.rawdawg (mixer), its audio stream kept, in real time (14.1 s of audio in 14.1 s, 1 stream(s))
+  ok   insert strip (after Mutation → Event Horizon): dark when idle, level while playing (0 -> 1744 lit pixels)
+  ok   master strip: dark when idle, level while playing (0 -> 1744 lit pixels)
+  ok   the chain's output holds sound, below full scale (peak 0.157 (-16.1 dBFS), sounding 5.90-13.62 s of 14.14 s)
+
+== 3. vst3: open with a saved state, open the editor, Freeze, Reseed, drag a slider, Undo, Redo, play a chord, stop, save
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through live-vst3.rawdawg (advanced), its audio stream kept, in real time (33.5 s of audio in 33.4 s, 1 stream(s))
+  ok   the editor opened as a 1100x700 child of the host's window
+  ok   the field view moves while the host only processes (no note, transport stopped) (140387 pixels of the field view changed in a second)
+  ok   Freeze in the editor: the field view is still (0 pixels changed in a second)
+  ok   the host's parameter list followed the Freeze made in the editor
+  ok   Reseed in the editor: the Seed value changed
+  ok   after Freeze is released and the field reseeded, the field view moves again (113112 pixels changed in a second)
+  ok   the editor's value of `evolution` changed with the drag
+  ok   the host's parameter list followed the editor's edits
+  ok   the host's Undo takes the editor's last edit back (the editor shows the value of `evolution` it opened with)
+  observed: that Undo took back the drag alone (the Seed is still the reseeded one)
+  ok   the host's Redo brings the edit back
+  ok   master meter is dark before playback (0 lit pixels)
+  ok   master meter shows level while the pattern plays Morphogenesis (1076 lit pixels)
+  ok   the editor's own level bars: dark, lit while playing, dark again 5 s after Stop (bright pixels 0, 722, 0)
+  ok   2 s after Stop the master meter is dark again (the notes ended with the host's note-offs) (0 lit pixels)
+  ok   the chord: the host's output is exactly zero before Play (23.36 s of zeros)
+  ok   the chord: sound while the pattern plays, below the ceiling (peak 0.161 (-15.9 dBFS), RMS -28.6 dBFS over 3.72 s)
+  ok   the chord: after Stop the output returns to exactly zero and stays there (the last 6.40 s are zeros)
+  observed: sounding stretches (s) 23.36-27.08; the notes are 3.5 s long with a release of 0.3 s, the pattern 4 s
+  ok   the project was saved by the host (revision 6)
+  ok   the saved plugin state holds the patch and the editor's edits (Spectrum, the next seed, Freeze off, another rate) ((mode, seed, freeze, evolution) {'vst3_component_b64': (1, 8, 0, 350.40000915527344), 'vst3_controller_b64': (1, 8, 0, 350.4)})
+
+== 4. vst3: reopen, check the editor, edit in the host's parameter list, Undo, Redo, play, stop, save
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through live-vst3.rawdawg (advanced), its audio stream kept, in real time (23.0 s of audio in 22.9 s, 1 stream(s))
+  ok   after reopening, the editor's value of `evolution` is the one saved (pixel-identical to before the save)
+  ok   after reopening, the editor's Seed is the reseeded one (pixel-identical)
+  observed: the reopened editor's field view is not pixel-identical to the one before the save (a state is a recipe: the field starts again from the seed)
+  ok   the editor's value of `evolution` follows the host's parameter change
+  ok   the host's Undo of its own parameter edit reaches the editor
+  ok   the host's Redo of it reaches the editor
+  observed: the value that Redo brought back is the one the drag ended on
+  ok   the reopened project plays again, and Stop ends it again (master meter) (1026 lit pixels playing, 0 after Stop)
+  ok   the reopened project: the host's output is exactly zero before Play (15.22 s of zeros)
+  ok   the reopened project: sound while the pattern plays, below the ceiling (peak 0.203 (-13.8 dBFS), RMS -27.6 dBFS over 2.42 s)
+  ok   the reopened project: after Stop the output returns to exactly zero and stays there (the last 5.35 s are zeros)
+  ok   the saved plugin state holds the host's edit (revision 9, (mode, seed, freeze, evolution) {'vst3_component_b64': (1, 8, 0, 134.4000005722046), 'vst3_controller_b64': (1, 8, 0, 134.4000005722046)})
+  saved (mode, seed, freeze, evolution) after the editor's edits: {'vst3_component_b64': (1, 8, 0, 350.40000915527344), 'vst3_controller_b64': (1, 8, 0, 350.4)}; after the host's edit: {'vst3_component_b64': (1, 8, 0, 134.4000005722046), 'vst3_controller_b64': (1, 8, 0, 134.4000005722046)}
+
+== 5. vst3: Evolution Rate 0 (no chemistry): only a note can change the field
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through inject-vst3.rawdawg (advanced), its audio stream kept, in real time (16.2 s of audio in 16.2 s, 1 stream(s))
+  ok   with Evolution Rate 0 the field view is still before any note (0 pixels changed in a second)
+  ok   after one chord the field view is another picture (three notes were injected) (5459 pixels changed, inside x 0..401, y 176..257 of the view)
+  ok   and it stays that picture: the field keeps what the notes did after they ended (0 pixels changed in a second)
+  ok   the chord on the resting field: the host's output is exactly zero before Play (10.92 s of zeros)
+  ok   the chord on the resting field: sound while the pattern plays, below the ceiling (peak 0.144 (-16.8 dBFS), RMS -29.1 dBFS over 2.40 s)
+  ok   the chord on the resting field: after Stop the output returns to exactly zero and stays there (the last 2.88 s are zeros)
+
+== 6a. vst3: sustain pedal from the host's pattern (a host finding, measured in the audio)
+  ok   rawDAWg driven through pedal-vst3.rawdawg (advanced), its audio stream kept, in real time (13.4 s of audio in 13.4 s, 1 stream(s))
+  ok   the pedal measurement is one of the two possible outcomes (the note sounds for 0.80 s; 0.8 s without the pedal, 3.3 s with it)
+  FINDING: vst3: the host's CC64 does NOT reach the plugin (the note ends with its key)
+
+== 6b. vst3: pitch bend from the host's pattern (a host finding, measured in the audio)
+  ok   rawDAWg driven through bend-vst3.rawdawg (advanced), its audio stream kept, in real time (13.4 s of audio in 13.4 s, 1 stream(s))
+  ok   the bend measurement is valid: A4 before the bend (440 Hz before, 440 Hz after)
+  FINDING: vst3: the host's pitch bend does NOT reach the plugin: +0 cents after the wheel went to its top (the plugin's range is 2 semitones)
+
+== 7. vst3: host automation of Output (0 dB falling to -30 dB over 3 s of the pattern)
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through auto-vst3.rawdawg (advanced), its audio stream kept, in real time (17.3 s of audio in 17.2 s, 1 stream(s))
+  ok   the level of a held note follows the curve (-23.9 dBFS at 0.6 s, -43.9 dBFS at 2.6 s: -20.0 dB, the curve says -20 dB)
+  FINDING: vst3: while the automation plays, the editor's Output control does NOT move (its meters do: read the screenshots)
+
+== 8. vst3: Morphogenesis → Mutation → Event Horizon as inserts of its mixer strip
+  ok   rawDAWg driven through routed-vst3.rawdawg (mixer), its audio stream kept, in real time (14.2 s of audio in 14.1 s, 1 stream(s))
+  ok   insert strip (after Mutation → Event Horizon): dark when idle, level while playing (0 -> 1744 lit pixels)
+  ok   master strip: dark when idle, level while playing (0 -> 1744 lit pixels)
+  ok   the chain's output holds sound, below full scale (peak 0.157 (-16.1 dBFS), sounding 5.88-13.44 s of 14.15 s)
+
+tally (ok / failed): setup 7/0, offline 4/0, clap 48/0, vst3 48/0
+
+PASSED: 0 failed checks
+exit status 0
+
+# ---------------------------------------------------------------------------------------------------------------
+# Run D: the same command with --steps scan,lostedit --trials 12 and without the two effects.
+# (Made with the scripts as they were at 08:32: File > Save was two plain clicks then. That the host did save in
+# every trial was checked afterwards: all 24 project folders hold recovery/project.previous.json, which the host
+# writes at each Save.)
+# ---------------------------------------------------------------------------------------------------------------
+
+$ <rawDAWg build>/rawdawg --version
+$ git -C <rawDAWg> rev-parse HEAD
+$ git -C <rawDAWg> status --porcelain
+host: rawdawg 0.1.0, built from 9c4b8a0ac9bbe246a189d7b4a10bde9e436162a0 (clean checkout)
+host binary SHA-256 5ecaaa9d773a7a067ed927dd03514febe0d62a9833c0113d4c9ad46ead84666e
+
+== 1. copy the bundles into the scratch plugin folders, define the audio device, scan
+  SHA-256 41a54f81f85639ebc613917a4dda7dbe7382fa3137627d81f0d503461b5fcce6  <scratch>/home/.clap/Morphogenesis.clap
+  SHA-256 e53cfae32607739b9eedbf3962eae1c0b90869ec3b9a7d9262e7bf4cd930cb00  <scratch>/home/.vst3/Morphogenesis.vst3/Contents/x86_64-linux/Morphogenesis.so
+$ <rawDAWg build>/rawdawg --list-audio-devices
+  audio devices the host offers: alsa:null, alsa:pulse, alsa:journey
+  ok   the host offers the paced device alsa:journey defined in the scratch home
+$ <rawDAWg build>/rawdawg --audio-smoke --device alsa:null
+  observed: on alsa:null the host's test tone ran 14845920 frames at 48000 Hz in 1.4 s (a second of tone is 48000 frames): the null device is not paced
+$ <rawDAWg build>/rawdawg --scan-plugins --catalog <scratch>/catalog.json
+  scanned clap com.leo-aa88.morphogenesis 'Morphogenesis' 0.1.0 vendor leo-aa88 instrument=True effect=False gui=True
+  scanned vst3 29DADC96D6A74DADAFBB299077E6F839 'Morphogenesis' 0.1.0 vendor leo-aa88 instrument=True effect=False gui=True
+  ok   nothing quarantined
+  ok   clap Morphogenesis is listed as an instrument with an editor, not an effect
+  ok   clap name, vendor and version are the declared ones
+  ok   vst3 Morphogenesis is listed as an instrument with an editor, not an effect
+  ok   vst3 name, vendor and version are the declared ones
+
+== 9. clap: one click in the editor (Reseed: Seed 7 becomes 8), two seconds, File › Save: is the click in the saved project? 12 times (a host finding)
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through click-clap-00.rawdawg (advanced), its audio stream kept, in real time (16.6 s of audio in 16.6 s, 1 stream(s))
+  trial 1: saved revision 0, seed [7]
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through click-clap-01.rawdawg (advanced), its audio stream kept, in real time (16.6 s of audio in 16.6 s, 1 stream(s))
+  trial 2: saved revision 1, seed [8]
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through click-clap-02.rawdawg (advanced), its audio stream kept, in real time (15.8 s of audio in 18.0 s, 1 stream(s))
+  trial 3: saved revision 0, seed [7]
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through click-clap-03.rawdawg (advanced), its audio stream kept, in real time (16.0 s of audio in 16.8 s, 1 stream(s))
+  trial 4: saved revision 1, seed [8]
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through click-clap-04.rawdawg (advanced), its audio stream kept, in real time (16.3 s of audio in 16.6 s, 1 stream(s))
+  trial 5: saved revision 1, seed [8]
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through click-clap-05.rawdawg (advanced), its audio stream kept, in real time (16.6 s of audio in 16.6 s, 1 stream(s))
+  trial 6: saved revision 0, seed [7]
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through click-clap-06.rawdawg (advanced), its audio stream kept, in real time (16.6 s of audio in 16.6 s, 1 stream(s))
+  trial 7: saved revision 1, seed [8]
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through click-clap-07.rawdawg (advanced), its audio stream kept, in real time (16.6 s of audio in 16.6 s, 1 stream(s))
+  trial 8: saved revision 1, seed [8]
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through click-clap-08.rawdawg (advanced), its audio stream kept, in real time (16.8 s of audio in 16.7 s, 1 stream(s))
+  trial 9: saved revision 1, seed [8]
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through click-clap-09.rawdawg (advanced), its audio stream kept, in real time (16.8 s of audio in 16.8 s, 1 stream(s))
+  trial 10: saved revision 1, seed [8]
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through click-clap-10.rawdawg (advanced), its audio stream kept, in real time (16.8 s of audio in 16.7 s, 1 stream(s))
+  trial 11: saved revision 0, seed [7]
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through click-clap-11.rawdawg (advanced), its audio stream kept, in real time (16.8 s of audio in 16.7 s, 1 stream(s))
+  trial 12: saved revision 0, seed [7]
+  ok   every trial saved the old seed or the new one
+  FINDING: clap: the click was missing from the saved project in 5 of 12 trials
+
+== 9. vst3: one click in the editor (Reseed: Seed 7 becomes 8), two seconds, File › Save: is the click in the saved project? 12 times (a host finding)
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through click-vst3-00.rawdawg (advanced), its audio stream kept, in real time (16.8 s of audio in 16.8 s, 1 stream(s))
+  trial 1: saved revision 1, seed [8]
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through click-vst3-01.rawdawg (advanced), its audio stream kept, in real time (16.7 s of audio in 16.8 s, 1 stream(s))
+  trial 2: saved revision 1, seed [8]
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through click-vst3-02.rawdawg (advanced), its audio stream kept, in real time (16.8 s of audio in 16.7 s, 1 stream(s))
+  trial 3: saved revision 1, seed [8]
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through click-vst3-03.rawdawg (advanced), its audio stream kept, in real time (16.8 s of audio in 16.7 s, 1 stream(s))
+  trial 4: saved revision 1, seed [8]
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through click-vst3-04.rawdawg (advanced), its audio stream kept, in real time (16.8 s of audio in 16.8 s, 1 stream(s))
+  trial 5: saved revision 1, seed [8]
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through click-vst3-05.rawdawg (advanced), its audio stream kept, in real time (16.8 s of audio in 16.8 s, 1 stream(s))
+  trial 6: saved revision 1, seed [8]
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through click-vst3-06.rawdawg (advanced), its audio stream kept, in real time (16.8 s of audio in 16.8 s, 1 stream(s))
+  trial 7: saved revision 1, seed [8]
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through click-vst3-07.rawdawg (advanced), its audio stream kept, in real time (16.8 s of audio in 16.8 s, 1 stream(s))
+  trial 8: saved revision 1, seed [8]
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through click-vst3-08.rawdawg (advanced), its audio stream kept, in real time (16.8 s of audio in 16.7 s, 1 stream(s))
+  trial 9: saved revision 1, seed [8]
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through click-vst3-09.rawdawg (advanced), its audio stream kept, in real time (16.8 s of audio in 16.8 s, 1 stream(s))
+  trial 10: saved revision 1, seed [8]
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through click-vst3-10.rawdawg (advanced), its audio stream kept, in real time (16.8 s of audio in 16.8 s, 1 stream(s))
+  trial 11: saved revision 1, seed [8]
+  movewin: 'Morphogenesis — Synth' rests at (866, 277)
+  ok   rawDAWg driven through click-vst3-11.rawdawg (advanced), its audio stream kept, in real time (16.8 s of audio in 16.8 s, 1 stream(s))
+  trial 12: saved revision 1, seed [8]
+  ok   every trial saved the old seed or the new one
+  FINDING: vst3: the click was missing from the saved project in 0 of 12 trials
+
+tally (ok / failed): setup 6/0, clap 13/0, vst3 13/0
+
+PASSED: 0 failed checks
+exit status 0
+
+# ---------------------------------------------------------------------------------------------------------------
+# Run A (excerpt: the FAIL, FINDING, observed and tally lines, under the heading of their step)
+# ---------------------------------------------------------------------------------------------------------------
+
+== 1. copy the bundles into the scratch plugin folders, define the audio device, scan
+== 2. offline render (host finding: are third-party instruments in it?)
+  FINDING: offline render with Morphogenesis as the instrument is silent, exit 0 (clap peak 0.0, vst3 peak 0.0)
+== 3. clap: open with a saved state, open the editor, Freeze, Reseed, drag a slider, Undo, Redo, play a chord, stop, save
+  FAIL that Undo took back the drag alone: the Seed is still the reseeded one
+== 4. clap: reopen, check the editor, edit in the host's parameter list, Undo, Redo, play, stop, save
+  FAIL rawDAWg driven through live-clap.rawdawg (advanced), its audio stream kept, in real time (23.4 s of audio in 23.4 s, 1 stream(s))
+  observed: the reopened editor's field view is not pixel-identical to the one before the save (a state is a recipe: the field starts again from the seed)
+== 5. clap: Evolution Rate 0 (no chemistry): only a note can change the field
+  FAIL rawDAWg driven through inject-clap.rawdawg (advanced), its audio stream kept, in real time (16.0 s of audio in 16.0 s, 1 stream(s))
+== 6a. clap: sustain pedal from the host's pattern (a host finding, measured in the audio)
+  FAIL rawDAWg driven through pedal-clap.rawdawg (advanced), its audio stream kept, in real time (12.2 s of audio in 12.1 s, 1 stream(s))
+  FINDING: clap: the host's CC64 reaches the plugin (the note is held until the pedal comes up)
+== 6b. clap: pitch bend from the host's pattern (a host finding, measured in the audio)
+  FAIL rawDAWg driven through bend-clap.rawdawg (advanced), its audio stream kept, in real time (12.2 s of audio in 12.1 s, 1 stream(s))
+  FINDING: clap: the host's pitch bend reaches the plugin: +200 cents after the wheel went to its top (the plugin's range is 2 semitones)
+== 7. clap: host automation of Output (0 dB falling to -30 dB over 3 s of the pattern)
+  FAIL rawDAWg driven through auto-clap.rawdawg (advanced), its audio stream kept, in real time (15.7 s of audio in 15.6 s, 1 stream(s))
+  FINDING: clap: while the automation plays, the editor's Output control moves with it
+== 8. clap: Morphogenesis → Mutation → Event Horizon as inserts of its mixer strip
+  FAIL rawDAWg driven through routed-clap.rawdawg (mixer), its audio stream kept, in real time (14.1 s of audio in 14.0 s, 1 stream(s))
+== 3. vst3: open with a saved state, open the editor, Freeze, Reseed, drag a slider, Undo, Redo, play a chord, stop, save
+  FAIL rawDAWg driven through live-vst3.rawdawg (advanced), its audio stream kept, in real time (32.8 s of audio in 32.7 s, 1 stream(s))
+== 4. vst3: reopen, check the editor, edit in the host's parameter list, Undo, Redo, play, stop, save
+  FAIL rawDAWg driven through live-vst3.rawdawg (advanced), its audio stream kept, in real time (23.3 s of audio in 23.3 s, 1 stream(s))
+  observed: the reopened editor's field view is not pixel-identical to the one before the save (a state is a recipe: the field starts again from the seed)
+== 5. vst3: Evolution Rate 0 (no chemistry): only a note can change the field
+  FAIL rawDAWg driven through inject-vst3.rawdawg (advanced), its audio stream kept, in real time (16.1 s of audio in 16.0 s, 1 stream(s))
+== 6a. vst3: sustain pedal from the host's pattern (a host finding, measured in the audio)
+  FAIL rawDAWg driven through pedal-vst3.rawdawg (advanced), its audio stream kept, in real time (12.2 s of audio in 12.1 s, 1 stream(s))
+  FINDING: vst3: the host's CC64 does NOT reach the plugin (the note ends with its key)
+== 6b. vst3: pitch bend from the host's pattern (a host finding, measured in the audio)
+  FINDING: vst3: the host's pitch bend does NOT reach the plugin: +0 cents after the wheel went to its top (the plugin's range is 2 semitones)
+== 7. vst3: host automation of Output (0 dB falling to -30 dB over 3 s of the pattern)
+  FINDING: vst3: while the automation plays, the editor's Output control does NOT move (its meters do: read the screenshots)
+== 8. vst3: Morphogenesis → Mutation → Event Horizon as inserts of its mixer strip
+tally (ok / failed): setup 7/0, offline 4/0, clap 42/7, vst3 45/4
+FAILED: 11 failed checks
+  failed: that Undo took back the drag alone: the Seed is still the reseeded one
+  failed: rawDAWg driven through live-clap.rawdawg (advanced), its audio stream kept, in real time
+  failed: rawDAWg driven through inject-clap.rawdawg (advanced), its audio stream kept, in real time
+  failed: rawDAWg driven through pedal-clap.rawdawg (advanced), its audio stream kept, in real time
+  failed: rawDAWg driven through bend-clap.rawdawg (advanced), its audio stream kept, in real time
+  failed: rawDAWg driven through auto-clap.rawdawg (advanced), its audio stream kept, in real time
+  failed: rawDAWg driven through routed-clap.rawdawg (mixer), its audio stream kept, in real time
+  failed: rawDAWg driven through live-vst3.rawdawg (advanced), its audio stream kept, in real time
+  failed: rawDAWg driven through live-vst3.rawdawg (advanced), its audio stream kept, in real time
+  failed: rawDAWg driven through inject-vst3.rawdawg (advanced), its audio stream kept, in real time
+  failed: rawDAWg driven through pedal-vst3.rawdawg (advanced), its audio stream kept, in real time
+exit status 1
+
+# ---------------------------------------------------------------------------------------------------------------
+# Run B (excerpt: the FAIL, FINDING, observed and tally lines, under the heading of their step)
+# ---------------------------------------------------------------------------------------------------------------
+
+== 1. copy the bundles into the scratch plugin folders, define the audio device, scan
+== 2. offline render (host finding: are third-party instruments in it?)
+  FINDING: offline render with Morphogenesis as the instrument is silent, exit 0 (clap peak 0.0, vst3 peak 0.0)
+== 3. clap: open with a saved state, open the editor, Freeze, Reseed, drag a slider, Undo, Redo, play a chord, stop, save
+  observed: that Undo took back the drag alone (the Seed is still the reseeded one)
+== 4. clap: reopen, check the editor, edit in the host's parameter list, Undo, Redo, play, stop, save
+  observed: the reopened editor's field view is not pixel-identical to the one before the save (a state is a recipe: the field starts again from the seed)
+  FAIL the host's Redo of it reaches the editor
+== 5. clap: Evolution Rate 0 (no chemistry): only a note can change the field
+== 6a. clap: sustain pedal from the host's pattern (a host finding, measured in the audio)
+  FINDING: clap: the host's CC64 reaches the plugin (the note is held until the pedal comes up)
+== 6b. clap: pitch bend from the host's pattern (a host finding, measured in the audio)
+  FINDING: clap: the host's pitch bend reaches the plugin: +200 cents after the wheel went to its top (the plugin's range is 2 semitones)
+== 7. clap: host automation of Output (0 dB falling to -30 dB over 3 s of the pattern)
+  FINDING: clap: while the automation plays, the editor's Output control moves with it
+== 8. clap: Morphogenesis → Mutation → Event Horizon as inserts of its mixer strip
+== 3. vst3: open with a saved state, open the editor, Freeze, Reseed, drag a slider, Undo, Redo, play a chord, stop, save
+  observed: that Undo took back the drag alone (the Seed is still the reseeded one)
+== 4. vst3: reopen, check the editor, edit in the host's parameter list, Undo, Redo, play, stop, save
+  observed: the reopened editor's field view is not pixel-identical to the one before the save (a state is a recipe: the field starts again from the seed)
+== 5. vst3: Evolution Rate 0 (no chemistry): only a note can change the field
+== 6a. vst3: sustain pedal from the host's pattern (a host finding, measured in the audio)
+  FINDING: vst3: the host's CC64 does NOT reach the plugin (the note ends with its key)
+== 6b. vst3: pitch bend from the host's pattern (a host finding, measured in the audio)
+  FINDING: vst3: the host's pitch bend does NOT reach the plugin: +0 cents after the wheel went to its top (the plugin's range is 2 semitones)
+== 7. vst3: host automation of Output (0 dB falling to -30 dB over 3 s of the pattern)
+  FINDING: vst3: while the automation plays, the editor's Output control does NOT move (its meters do: read the screenshots)
+== 8. vst3: Morphogenesis → Mutation → Event Horizon as inserts of its mixer strip
+tally (ok / failed): setup 7/0, offline 4/0, clap 47/1, vst3 48/0
+FAILED: 1 failed checks
+  failed: the host's Redo of it reaches the editor
+exit status 1
+
+# ---------------------------------------------------------------------------------------------------------------
+# Run C (excerpt: the FAIL, FINDING, observed and tally lines, under the heading of their step)
+# ---------------------------------------------------------------------------------------------------------------
+
+== 1. copy the bundles into the scratch plugin folders, define the audio device, scan
+== 2. offline render (host finding: are third-party instruments in it?)
+  FINDING: offline render with Morphogenesis as the instrument is silent, exit 0 (clap peak 0.0, vst3 peak 0.0)
+== 3. clap: open with a saved state, open the editor, Freeze, Reseed, drag a slider, Undo, Redo, play a chord, stop, save
+  observed: that Undo took back the drag alone (the Seed is still the reseeded one)
+  FAIL the project was saved by the host (revision 0)
+  FAIL the saved plugin state holds the patch and the editor's edits (Spectrum, the next seed, Freeze off, another rate) ((mode, seed, freeze, evolution) {'clap_state_b64': (1, 7, 0, 120.0)})
+== 4. clap: reopen, check the editor, edit in the host's parameter list, Undo, Redo, play, stop, save
+  FAIL after reopening, the editor's value of `evolution` is the one saved (pixel-identical to before the save)
+  FAIL after reopening, the editor's Seed is the reseeded one (pixel-identical)
+  observed: the reopened editor's field view is not pixel-identical to the one before the save (a state is a recipe: the field starts again from the seed)
+  observed: the value that Redo brought back is the one the drag ended on
+  FAIL the saved plugin state holds the host's edit (revision 3, (mode, seed, freeze, evolution) {'clap_state_b64': (1, 7, 0, 134.4000005722046)})
+== 5. clap: Evolution Rate 0 (no chemistry): only a note can change the field
+== 6a. clap: sustain pedal from the host's pattern (a host finding, measured in the audio)
+  FINDING: clap: the host's CC64 reaches the plugin (the note is held until the pedal comes up)
+== 6b. clap: pitch bend from the host's pattern (a host finding, measured in the audio)
+  FINDING: clap: the host's pitch bend reaches the plugin: +200 cents after the wheel went to its top (the plugin's range is 2 semitones)
+== 7. clap: host automation of Output (0 dB falling to -30 dB over 3 s of the pattern)
+  FAIL the level of a held note follows the curve (no note of 3.5 s in the audio: [(9.84, 12.799999999999999)])
+  FINDING: clap: while the automation plays, the editor's Output control moves with it
+== 8. clap: Morphogenesis → Mutation → Event Horizon as inserts of its mixer strip
+tally (ok / failed): setup 7/0, offline 4/0, clap 42/6
+FAILED: 6 failed checks
+  failed: the project was saved by the host
+  failed: the saved plugin state holds the patch and the editor's edits (Spectrum, the next seed, Freeze off, another rate)
+  failed: after reopening, the editor's value of `evolution` is the one saved (pixel-identical to before the save)
+  failed: after reopening, the editor's Seed is the reseeded one (pixel-identical)
+  failed: the saved plugin state holds the host's edit
+  failed: the level of a held note follows the curve
+exit status 1
