@@ -30,7 +30,7 @@ software OpenGL), no sound card, shared with other workloads. Everything below w
 | 6 | MOR-09/10 adapters, packages | done on Linux and Windows (gnu build); MSVC and validators not run |
 | 7 | MOR-08 editor, MOR-11 presets | done; seven real screenshots; 238-file listening set |
 | 8 | MOR-12/13/14 | resilience tests, 30-minute soak (core and both packaged ABIs), mutation check, packages, ABI smoke, licence audit, Windows (gnu) run, a local release replay and the rawDAWg journey (both formats, Linux) done |
-| 9 | MOR-15 owner listening | NOT RUN (owner) |
+| 9 | MOR-15 owner listening | first listening 2026-12-30: **fail** (static, similar presets); motion added in answer (ADR 0006), not yet heard |
 
 The gate table is `docs/verification/README.md`; measured numbers are in `docs/verification/acceptance.md` and the
 ADRs.
@@ -140,7 +140,9 @@ host: an instrument track with Morphogenesis; any effect after it (Mutation, Eve
 ## Owner decisions needed
 
 1. **Colony** (ADR 0004, amendment 1): accept as is, or approve any of (a) output scale ½ instead of ⅛, (b) strike
-   on √activity, (c) re-excitation along the resonator's phase.
+   on √activity, (c) re-excitation along the resonator's phase. Asked twice; the owner has not answered. With
+   motion in, Colony is the one engine that still does not evolve audibly: its six presets are the open part of
+   the owner's complaint.
 2. **Table interpolation** (ADR 0004, amendment 2): accept −35 dB worst case, or approve larger tables or cubic
    interpolation.
 3. Vendor `leo-aa88`, CLAP ID `com.leo-aa88.morphogenesis`, the two VST3 class IDs (ADR 0001), licence expression
@@ -153,8 +155,38 @@ host: an instrument track with Morphogenesis; any effect after it (Mutation, Eve
    code should include an AI_NOTICE.md file". No such file was created: whether this repository should carry one
    is the owner's call.
 
+## After the first listening (2026-12-30): motion, ADR 0006
+
+The owner listened to the presets of `9b6f841` and found most of them **static and similar in tone**: the first
+MOR-15 result, a fail. Measurements agreed (ADR 0006, "Why"). The owner directed six changes and an acceptance
+test. State on commit `01c33e4` (all local, nothing pushed):
+
+| Item | State |
+|---|---|
+| ADR 0006 (design, invariants, the 13 parameters 127…139, state version 2 with a strict version 1 reader) | written; its lobe is cos⁶⁴ in the code and still says cos⁸ in two places of the text: **fix the text** |
+| Motion clock, drifting Feed/Kill/Diffusion, moving scan path (orbit, spin, breathe, morph), second probe, directional spectrum, disturbances during held notes | implemented in `crates/core` (`motion.rs`, `readout/scan.rs`, `readout/spectrum.rs`, `engine.rs`, `voice.rs`, `field/injection.rs`); reachable from the editor and both formats (the adapters are generic over the schema) |
+| Defaults are the old instrument | the recorded render `cargo xtask render --preset "Bioluminescence" --input chord --seconds 15` had sha256 `bb65a863…6711a` before the presets were retuned, with the new code: identical |
+| 60-second acceptance test, loudness-matched near-duplicates | `mor_core::analysis::evolution`; `mor11_factory` (10 tests pass); stopping the motion clock on purpose fails it |
+| Presets | all 18 retuned; the 12 Scan and Spectrum presets pass the floors (two-second flux 0.13…0.52, was 0.00…0.43 with eight below 0.10); **Colony stays below −60 dB(A) field-only on a held note** (recorded in `mor11_factory::colony_on_a_held_note_is_measured_and_is_still_faint`) |
+| Editor | the 13 controls are placed; the readout picture moved under the field; initial size 1100×840 (was 1100×700). **Not done:** the overlay draws the path's centre and radius as published but not its morph, angle or the second probe; no new screenshots; `mor08` has no test of the new controls beyond the generic ones |
+| `mor13_motion` (each law against an independent reference, partition invariance with motion on, flat field silent with motion on, pulse positions) | **NOT WRITTEN** |
+| Mutations for the new laws in `scripts/mutation_check.py` | **NOT ADDED** (only checked by hand: clock stopped → acceptance test fails) |
+| User guide, README, CHANGELOG, AGENTS.md (27 → 40 parameters, state version 2), `docs/verification/` | **NOT UPDATED** |
+| Listening set, bench, soak, Windows run, packages, rawDAWg journey | **all predate motion**: rerun |
+| FitzHugh–Nagumo and Brusselator investigation (offline, ADR 0007) | **NOT STARTED** |
+
+Commands run on `01c33e4`: `cargo fmt --all -- --check` exit 0; `cargo clippy --workspace --all-targets --locked
+--offline -- -D warnings` exit 0; `cargo test -p morphogenesis-core` exit 0 (48 unit, 197 in the suites);
+`MOR_REQUIRE_DISPLAY=1 DISPLAY=:0 LIBGL_ALWAYS_SOFTWARE=1 cargo test --workspace --locked --offline --no-fail-fast`
+passed on `da93497` after the adapter test constants were updated (not rerun as a whole on `01c33e4`). Windows
+clippy, release build, packages, deny, release scripts: not rerun.
+
+The exploration tool: `cargo run --release -p morphogenesis-core --example motion [-- --set key=value] [file]`.
+
 ## Next concrete action
 
-Owner: listen to `artifacts/listening/` (regenerate with `cargo xtask listen --out artifacts/listening`), decide 1–5.
-Agent, once authorized: push the branch and read CI's Ubuntu (Xvfb) and Windows (MSVC) jobs; fix what they find;
-rerun the gates above on the final commit.
+Agent: finish the motion slice in this order: `mor13_motion` and its mutations; the editor overlay of a bent,
+turned and cross-read path; the user guide and the other documents; rerun every gate and regenerate the listening
+set; then the FitzHugh–Nagumo and Brusselator investigation.
+Owner: listen again (`cargo xtask listen --out artifacts/listening`), decide 1–5 (Colony first).
+Agent, once authorized: push the branch and read CI's Ubuntu (Xvfb) and Windows (MSVC) jobs.
