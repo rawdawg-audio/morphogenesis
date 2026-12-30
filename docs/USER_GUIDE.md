@@ -12,9 +12,10 @@ There is one field per plugin instance; all eight voices read it, and every note
 ## Three things to know first
 
 1. **Notes change the instrument.** A note-on converts some of the reactant into product around a place that
-   belongs to its key (the pitch class runs left to right, the octave top to bottom). The disturbance stays after
-   the note ends and grows, spreads or dies by the chemistry. The same key played later is heard through a field the
-   earlier notes changed. With the same seed and the same notes at the same times, a performance repeats exactly.
+   belongs to its key (the pitch class runs left to right, the octave from the bottom of the picture upwards). The
+   disturbance stays after the note ends and grows, spreads or dies by the chemistry. The same key played later is
+   heard through a field the earlier notes changed. With the same seed and the same notes at the same times, a
+   performance repeats exactly.
 2. **The field has its own time.** It advances while the host is processing audio, at the Evolution Rate, whether
    or not a note sounds. Nothing sounds without a note. When the host stops processing (transport stopped in some
    hosts, a bypassed or suspended track), the field stops too and continues where it was.
@@ -61,8 +62,8 @@ now (**Activity Excitation**): up when the region fills, down when it empties. I
 - On a field that is not changing, a Colony note is one strike that dies away, by design. **A held note keeps
   sounding only while the field keeps changing under it**: with a chemistry that never settles (Feed 0.014 to
   0.022), with the Motion drifts, or with Disturbances from the held key.
-- The top row of regions rings resonators 1 to 4, the next 5 to 8, and so on down the field. Where product is
-  decides which partials sound. In a chemistry where product dies out (Feed 0.010 to 0.014 with Kill about 0.052
+- The bottom row of regions in the picture rings resonators 1 to 4, the next row up 5 to 8, and so on to the top.
+  Where product is decides which partials sound. In a chemistry where product dies out (Feed 0.010 to 0.014 with Kill about 0.052
   to 0.055), the field holds only what your notes and their disturbances put there, so each key rings the partials
   around its own place, and they change as the disturbances move outwards.
 - **Inharmonicity** stretches the sixteen resonators away from the harmonic series and lets each region's fullness

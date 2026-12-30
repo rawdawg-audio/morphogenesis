@@ -50,7 +50,7 @@ Engine is read when a note starts; sounding notes keep theirs and all read the s
   at most 16 substeps per tick, set by Evolution Rate. Not the wall clock, not the tempo, not
   the block size. The same seed and the same notes at the same times render the same audio.
 - **Notes that play the field.** A note-on converts reactant to product around its key's place
-  (pitch class left to right, octave top to bottom), mass-preserving, on the next tick. The
+  (pitch class left to right, octave from the bottom up), mass-preserving, on the next tick. The
   disturbance outlives the note.
 - **Eight voices**, ADSR and velocity, pitch bend, sustain pedal, zero latency, a protective
   output ceiling at 0.99, exact silence when nothing sounds (whatever the field does).

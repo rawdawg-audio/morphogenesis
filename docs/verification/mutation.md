@@ -345,23 +345,31 @@ NOT RUN means the guard's test target does not exist yet.
 
 ## What was run, and on which tree
 
-The table above is the **full run on the final tree**: `python3 scripts/mutation_check.py --jobs 6 --offline --work
-<scratch>/mutation-full --out docs/verification/mutation.md` with `MOR_REQUIRE_DISPLAY=1 DISPLAY=:0
-LIBGL_ALWAYS_SOFTWARE=1`, 2026-12-30, commit `e72305e` plus the documents written since (no source change), in six
-private copies under the session's scratch directory with their own target directories. The working tree was only
-read. The machine was shared with a second heavy job at the time (load average up to 75).
+The table above is the **full run of 2026-12-30 with Colony as amended** (ADR 0004, amendment 1): `python3
+scripts/mutation_check.py --offline --jobs 6 --out docs/verification/mutation.md` with `DISPLAY=:0
+LIBGL_ALWAYS_SOFTWARE=1`, on commit `9de5132` plus the then uncommitted Colony change, in six private copies under
+`target/mutation` with their own target directories. The working tree was only read. That tree became commit
+`500f5ee` with three edits that change no behaviour (three test initializers rewritten for a lint, two help texts
+reworded); the nineteen mutants of Colony were run again on `500f5ee` itself (`--only …`, 19 of 19 killed in 122 s).
+The load average reached 46 during the run.
 
-**301 of 303 killed by their guard in that run; 302 of 303 counting the re-run below.** Every defect TDD §12 names is
+**328 of 329 killed by their guard.** No mutant was invalid and no guard was missing. Every defect TDD §12 names is
 among the killed: in-place diffusion, wrap and stencil, reversed feed and kill, the positivity transfer and the
 envelope checks, a static field, an ignored Seed, injection and Freeze, a per-block clock and the step credit, the
 band limit and phase continuity, the 2-D normalization, undamped resonance, a lenient state reader, lost note-offs,
 allocation on the audio path and the counting guard itself, the inventory and display-skip checks, and the release
-scripts' own gates.
+scripts' own gates. So are the 21 mutants of motion (ADR 0006) and the eight of the amended Colony law: the
+excitation towards the real axis (the design's law before the amendment, killed by the unit tests of the law, by the
+held note on the production engine and by the presets' acceptance test), towards 1, additive, divided by the
+power, an empty resonator never restarted or restarted without the convex factor, and the output scale at a
+quarter and at the design's eighth.
 
 | Mutant | Verdict | Why |
 |---|---|---|
-| `clap-restore-dropped` | **KILLED on re-run** | In the full run it is INVALID ("the run failed without a failing test"): its test binary did not finish under the load. Run alone afterwards (`--only clap-restore-dropped`, the same tree): KILLED in 4 s by `a_state_loaded_while_playing_replaces_the_patch_restarts_the_field_and_keeps_the_notes_sounding` |
 | `state-non-finite` | **equivalent (unreachable)** | The reader's own check for a non-finite number can never fire: `serde_json` refuses `NaN`, `Infinity` and `1e999` before the visitor sees them, and `is_valid_plain` would refuse the value again. Survives every test target of the core, as it must |
+
+Earlier full runs: 303 mutants on `e72305e` (301 killed in the run, `clap-restore-dropped` invalid under load and
+killed when run alone, the same equivalent survivor). `clap-restore-dropped` is KILLED in this run.
 
 ## History: what the first run found
 
@@ -377,8 +385,9 @@ verdict in that run; it now waits, bounded, for real overlap. All of these are K
 
 ## Not covered by this check
 
-The mutant list is a chosen set, not every possible defect: 150 core mutants written for this instrument, 85 core
-and 34 editor and adapter mutants carried over from Attractor's list (each still applies to exactly one place), and
-34 for the scripts, the workflows and the test support. Six further adapter mutants suggested while the VST3 adapter
+The mutant list is a chosen set, not every possible defect: 174 core mutants written for this instrument (150 before
+motion, 19 for motion, 5 more for the amended Colony law), 85 core and 34 editor and adapter mutants carried over
+from Attractor's list (each still applies to exactly one place), 2 for the editor's motion overlay, and 34 for the
+scripts, the workflows and the test support. Six further adapter mutants suggested while the VST3 adapter
 was written (a refused setup that does not block activation, the list flag, telemetry publishing, the bend
 conversion, note-end draining, the controller rank) are not in the list yet.

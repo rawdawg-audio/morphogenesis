@@ -103,7 +103,8 @@ Same field (default patch after two seconds), A3, velocity 1, Output +6 dB, Anch
 | Colony (decay 2 s) | −32.4 dBFS | −31.7 dB | 1942 Hz | struck and fed: level motion 1.44 dB |
 
 (Colony before amendment 1: −45.6 dBFS, −45.0 dB, 1960 Hz, 1.87 dB.) Spectral shape distances (0 identical … 1.414
-nothing in common): Scan–Spectrum 0.855, Scan–Colony 1.177, Spectrum–Colony 1.305. The three are measurably different sounds from one field. Whether they are *musically*
+nothing in common): Scan–Spectrum 0.855, Scan–Colony 1.177, Spectrum–Colony 1.305. The three are measurably
+different sounds from one field. Whether they are *musically*
 distinct is the owner's listening (MOR-15).
 
 ## Work budget (TDD §8, §14)
@@ -192,26 +193,26 @@ machine is not dedicated-hardware evidence.
    the last half second is 9 to 12 % of the first for keys 33, 57 and 93 alike (within 4 % of each other), where
    the unfed strike would be `2e−9` of it (`mor03::a_held_colony_note_is_fed_by_a_changing_field`).
 
-   *What a held note needs, measured over Feed 0.010…0.058 × Kill 0.041…0.063 (ring 1.5 s, one key, 40 s).* The
-   field feeds a held note by itself only in a narrow band (Feed 0.014…0.022 with the Kill values where the
-   pattern never settles): −27 to −35 dB(A) there, silence within seconds everywhere else, because a settled
-   field moves no tile. Outside that band a held note is fed by what moves the field: chemistry drift (Motion
-   Rate 0.2 to 0.6 Hz gives −28 to −35 dB(A) on fields that would otherwise settle; some combinations of Feed
-   and Kill drift without disturbances drift the field into extinction, a supported outcome and a bad preset) and
+   *What a held note needs, measured over Feed 0.010…0.058 × Kill 0.041…0.063 (ring 1.5 s, one key, 40 s).* The field
+   feeds a held note by itself only in a narrow band (Feed 0.014…0.022 with the Kill values where the pattern never
+   settles): −27 to −35 dB(A) there, and silence once the strike has rung out everywhere else, because a settled
+   field moves no tile. Outside that band a held note is fed by what moves the field: chemistry drift (Motion Rate
+   0.2 to 0.6 Hz gives −28 to −35 dB(A) on fields that would otherwise settle; some combinations of Feed and Kill
+   drift without disturbances take the field into extinction, a supported outcome and a bad preset) and
    disturbances.
 
-   *What tells two Colony sounds apart, measured.* With every region about equally full, the loudness-matched
-   average tone of a held note depends on Inharmonicity and on the Anchor and on little else: ring time moves it
-   by 0.00 to 0.02 and the chemistry of a full field by 0.03 to 0.15, Inharmonicity 0 → 0.15 → 1 by 0.32 and 0.33,
-   Anchor 0 → 0.25 → 0.5 by 0.21 and 0.39. A first retune used the Anchor (0.25 to 0.45) to separate the presets and was thrown away: above
-   the low register those presets were the anchor's sine again (one key at 1047 Hz: level steady to 0.1 to 0.3 dB,
-   flux at two seconds 0.08 to 0.19 against 0.38 and 0.65 for the field-only presets; A-weighting had hidden a
-   110 Hz sine on the low key), which is what the owner had heard in the earlier set. What
-   the field itself offers instead: in a chemistry where product dies out (Kill from 0.050 at Feed 0.010, from
-   0.053 at Feed 0.014), the field holds only what notes and their disturbances put there, so only the regions around the
-   key's place ring, and the set moves as the pulses spiral outwards. At one to one and a half disturbances a
-   second that tone is 0.30 to 0.64 away from the full-field tone at the same Inharmonicity; at four a second
-   the pulses cover the field and the difference is gone (0.11 to 0.19).
+   *What tells two Colony sounds apart, measured.* With every region about equally full, the loudness-matched average
+   tone of a held note depends on Inharmonicity and on the Anchor and on little else: ring time moves it by 0.00 to
+   0.02 and the chemistry of a full field by 0.03 to 0.15, Inharmonicity 0 → 0.15 → 1 by 0.32 and 0.33, Anchor 0 →
+   0.25 → 0.5 by 0.21 and 0.39. A first retune used the Anchor (0.25 to 0.45) to separate the presets and was thrown
+   away: above the low register those presets were the anchor's sine again (one key at 1047 Hz: level steady to 0.1 to
+   0.3 dB, flux at two seconds 0.08 to 0.19 against 0.38 and 0.65 for the field-only presets; A-weighting had hidden a
+   110 Hz sine on the low key), which is what the owner had heard in the earlier set. What the field itself offers
+   instead: in a chemistry where product dies out (Kill from 0.050 at Feed 0.010, from 0.053 at Feed 0.014), the field
+   holds only what notes and their disturbances put there, so only the regions around the key's place ring, and the
+   set moves as the pulses spiral outwards. At one to one and a half disturbances a second that tone is 0.30 to 0.64
+   away from the full-field tone at the same Inharmonicity; at four a second the pulses cover the field and the
+   difference is gone (0.11 to 0.19).
 
    *The six presets, all with Anchor 0* (one key, A2, held 60 s, `mor11_factory`):
 
@@ -233,15 +234,15 @@ machine is not dedicated-hardware evidence.
    First strikes from the field alone: −9 to −28 dBFS on the new field and three notes later
    (`colony_presets_strike_audibly_from_the_field_alone`; the earlier set's first strikes were at −38 to −41).
 
-   *Accepted limitations of the result.* (1) The three presets on a dying field are the quietest of the six and
-   sit at Output +6 dB, the top of its range: they are sparse by construction (one to three regions ring at a
-   time). (2) In the top octaves the partials above 0.40·f_s are masked, and the average tone of the full-field
-   presets converges (Insectoid Cavern and Symbiotic Pulse are 0.09 apart on C6); they still differ in time, a
-   0.3 s flicker against a 3.5 s drone, which the average-tone measure does not see. (3) A Colony strike is peaky:
-   all sixteen partials of a voice start in phase (the TDD's strike). The `chord` fixture peaks at 0.37 to 0.61
-   in the six Colony presets (0.46 in Bioluminescence, 0.33 in Harmonic Garden), below the ceiling's knee of 0.85
-   in all of them; single notes of every preset stay below 0.85 by test (`mor11`). Larger chords will reach the
-   knee sooner in Colony than in the other engines. (4) Whether any of this *sounds* right is the owner's listening (MOR-15).
+   *Accepted limitations of the result.* (1) The three presets on a dying field are the quietest of the six and sit at
+   Output +6 dB, the top of its range: they are sparse by construction (one to three regions ring at a time). (2) In
+   the top octaves the partials above 0.40·f_s are masked, and the average tone of the full-field presets converges
+   (Insectoid Cavern and Symbiotic Pulse are 0.09 apart on C6); they still differ in time, a 0.3 s flicker against a
+   3.5 s drone, which the average-tone measure does not see. (3) A Colony strike is peaky: all sixteen partials of a
+   voice start in phase (the TDD's strike). The `chord` fixture peaks at 0.37 to 0.61 in the six Colony presets (0.46
+   in Bioluminescence, 0.33 in Harmonic Garden), below the ceiling's knee of 0.85 in all of them; single notes of
+   every preset stay below 0.85 by test (`mor11`). Larger chords will reach the knee sooner in Colony than in the
+   other engines. (4) Whether any of this *sounds* right is the owner's listening (MOR-15).
 
    *Mutants* (`scripts/mutation_check.py`): the excitation towards the real axis (the TDD's law), towards 1,
    additive, divided by the power, an empty resonator never restarted or restarted without the convex factor,

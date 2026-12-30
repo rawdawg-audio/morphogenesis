@@ -1,11 +1,11 @@
 # Benchmark (TDD §14, MOR-06 / MOR-12)
 
-`cargo xtask bench --seconds 10 --package dist/morphogenesis-0.1.0-linux-x86_64 --target-minutes 10`, Morphogenesis 0.1.0, revision `7a1e409042bd6f31b04317216e826e013980795c`.
+`cargo xtask bench --seconds 10 --package dist/morphogenesis-0.1.0-linux-x86_64 --target-minutes 10`, Morphogenesis 0.1.0, revision `500f5ee68deb5767c675f2bce27b7bf89fbb5695+dirty`.
 
 * CPU: 12th Gen Intel(R) Core(TM) i7-12650H (16 logical cores)
 * OS: linux 5.15.167.4-microsoft-standard-WSL2
 * CPUs this run was allowed on: 0-15
-* Load average of the machine when the run started (1, 5, 15 minutes): 21.50 21.89 14.48
+* Load average of the machine when the run started (1, 5, 15 minutes): 2.03 4.27 12.76
 * Compiler: Rust 1.99.0 (b940084d7 2026-09-28) (release profile: opt-level 3, thin LTO, 4 codegen units), target `x86_64-unknown-linux-gnu`
 * Length of each case: 10 s of audio after 0.1 s of warm-up
 * Measured: wall-clock time of each process call on one thread at normal priority. For the core that is
@@ -31,54 +31,54 @@ contains a tick cannot meet the block's deadline by design (TDD §14): the tick'
 
 | Case | kHz | Block | Voices S/Sp/C | Blocks | Which | Mean µs | p50 µs | p95 µs | p99 µs | p99.9 µs | Max µs | p99 of deadline | Max of deadline | Over deadline |
 |---|---:|---:|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 1875 | all | 286.7 | 197.6 | 522.8 | 722.0 | 864.7 | 880.7 | 13.5 % | 16.5 % | 0 |
-| 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 600 | with a tick | 475.0 | 448.9 | 673.6 | 809.7 | 866.6 | 880.7 | 15.2 % | 16.5 % | 0 |
-| 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 1275 | no tick | 198.0 | 190.7 | 273.7 | 335.2 | 392.8 | 426.3 | 6.3 % | 8.0 % | 0 |
-| 8 voices on three engines, automation | 48 | 64 | 3/2/3 | 7500 | all | 70.7 | 47.7 | 298.5 | 348.5 | 539.9 | 669.3 | 26.1 % | 50.2 % | 0 |
-| 8 voices on three engines, automation | 48 | 64 | 3/2/3 | 600 | with a tick | 318.9 | 305.4 | 453.9 | 542.4 | 604.8 | 669.3 | 40.7 % | 50.2 % | 0 |
-| 8 voices on three engines, automation | 48 | 64 | 3/2/3 | 6900 | no tick | 49.1 | 46.9 | 62.4 | 95.0 | 221.7 | 260.2 | 7.1 % | 19.5 % | 0 |
-| 8 voices on three engines, automation | 96 | 128 | 3/2/3 | 7500 | all | 120.7 | 92.7 | 342.1 | 416.6 | 651.7 | 666.3 | 31.2 % | 50.0 % | 0 |
-| 8 voices on three engines, automation | 96 | 128 | 3/2/3 | 600 | with a tick | 373.3 | 351.0 | 558.8 | 656.3 | 663.6 | 666.3 | 49.2 % | 50.0 % | 0 |
-| 8 voices on three engines, automation | 96 | 128 | 3/2/3 | 6900 | no tick | 98.8 | 92.4 | 148.8 | 202.5 | 306.7 | 497.5 | 15.2 % | 37.3 % | 0 |
-| 8 voices on three engines, automation | 192 | 256 | 3/2/3 | 7500 | all | 212.9 | 184.3 | 433.7 | 513.4 | 737.2 | 936.9 | 38.5 % | 70.3 % | 0 |
-| 8 voices on three engines, automation | 192 | 256 | 3/2/3 | 600 | with a tick | 462.1 | 443.1 | 619.6 | 762.7 | 814.8 | 936.9 | 57.2 % | 70.3 % | 0 |
-| 8 voices on three engines, automation | 192 | 256 | 3/2/3 | 6900 | no tick | 191.2 | 181.8 | 258.6 | 339.6 | 420.9 | 646.3 | 25.5 % | 48.5 % | 0 |
-| 8 voices on three engines, automation | 48 | 16 | 3/2/3 | 30000 | all | 21.7 | 13.8 | 24.2 | 317.9 | 557.3 | 781.0 | 95.4 % | 234.3 % | 205 |
-| 8 voices on three engines, automation | 48 | 16 | 3/2/3 | 600 | with a tick | 347.8 | 317.9 | 557.3 | 628.8 | 663.7 | 781.0 | 188.6 % | 234.3 % | 205 |
-| 8 voices on three engines, automation | 48 | 16 | 3/2/3 | 29400 | no tick | 15.0 | 13.8 | 21.9 | 29.3 | 100.1 | 242.1 | 8.8 % | 72.6 % | 0 |
-| 8 voices on three engines, automation | 48 | 1 | 3/2/3 | 480000 | all | 1.4 | 0.9 | 1.4 | 1.8 | 285.0 | 682.2 | 8.8 % | 3274.4 % | 737 |
-| 8 voices on three engines, automation | 48 | 1 | 3/2/3 | 600 | with a tick | 332.0 | 302.9 | 519.1 | 595.9 | 643.5 | 682.2 | 2860.5 % | 3274.4 % | 600 |
-| 8 voices on three engines, automation | 48 | 1 | 3/2/3 | 479400 | no tick | 1.0 | 0.9 | 1.4 | 1.8 | 4.9 | 233.7 | 8.6 % | 1121.5 % | 137 |
-| 8 voices on three engines, steady | 48 | 256 | 3/2/3 | 1875 | all | 314.1 | 212.2 | 700.6 | 871.5 | 931.7 | 972.7 | 16.3 % | 18.2 % | 0 |
-| 8 voices on three engines, steady | 48 | 256 | 3/2/3 | 600 | with a tick | 533.1 | 481.9 | 851.1 | 900.6 | 963.1 | 972.7 | 16.9 % | 18.2 % | 0 |
-| 8 voices on three engines, steady | 48 | 256 | 3/2/3 | 1275 | no tick | 211.1 | 193.2 | 311.3 | 334.5 | 380.6 | 396.7 | 6.3 % | 7.4 % | 0 |
-| note storm (a steal and an injection every 128 frames) | 48 | 256 | 3/2/3 | 1875 | all | 289.1 | 196.9 | 551.6 | 840.5 | 1100.7 | 1111.1 | 15.8 % | 20.8 % | 0 |
-| note storm (a steal and an injection every 128 frames) | 48 | 256 | 3/2/3 | 600 | with a tick | 492.8 | 457.0 | 789.5 | 1047.2 | 1102.9 | 1111.1 | 19.6 % | 20.8 % | 0 |
-| note storm (a steal and an injection every 128 frames) | 48 | 256 | 3/2/3 | 1275 | no tick | 193.3 | 180.1 | 277.6 | 411.7 | 647.6 | 845.2 | 7.7 % | 15.8 % | 0 |
-| repeated reseed (every second tick) | 48 | 256 | 3/2/3 | 1875 | all | 354.6 | 246.2 | 759.2 | 942.1 | 1272.5 | 1289.9 | 17.7 % | 24.2 % | 0 |
-| repeated reseed (every second tick) | 48 | 256 | 3/2/3 | 600 | with a tick | 607.5 | 554.5 | 906.1 | 1013.0 | 1285.7 | 1289.9 | 19.0 % | 24.2 % | 0 |
-| repeated reseed (every second tick) | 48 | 256 | 3/2/3 | 1275 | no tick | 235.6 | 219.5 | 328.3 | 418.9 | 582.1 | 630.8 | 7.9 % | 11.8 % | 0 |
-| repeated state load (every second tick) | 48 | 256 | 3/2/3 | 1875 | all | 324.0 | 224.7 | 630.5 | 820.0 | 951.3 | 1153.8 | 15.4 % | 21.6 % | 0 |
-| repeated state load (every second tick) | 48 | 256 | 3/2/3 | 600 | with a tick | 552.0 | 529.7 | 794.8 | 900.5 | 952.9 | 1153.8 | 16.9 % | 21.6 % | 0 |
-| repeated state load (every second tick) | 48 | 256 | 3/2/3 | 1275 | no tick | 216.7 | 211.7 | 284.6 | 359.5 | 488.4 | 508.7 | 6.7 % | 9.5 % | 0 |
-| Scan alone, 8 voices | 48 | 256 | 8/0/0 | 1875 | all | 183.7 | 76.4 | 466.2 | 609.0 | 729.8 | 1211.1 | 11.4 % | 22.7 % | 0 |
-| Scan alone, 8 voices | 48 | 256 | 8/0/0 | 600 | with a tick | 414.9 | 393.2 | 595.6 | 668.7 | 1097.6 | 1211.1 | 12.5 % | 22.7 % | 0 |
-| Scan alone, 8 voices | 48 | 256 | 8/0/0 | 1275 | no tick | 74.9 | 69.6 | 106.5 | 131.5 | 263.8 | 533.3 | 2.5 % | 10.0 % | 0 |
-| Spectrum alone, 8 voices | 48 | 256 | 0/8/0 | 1875 | all | 166.2 | 71.0 | 426.5 | 554.3 | 657.5 | 742.9 | 10.4 % | 13.9 % | 0 |
-| Spectrum alone, 8 voices | 48 | 256 | 0/8/0 | 600 | with a tick | 375.9 | 360.3 | 493.0 | 583.9 | 703.4 | 742.9 | 10.9 % | 13.9 % | 0 |
-| Spectrum alone, 8 voices | 48 | 256 | 0/8/0 | 1275 | no tick | 67.5 | 64.7 | 88.3 | 111.8 | 148.9 | 173.4 | 2.1 % | 3.3 % | 0 |
-| Colony alone, 8 voices | 48 | 256 | 0/0/8 | 1875 | all | 566.8 | 479.1 | 891.5 | 1124.5 | 1446.9 | 1934.1 | 21.1 % | 36.3 % | 0 |
-| Colony alone, 8 voices | 48 | 256 | 0/0/8 | 600 | with a tick | 796.5 | 766.1 | 1092.5 | 1251.2 | 1517.7 | 1934.1 | 23.5 % | 36.3 % | 0 |
-| Colony alone, 8 voices | 48 | 256 | 0/0/8 | 1275 | no tick | 458.7 | 450.7 | 569.4 | 646.8 | 861.0 | 1187.5 | 12.1 % | 22.3 % | 0 |
-| field only, no voices | 48 | 256 | 0/0/0 | 1875 | all | 105.5 | 2.0 | 366.7 | 506.2 | 623.2 | 633.4 | 9.5 % | 11.9 % | 0 |
-| field only, no voices | 48 | 256 | 0/0/0 | 600 | with a tick | 325.5 | 306.8 | 490.4 | 553.3 | 631.2 | 633.4 | 10.4 % | 11.9 % | 0 |
-| field only, no voices | 48 | 256 | 0/0/0 | 1275 | no tick | 2.0 | 1.9 | 3.6 | 4.0 | 7.9 | 16.5 | 0.1 % | 0.3 % | 0 |
-| frozen field, 8 voices on three engines | 48 | 256 | 3/2/3 | 1875 | all | 220.1 | 206.6 | 284.9 | 436.1 | 661.0 | 930.0 | 8.2 % | 17.4 % | 0 |
-| frozen field, 8 voices on three engines | 48 | 256 | 3/2/3 | 600 | with a tick | 224.3 | 212.9 | 288.2 | 430.5 | 661.0 | 661.1 | 8.1 % | 12.4 % | 0 |
-| frozen field, 8 voices on three engines | 48 | 256 | 3/2/3 | 1275 | no tick | 218.2 | 205.5 | 280.5 | 436.1 | 572.4 | 930.0 | 8.2 % | 17.4 % | 0 |
-| every motion control at full depth, 8 voices on three engines | 48 | 256 | 3/2/3 | 1875 | all | 335.4 | 221.4 | 641.6 | 894.9 | 1061.3 | 1215.5 | 16.8 % | 22.8 % | 0 |
-| every motion control at full depth, 8 voices on three engines | 48 | 256 | 3/2/3 | 600 | with a tick | 593.4 | 564.8 | 848.4 | 980.0 | 1187.0 | 1215.5 | 18.4 % | 22.8 % | 0 |
-| every motion control at full depth, 8 voices on three engines | 48 | 256 | 3/2/3 | 1275 | no tick | 214.0 | 205.8 | 278.5 | 336.5 | 458.9 | 591.4 | 6.3 % | 11.1 % | 0 |
+| 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 1875 | all | 239.7 | 172.3 | 423.7 | 482.7 | 633.4 | 878.1 | 9.1 % | 16.5 % | 0 |
+| 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 600 | with a tick | 396.9 | 395.8 | 467.6 | 547.5 | 701.6 | 878.1 | 10.3 % | 16.5 % | 0 |
+| 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 1275 | no tick | 165.7 | 167.2 | 186.5 | 245.2 | 361.1 | 431.7 | 4.6 % | 8.1 % | 0 |
+| 8 voices on three engines, automation | 48 | 64 | 3/2/3 | 7500 | all | 60.7 | 43.0 | 265.4 | 290.7 | 368.0 | 622.7 | 21.8 % | 46.7 % | 0 |
+| 8 voices on three engines, automation | 48 | 64 | 3/2/3 | 600 | with a tick | 271.6 | 273.0 | 304.1 | 376.3 | 483.2 | 622.7 | 28.2 % | 46.7 % | 0 |
+| 8 voices on three engines, automation | 48 | 64 | 3/2/3 | 6900 | no tick | 42.4 | 42.9 | 48.4 | 56.2 | 137.7 | 381.7 | 4.2 % | 28.6 % | 0 |
+| 8 voices on three engines, automation | 96 | 128 | 3/2/3 | 7500 | all | 102.8 | 84.9 | 304.3 | 339.2 | 459.3 | 678.3 | 25.4 % | 50.9 % | 0 |
+| 8 voices on three engines, automation | 96 | 128 | 3/2/3 | 600 | with a tick | 314.3 | 315.3 | 363.6 | 496.1 | 615.6 | 678.3 | 37.2 % | 50.9 % | 0 |
+| 8 voices on three engines, automation | 96 | 128 | 3/2/3 | 6900 | no tick | 84.4 | 83.7 | 96.6 | 162.0 | 293.8 | 459.3 | 12.1 % | 34.5 % | 0 |
+| 8 voices on three engines, automation | 192 | 256 | 3/2/3 | 7500 | all | 182.7 | 165.0 | 378.8 | 435.3 | 584.6 | 830.2 | 32.6 % | 62.3 % | 0 |
+| 8 voices on three engines, automation | 192 | 256 | 3/2/3 | 600 | with a tick | 400.2 | 396.4 | 479.2 | 612.5 | 762.0 | 830.2 | 45.9 % | 62.3 % | 0 |
+| 8 voices on three engines, automation | 192 | 256 | 3/2/3 | 6900 | no tick | 163.8 | 161.7 | 189.6 | 264.7 | 388.2 | 719.4 | 19.9 % | 54.0 % | 0 |
+| 8 voices on three engines, automation | 48 | 16 | 3/2/3 | 30000 | all | 15.6 | 10.9 | 12.5 | 242.9 | 295.2 | 543.8 | 72.9 % | 163.1 % | 14 |
+| 8 voices on three engines, automation | 48 | 16 | 3/2/3 | 600 | with a tick | 245.1 | 242.9 | 295.2 | 387.7 | 443.0 | 543.8 | 116.3 % | 163.1 % | 14 |
+| 8 voices on three engines, automation | 48 | 16 | 3/2/3 | 29400 | no tick | 10.9 | 10.8 | 12.2 | 17.9 | 65.5 | 212.4 | 5.4 % | 63.7 % | 0 |
+| 8 voices on three engines, automation | 48 | 1 | 3/2/3 | 480000 | all | 1.0 | 0.7 | 0.8 | 0.9 | 206.3 | 601.1 | 4.3 % | 2885.1 % | 717 |
+| 8 voices on three engines, automation | 48 | 1 | 3/2/3 | 600 | with a tick | 228.4 | 220.1 | 277.5 | 376.5 | 444.9 | 601.1 | 1807.1 % | 2885.1 % | 600 |
+| 8 voices on three engines, automation | 48 | 1 | 3/2/3 | 479400 | no tick | 0.7 | 0.7 | 0.8 | 0.9 | 5.6 | 260.2 | 4.2 % | 1248.8 % | 117 |
+| 8 voices on three engines, steady | 48 | 256 | 3/2/3 | 1875 | all | 222.7 | 159.0 | 403.3 | 439.7 | 528.6 | 606.4 | 8.2 % | 11.4 % | 0 |
+| 8 voices on three engines, steady | 48 | 256 | 3/2/3 | 600 | with a tick | 373.3 | 365.7 | 428.8 | 492.6 | 580.2 | 606.4 | 9.2 % | 11.4 % | 0 |
+| 8 voices on three engines, steady | 48 | 256 | 3/2/3 | 1275 | no tick | 151.8 | 146.4 | 175.8 | 246.9 | 352.0 | 409.7 | 4.6 % | 7.7 % | 0 |
+| note storm (a steal and an injection every 128 frames) | 48 | 256 | 3/2/3 | 1875 | all | 230.6 | 159.6 | 418.3 | 502.4 | 662.8 | 673.4 | 9.4 % | 12.6 % | 0 |
+| note storm (a steal and an injection every 128 frames) | 48 | 256 | 3/2/3 | 600 | with a tick | 392.1 | 388.2 | 470.1 | 564.9 | 662.8 | 670.6 | 10.6 % | 12.6 % | 0 |
+| note storm (a steal and an injection every 128 frames) | 48 | 256 | 3/2/3 | 1275 | no tick | 154.7 | 151.0 | 187.0 | 271.5 | 399.1 | 673.4 | 5.1 % | 12.6 % | 0 |
+| repeated reseed (every second tick) | 48 | 256 | 3/2/3 | 1875 | all | 243.0 | 165.2 | 433.2 | 574.1 | 864.9 | 1137.1 | 10.8 % | 21.3 % | 0 |
+| repeated reseed (every second tick) | 48 | 256 | 3/2/3 | 600 | with a tick | 414.0 | 405.2 | 525.2 | 649.0 | 1083.4 | 1137.1 | 12.2 % | 21.3 % | 0 |
+| repeated reseed (every second tick) | 48 | 256 | 3/2/3 | 1275 | no tick | 162.5 | 159.5 | 193.2 | 292.9 | 395.1 | 551.4 | 5.5 % | 10.3 % | 0 |
+| repeated state load (every second tick) | 48 | 256 | 3/2/3 | 1875 | all | 243.8 | 166.5 | 430.5 | 516.9 | 643.8 | 841.2 | 9.7 % | 15.8 % | 0 |
+| repeated state load (every second tick) | 48 | 256 | 3/2/3 | 600 | with a tick | 412.9 | 408.7 | 472.6 | 616.4 | 649.3 | 841.2 | 11.6 % | 15.8 % | 0 |
+| repeated state load (every second tick) | 48 | 256 | 3/2/3 | 1275 | no tick | 164.2 | 162.6 | 185.8 | 260.9 | 330.0 | 386.3 | 4.9 % | 7.2 % | 0 |
+| Scan alone, 8 voices | 48 | 256 | 8/0/0 | 1875 | all | 122.3 | 49.9 | 303.3 | 345.9 | 550.7 | 641.5 | 6.5 % | 12.0 % | 0 |
+| Scan alone, 8 voices | 48 | 256 | 8/0/0 | 600 | with a tick | 280.5 | 274.8 | 326.8 | 457.8 | 622.2 | 641.5 | 8.6 % | 12.0 % | 0 |
+| Scan alone, 8 voices | 48 | 256 | 8/0/0 | 1275 | no tick | 47.8 | 46.5 | 53.6 | 67.5 | 121.4 | 269.6 | 1.3 % | 5.1 % | 0 |
+| Spectrum alone, 8 voices | 48 | 256 | 0/8/0 | 1875 | all | 133.2 | 52.6 | 310.6 | 470.3 | 540.6 | 1380.0 | 8.8 % | 25.9 % | 0 |
+| Spectrum alone, 8 voices | 48 | 256 | 0/8/0 | 600 | with a tick | 302.6 | 297.0 | 406.8 | 509.6 | 540.6 | 666.8 | 9.6 % | 12.5 % | 0 |
+| Spectrum alone, 8 voices | 48 | 256 | 0/8/0 | 1275 | no tick | 53.5 | 51.3 | 68.8 | 89.0 | 211.6 | 1380.0 | 1.7 % | 25.9 % | 0 |
+| Colony alone, 8 voices | 48 | 256 | 0/0/8 | 1875 | all | 414.6 | 346.1 | 621.1 | 772.2 | 1844.7 | 2607.0 | 14.5 % | 48.9 % | 0 |
+| Colony alone, 8 voices | 48 | 256 | 0/0/8 | 600 | with a tick | 580.5 | 573.1 | 707.4 | 852.2 | 1844.7 | 1931.9 | 16.0 % | 36.2 % | 0 |
+| Colony alone, 8 voices | 48 | 256 | 0/0/8 | 1275 | no tick | 336.5 | 330.8 | 402.1 | 540.8 | 917.9 | 2607.0 | 10.1 % | 48.9 % | 0 |
+| field only, no voices | 48 | 256 | 0/0/0 | 1875 | all | 81.4 | 1.5 | 261.4 | 294.9 | 434.3 | 467.2 | 5.5 % | 8.8 % | 0 |
+| field only, no voices | 48 | 256 | 0/0/0 | 600 | with a tick | 251.3 | 250.3 | 272.4 | 357.1 | 454.7 | 467.2 | 6.7 % | 8.8 % | 0 |
+| field only, no voices | 48 | 256 | 0/0/0 | 1275 | no tick | 1.5 | 1.4 | 1.6 | 1.9 | 8.7 | 10.2 | 0.0 % | 0.2 % | 0 |
+| frozen field, 8 voices on three engines | 48 | 256 | 3/2/3 | 1875 | all | 156.4 | 156.8 | 171.6 | 227.1 | 377.7 | 394.4 | 4.3 % | 7.4 % | 0 |
+| frozen field, 8 voices on three engines | 48 | 256 | 3/2/3 | 600 | with a tick | 158.5 | 159.3 | 174.5 | 227.1 | 297.1 | 394.4 | 4.3 % | 7.4 % | 0 |
+| frozen field, 8 voices on three engines | 48 | 256 | 3/2/3 | 1275 | no tick | 155.4 | 155.3 | 168.8 | 222.5 | 333.3 | 380.7 | 4.2 % | 7.1 % | 0 |
+| every motion control at full depth, 8 voices on three engines | 48 | 256 | 3/2/3 | 1875 | all | 242.3 | 162.5 | 454.9 | 533.6 | 703.9 | 958.2 | 10.0 % | 18.0 % | 0 |
+| every motion control at full depth, 8 voices on three engines | 48 | 256 | 3/2/3 | 600 | with a tick | 427.5 | 427.6 | 500.5 | 616.0 | 847.0 | 958.2 | 11.5 % | 18.0 % | 0 |
+| every motion control at full depth, 8 voices on three engines | 48 | 256 | 3/2/3 | 1275 | no tick | 155.2 | 155.2 | 178.3 | 266.1 | 330.1 | 354.7 | 5.0 % | 6.6 % | 0 |
 
 ### What each core case ran (read from the engine at the end)
 
@@ -115,42 +115,42 @@ ABI; the tool checks that every sample is finite and at or below the ceiling and
 
 | Case | kHz | Block | Voices S/Sp/C | Blocks | Which | Mean µs | p50 µs | p95 µs | p99 µs | p99.9 µs | Max µs | p99 of deadline | Max of deadline | Over deadline |
 |---|---:|---:|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| CLAP: 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 1875 | all | 335.7 | 232.4 | 728.5 | 876.9 | 910.8 | 1305.8 | 16.4 % | 24.5 % | 0 |
-| CLAP: 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 600 | with a tick | 558.6 | 512.2 | 861.8 | 891.7 | 983.7 | 1305.8 | 16.7 % | 24.5 % | 0 |
-| CLAP: 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 1275 | no tick | 230.8 | 216.5 | 329.6 | 355.5 | 385.1 | 458.4 | 6.7 % | 8.6 % | 0 |
-| VST3: 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 1875 | all | 308.3 | 225.4 | 555.9 | 755.8 | 879.6 | 888.1 | 14.2 % | 16.7 % | 0 |
-| VST3: 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 600 | with a tick | 503.7 | 477.1 | 684.2 | 869.1 | 882.1 | 888.1 | 16.3 % | 16.7 % | 0 |
-| VST3: 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 1275 | no tick | 216.4 | 205.1 | 297.8 | 346.0 | 458.5 | 507.9 | 6.5 % | 9.5 % | 0 |
-| CLAP: 8 voices on three engines, steady | 48 | 256 | 3/2/3 | 1875 | all | 285.7 | 200.2 | 510.4 | 650.0 | 761.3 | 1044.7 | 12.2 % | 19.6 % | 0 |
-| CLAP: 8 voices on three engines, steady | 48 | 256 | 3/2/3 | 600 | with a tick | 479.2 | 466.8 | 579.4 | 731.9 | 825.2 | 1044.7 | 13.7 % | 19.6 % | 0 |
-| CLAP: 8 voices on three engines, steady | 48 | 256 | 3/2/3 | 1275 | no tick | 194.6 | 189.3 | 231.6 | 284.7 | 337.7 | 577.3 | 5.3 % | 10.8 % | 0 |
-| VST3: 8 voices on three engines, steady | 48 | 256 | 3/2/3 | 1875 | all | 284.1 | 199.4 | 517.9 | 630.4 | 729.5 | 801.9 | 11.8 % | 15.0 % | 0 |
-| VST3: 8 voices on three engines, steady | 48 | 256 | 3/2/3 | 600 | with a tick | 477.3 | 465.5 | 603.8 | 688.9 | 733.6 | 801.9 | 12.9 % | 15.0 % | 0 |
-| VST3: 8 voices on three engines, steady | 48 | 256 | 3/2/3 | 1275 | no tick | 193.1 | 188.8 | 230.2 | 287.3 | 346.3 | 570.1 | 5.4 % | 10.7 % | 0 |
-| CLAP: note storm (a steal and an injection every 128 frames) | 48 | 256 | 3/2/3 | 1875 | all | 274.5 | 191.1 | 503.5 | 648.6 | 773.2 | 916.4 | 12.2 % | 17.2 % | 0 |
-| CLAP: note storm (a steal and an injection every 128 frames) | 48 | 256 | 3/2/3 | 600 | with a tick | 466.8 | 449.9 | 609.1 | 740.8 | 795.1 | 916.4 | 13.9 % | 17.2 % | 0 |
-| CLAP: note storm (a steal and an injection every 128 frames) | 48 | 256 | 3/2/3 | 1275 | no tick | 184.0 | 177.7 | 234.0 | 280.8 | 314.7 | 322.2 | 5.3 % | 6.0 % | 0 |
-| VST3: note storm (a steal and an injection every 128 frames) | 48 | 256 | 3/2/3 | 1875 | all | 292.8 | 204.1 | 548.1 | 688.8 | 825.7 | 937.7 | 12.9 % | 17.6 % | 0 |
-| VST3: note storm (a steal and an injection every 128 frames) | 48 | 256 | 3/2/3 | 600 | with a tick | 498.1 | 477.2 | 672.7 | 778.3 | 827.9 | 937.7 | 14.6 % | 17.6 % | 0 |
-| VST3: note storm (a steal and an injection every 128 frames) | 48 | 256 | 3/2/3 | 1275 | no tick | 196.2 | 191.2 | 242.2 | 301.0 | 348.3 | 430.5 | 5.6 % | 8.1 % | 0 |
-| CLAP: repeated reseed (every second tick) | 48 | 256 | 3/2/3 | 1875 | all | 285.7 | 198.3 | 533.3 | 686.6 | 803.1 | 964.5 | 12.9 % | 18.1 % | 0 |
-| CLAP: repeated reseed (every second tick) | 48 | 256 | 3/2/3 | 600 | with a tick | 486.7 | 470.3 | 660.9 | 753.7 | 825.8 | 964.5 | 14.1 % | 18.1 % | 0 |
-| CLAP: repeated reseed (every second tick) | 48 | 256 | 3/2/3 | 1275 | no tick | 191.1 | 186.8 | 238.2 | 286.0 | 347.9 | 437.1 | 5.4 % | 8.2 % | 0 |
-| VST3: repeated reseed (every second tick) | 48 | 256 | 3/2/3 | 1875 | all | 290.1 | 200.5 | 533.2 | 708.8 | 843.1 | 936.6 | 13.3 % | 17.6 % | 0 |
-| VST3: repeated reseed (every second tick) | 48 | 256 | 3/2/3 | 600 | with a tick | 490.1 | 473.2 | 650.3 | 788.5 | 843.2 | 936.6 | 14.8 % | 17.6 % | 0 |
-| VST3: repeated reseed (every second tick) | 48 | 256 | 3/2/3 | 1275 | no tick | 195.9 | 188.4 | 261.0 | 335.4 | 378.9 | 387.6 | 6.3 % | 7.3 % | 0 |
-| CLAP: repeated state load (every second tick) | 48 | 256 | 3/2/3 | 1875 | all | 257.8 | 182.1 | 486.0 | 581.8 | 858.9 | 1169.6 | 10.9 % | 21.9 % | 0 |
-| CLAP: repeated state load (every second tick) | 48 | 256 | 3/2/3 | 600 | with a tick | 437.3 | 427.3 | 544.4 | 762.9 | 873.0 | 1169.6 | 14.3 % | 21.9 % | 0 |
-| CLAP: repeated state load (every second tick) | 48 | 256 | 3/2/3 | 1275 | no tick | 173.4 | 169.4 | 218.3 | 286.3 | 398.8 | 407.5 | 5.4 % | 7.6 % | 0 |
-| VST3: repeated state load (every second tick) | 48 | 256 | 3/2/3 | 1875 | all | 237.8 | 166.0 | 445.5 | 534.4 | 688.7 | 886.9 | 10.0 % | 16.6 % | 0 |
-| VST3: repeated state load (every second tick) | 48 | 256 | 3/2/3 | 600 | with a tick | 403.3 | 386.0 | 492.4 | 594.2 | 791.4 | 886.9 | 11.1 % | 16.6 % | 0 |
-| VST3: repeated state load (every second tick) | 48 | 256 | 3/2/3 | 1275 | no tick | 159.9 | 154.4 | 188.7 | 267.2 | 350.8 | 364.1 | 5.0 % | 6.8 % | 0 |
-| CLAP: every motion control at full depth, 8 voices on three engines | 48 | 256 | 3/2/3 | 1875 | all | 264.5 | 177.3 | 492.4 | 580.4 | 756.7 | 784.5 | 10.9 % | 14.7 % | 0 |
-| CLAP: every motion control at full depth, 8 voices on three engines | 48 | 256 | 3/2/3 | 600 | with a tick | 461.5 | 456.1 | 539.6 | 716.6 | 758.4 | 784.5 | 13.4 % | 14.7 % | 0 |
-| CLAP: every motion control at full depth, 8 voices on three engines | 48 | 256 | 3/2/3 | 1275 | no tick | 171.8 | 171.2 | 199.0 | 269.9 | 386.2 | 406.1 | 5.1 % | 7.6 % | 0 |
-| VST3: every motion control at full depth, 8 voices on three engines | 48 | 256 | 3/2/3 | 1875 | all | 254.8 | 176.0 | 492.1 | 568.7 | 742.2 | 834.4 | 10.7 % | 15.6 % | 0 |
-| VST3: every motion control at full depth, 8 voices on three engines | 48 | 256 | 3/2/3 | 600 | with a tick | 445.7 | 430.0 | 534.4 | 670.2 | 771.7 | 834.4 | 12.6 % | 15.6 % | 0 |
-| VST3: every motion control at full depth, 8 voices on three engines | 48 | 256 | 3/2/3 | 1275 | no tick | 165.0 | 158.2 | 199.7 | 254.4 | 319.4 | 411.4 | 4.8 % | 7.7 % | 0 |
+| CLAP: 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 1875 | all | 252.6 | 177.7 | 437.3 | 558.0 | 822.3 | 1906.4 | 10.5 % | 35.7 % | 0 |
+| CLAP: 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 600 | with a tick | 413.9 | 410.8 | 489.4 | 701.0 | 807.5 | 822.3 | 13.1 % | 15.4 % | 0 |
+| CLAP: 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 1275 | no tick | 176.7 | 172.1 | 213.0 | 309.7 | 521.1 | 1906.4 | 5.8 % | 35.7 % | 0 |
+| VST3: 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 1875 | all | 248.2 | 178.6 | 434.3 | 537.3 | 682.7 | 909.9 | 10.1 % | 17.1 % | 0 |
+| VST3: 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 600 | with a tick | 407.3 | 401.4 | 502.0 | 618.4 | 882.7 | 909.9 | 11.6 % | 17.1 % | 0 |
+| VST3: 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 1275 | no tick | 173.4 | 169.4 | 206.7 | 290.5 | 386.1 | 579.7 | 5.4 % | 10.9 % | 0 |
+| CLAP: 8 voices on three engines, steady | 48 | 256 | 3/2/3 | 1875 | all | 276.8 | 180.3 | 500.4 | 965.3 | 1162.3 | 1859.0 | 18.1 % | 34.9 % | 0 |
+| CLAP: 8 voices on three engines, steady | 48 | 256 | 3/2/3 | 600 | with a tick | 468.8 | 422.4 | 821.4 | 1020.3 | 1597.2 | 1859.0 | 19.1 % | 34.9 % | 0 |
+| CLAP: 8 voices on three engines, steady | 48 | 256 | 3/2/3 | 1275 | no tick | 186.5 | 169.6 | 302.7 | 433.9 | 453.2 | 482.5 | 8.1 % | 9.0 % | 0 |
+| VST3: 8 voices on three engines, steady | 48 | 256 | 3/2/3 | 1875 | all | 234.6 | 165.8 | 423.4 | 496.7 | 676.2 | 781.1 | 9.3 % | 14.6 % | 0 |
+| VST3: 8 voices on three engines, steady | 48 | 256 | 3/2/3 | 600 | with a tick | 394.8 | 395.4 | 468.1 | 594.0 | 714.3 | 781.1 | 11.1 % | 14.6 % | 0 |
+| VST3: 8 voices on three engines, steady | 48 | 256 | 3/2/3 | 1275 | no tick | 159.3 | 157.9 | 194.6 | 244.3 | 333.0 | 413.1 | 4.6 % | 7.7 % | 0 |
+| CLAP: note storm (a steal and an injection every 128 frames) | 48 | 256 | 3/2/3 | 1875 | all | 235.1 | 163.3 | 416.3 | 504.2 | 682.4 | 762.6 | 9.5 % | 14.3 % | 0 |
+| CLAP: note storm (a steal and an injection every 128 frames) | 48 | 256 | 3/2/3 | 600 | with a tick | 400.4 | 397.2 | 465.0 | 598.7 | 720.6 | 762.6 | 11.2 % | 14.3 % | 0 |
+| CLAP: note storm (a steal and an injection every 128 frames) | 48 | 256 | 3/2/3 | 1275 | no tick | 157.3 | 155.2 | 179.4 | 250.4 | 318.3 | 427.5 | 4.7 % | 8.0 % | 0 |
+| VST3: note storm (a steal and an injection every 128 frames) | 48 | 256 | 3/2/3 | 1875 | all | 223.6 | 158.6 | 409.4 | 468.6 | 578.1 | 618.7 | 8.8 % | 11.6 % | 0 |
+| VST3: note storm (a steal and an injection every 128 frames) | 48 | 256 | 3/2/3 | 600 | with a tick | 378.9 | 383.2 | 445.8 | 556.2 | 614.0 | 618.7 | 10.4 % | 11.6 % | 0 |
+| VST3: note storm (a steal and an injection every 128 frames) | 48 | 256 | 3/2/3 | 1275 | no tick | 150.5 | 149.3 | 174.6 | 232.1 | 346.7 | 360.0 | 4.4 % | 6.7 % | 0 |
+| CLAP: repeated reseed (every second tick) | 48 | 256 | 3/2/3 | 1875 | all | 242.0 | 167.6 | 452.9 | 526.2 | 700.2 | 933.6 | 9.9 % | 17.5 % | 0 |
+| CLAP: repeated reseed (every second tick) | 48 | 256 | 3/2/3 | 600 | with a tick | 413.8 | 409.7 | 486.4 | 577.6 | 710.6 | 933.6 | 10.8 % | 17.5 % | 0 |
+| CLAP: repeated reseed (every second tick) | 48 | 256 | 3/2/3 | 1275 | no tick | 161.2 | 158.3 | 189.5 | 271.9 | 344.9 | 383.9 | 5.1 % | 7.2 % | 0 |
+| VST3: repeated reseed (every second tick) | 48 | 256 | 3/2/3 | 1875 | all | 251.8 | 173.5 | 452.5 | 585.0 | 741.6 | 1060.0 | 11.0 % | 19.9 % | 0 |
+| VST3: repeated reseed (every second tick) | 48 | 256 | 3/2/3 | 600 | with a tick | 426.8 | 419.4 | 518.5 | 627.0 | 807.2 | 1060.0 | 11.8 % | 19.9 % | 0 |
+| VST3: repeated reseed (every second tick) | 48 | 256 | 3/2/3 | 1275 | no tick | 169.4 | 166.3 | 206.8 | 262.2 | 438.8 | 651.2 | 4.9 % | 12.2 % | 0 |
+| CLAP: repeated state load (every second tick) | 48 | 256 | 3/2/3 | 1875 | all | 239.9 | 165.4 | 432.2 | 575.5 | 802.1 | 1120.2 | 10.8 % | 21.0 % | 0 |
+| CLAP: repeated state load (every second tick) | 48 | 256 | 3/2/3 | 600 | with a tick | 410.8 | 403.9 | 507.4 | 675.6 | 829.7 | 1120.2 | 12.7 % | 21.0 % | 0 |
+| CLAP: repeated state load (every second tick) | 48 | 256 | 3/2/3 | 1275 | no tick | 159.5 | 158.2 | 182.3 | 254.6 | 417.7 | 463.9 | 4.8 % | 8.7 % | 0 |
+| VST3: repeated state load (every second tick) | 48 | 256 | 3/2/3 | 1875 | all | 234.9 | 162.2 | 413.4 | 461.0 | 649.7 | 954.5 | 8.6 % | 17.9 % | 0 |
+| VST3: repeated state load (every second tick) | 48 | 256 | 3/2/3 | 600 | with a tick | 396.3 | 397.6 | 444.1 | 538.0 | 811.9 | 954.5 | 10.1 % | 17.9 % | 0 |
+| VST3: repeated state load (every second tick) | 48 | 256 | 3/2/3 | 1275 | no tick | 159.0 | 161.4 | 175.0 | 229.7 | 268.9 | 322.7 | 4.3 % | 6.1 % | 0 |
+| CLAP: every motion control at full depth, 8 voices on three engines | 48 | 256 | 3/2/3 | 1875 | all | 245.6 | 162.7 | 453.2 | 525.8 | 810.7 | 1038.1 | 9.9 % | 19.5 % | 0 |
+| CLAP: every motion control at full depth, 8 voices on three engines | 48 | 256 | 3/2/3 | 600 | with a tick | 432.1 | 431.2 | 501.8 | 672.6 | 904.6 | 1038.1 | 12.6 % | 19.5 % | 0 |
+| CLAP: every motion control at full depth, 8 voices on three engines | 48 | 256 | 3/2/3 | 1275 | no tick | 157.8 | 158.4 | 175.1 | 232.9 | 309.2 | 321.8 | 4.4 % | 6.0 % | 0 |
+| VST3: every motion control at full depth, 8 voices on three engines | 48 | 256 | 3/2/3 | 1875 | all | 256.0 | 166.3 | 484.1 | 670.4 | 786.4 | 1207.6 | 12.6 % | 22.6 % | 0 |
+| VST3: every motion control at full depth, 8 voices on three engines | 48 | 256 | 3/2/3 | 600 | with a tick | 449.3 | 434.3 | 629.4 | 752.9 | 808.5 | 1207.6 | 14.1 % | 22.6 % | 0 |
+| VST3: every motion control at full depth, 8 voices on three engines | 48 | 256 | 3/2/3 | 1275 | no tick | 165.0 | 161.1 | 227.8 | 298.9 | 400.1 | 469.1 | 5.6 % | 8.8 % | 0 |
 
 ## TDD §14 target case, 10 minutes of audio
 
@@ -161,20 +161,20 @@ deadline in 10 minutes.
 
 | Case | kHz | Block | Voices S/Sp/C | Blocks | Which | Mean µs | p50 µs | p95 µs | p99 µs | p99.9 µs | Max µs | p99 of deadline | Max of deadline | Over deadline |
 |---|---:|---:|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 112500 | all | 260.7 | 188.5 | 464.8 | 573.2 | 791.4 | 3919.2 | 10.7 % | 73.5 % | 0 |
-| 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 36000 | with a tick | 428.4 | 421.5 | 533.4 | 670.0 | 917.8 | 2082.4 | 12.6 % | 39.0 % | 0 |
-| 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 76500 | no tick | 181.9 | 177.6 | 223.9 | 309.9 | 439.6 | 3919.2 | 5.8 % | 73.5 % | 0 |
-| CLAP: 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 112500 | all | 259.0 | 188.3 | 463.4 | 563.4 | 786.9 | 1891.2 | 10.6 % | 35.5 % | 0 |
-| CLAP: 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 36000 | with a tick | 424.2 | 414.8 | 522.6 | 665.9 | 966.8 | 1873.0 | 12.5 % | 35.1 % | 0 |
-| CLAP: 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 76500 | no tick | 181.2 | 177.0 | 221.7 | 305.8 | 459.5 | 1891.2 | 5.7 % | 35.5 % | 0 |
-| VST3: 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 112500 | all | 259.0 | 187.7 | 460.2 | 562.1 | 834.8 | 2213.0 | 10.5 % | 41.5 % | 0 |
-| VST3: 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 36000 | with a tick | 424.2 | 418.1 | 522.2 | 668.4 | 1027.3 | 2213.0 | 12.5 % | 41.5 % | 0 |
-| VST3: 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 76500 | no tick | 181.2 | 177.8 | 224.1 | 313.7 | 450.2 | 2116.6 | 5.9 % | 39.7 % | 0 |
+| 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 112500 | all | 250.9 | 180.4 | 441.6 | 556.4 | 870.8 | 2980.2 | 10.4 % | 55.9 % | 0 |
+| 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 36000 | with a tick | 413.2 | 409.1 | 503.0 | 701.5 | 1052.3 | 2980.2 | 13.2 % | 55.9 % | 0 |
+| 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 76500 | no tick | 174.5 | 171.8 | 213.7 | 305.4 | 510.4 | 1948.1 | 5.7 % | 36.5 % | 0 |
+| CLAP: 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 112500 | all | 253.4 | 181.0 | 444.3 | 556.9 | 849.9 | 3058.3 | 10.4 % | 57.3 % | 0 |
+| CLAP: 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 36000 | with a tick | 417.4 | 411.6 | 507.5 | 725.1 | 989.0 | 3058.3 | 13.6 % | 57.3 % | 0 |
+| CLAP: 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 76500 | no tick | 176.3 | 173.3 | 214.6 | 306.0 | 446.9 | 1001.2 | 5.7 % | 18.8 % | 0 |
+| VST3: 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 112500 | all | 246.9 | 177.5 | 432.2 | 535.3 | 815.9 | 1413.2 | 10.0 % | 26.5 % | 0 |
+| VST3: 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 36000 | with a tick | 404.5 | 401.5 | 482.9 | 658.3 | 971.6 | 1349.8 | 12.3 % | 25.3 % | 0 |
+| VST3: 8 voices on three engines, automation | 48 | 256 | 3/2/3 | 76500 | no tick | 172.7 | 171.1 | 202.8 | 323.0 | 504.8 | 1413.2 | 6.1 % | 26.5 % | 0 |
 
-* core: p99 is 0.573 ms (within the target); p99.9 is 0.791 ms (within the target); 0 of 112500 blocks exceeded the 5.333 ms deadline (within the target).
-* CLAP: p99 is 0.563 ms (within the target); p99.9 is 0.787 ms (within the target); 0 of 112500 blocks exceeded the 5.333 ms deadline (within the target).
-* VST3: p99 is 0.562 ms (within the target); p99.9 is 0.835 ms (within the target); 0 of 112500 blocks exceeded the 5.333 ms deadline (within the target).
+* core: p99 is 0.556 ms (within the target); p99.9 is 0.871 ms (within the target); 0 of 112500 blocks exceeded the 5.333 ms deadline (within the target).
+* CLAP: p99 is 0.557 ms (within the target); p99.9 is 0.850 ms (within the target); 0 of 112500 blocks exceeded the 5.333 ms deadline (within the target).
+* VST3: p99 is 0.535 ms (within the target); p99.9 is 0.816 ms (within the target); 0 of 112500 blocks exceeded the 5.333 ms deadline (within the target).
 
 
-Load average when the run ended: 4.87 15.80 13.08. Other work on the machine during a run shows up in the upper percentiles and in
+Load average when the run ended: 1.46 3.44 11.59. Other work on the machine during a run shows up in the upper percentiles and in
 the count of blocks over the deadline; a run with a load average well above 1 is not a measurement of the plugin alone.

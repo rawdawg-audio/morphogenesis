@@ -25,12 +25,12 @@ software OpenGL), no sound card, shared with other workloads. Everything below w
 | 1 | Baseline, ADRs 0001–0005, plan, CI and release files, scripts | done; the workflows have never run |
 | 2 | MOR-01 field and oracle, survey | done |
 | 3 | MOR-02 clock and injection, MOR-03/04 Scan and the table oscillator | done; first dry renders and measurements |
-| 4 | Spectrum and Colony | done; two measured shortcomings recorded as proposed amendments (ADR 0004) |
+| 4 | Spectrum and Colony | done; Colony amended by the owner on 2026-12-30 (ADR 0004, amendment 1: output scale ½, re-excitation along the resonator's phase); one proposed amendment open (table interpolation) |
 | 5 | MOR-05/06/07 voices, events, real time, state; presets; benchmark | done |
 | 6 | MOR-09/10 adapters, packages | done on Linux and Windows (gnu build); MSVC and validators not run |
 | 7 | MOR-08 editor, MOR-11 presets | done; seven real screenshots; 238-file listening set |
 | 8 | MOR-12/13/14 | resilience tests, 30-minute soak (core and both packaged ABIs), mutation check, packages, ABI smoke, licence audit, Windows (gnu) run, a local release replay and the rawDAWg journey (both formats, Linux) done |
-| 9 | MOR-15 owner listening | first listening 2026-12-30: **fail** (static, similar presets); motion added in answer (ADR 0006), not yet heard |
+| 9 | MOR-15 owner listening | first listening 2026-12-30: **fail** (static, similar presets); motion added in answer (ADR 0006). Second listening the same day, held notes: several presets inaudible (the six Colony presets); Colony amended and its presets rebuilt in answer (ADR 0004, amendment 1). The third set has not been heard |
 
 The gate table is `docs/verification/README.md`; measured numbers are in `docs/verification/acceptance.md` and the
 ADRs.
@@ -61,21 +61,20 @@ ADRs.
 
 ## Local packages (unsigned, not released; `dist/` is not committed)
 
-Built from commit `0016694` (which differs from the code that was soaked, benchmarked, run on Windows and
-mutation-checked only by where the editor draws its message line; the whole suite and both ABI smoke tests were
-re-run on it):
+Built from commit `500f5ee` (Colony as amended, the rebuilt presets); both were smoke-tested through their real
+entry points after the build (`logs/abi-smoke-linux.txt`, `logs/package-abi-smoke-windows-gnu.txt`):
 
 ```
 dist/morphogenesis-0.1.0-linux-x86_64
-4c41c20a7b7a8774080ac960b3c0282699e6cb4a46154497ccb753480b5780be  Morphogenesis.clap
-9b991c22cfb3d569355dcc278667be3386f35b6a61308df37a8ec79aea087be7  Morphogenesis.vst3/Contents/x86_64-linux/Morphogenesis.so
+d8975215ac689a80ec624ca46565ee6ebd52290fca7d5e3ba7438bf0b1df49b7  Morphogenesis.clap
+21b3021b299b7498f286b8836aa9d3ef56b3bc6503406dc4669e5952223da9cc  Morphogenesis.vst3/Contents/x86_64-linux/Morphogenesis.so
 54e42219c56dda6e34e722457a69d1a0412feba302261746a05be45d7c8847b2  INSTALL.txt
 8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef  LICENSE
 80dc55eba9ba7ee4fb58c96f6f25c6c0ce1979045823cd03ca6066e9e3255bc3  THIRD-PARTY-NOTICES.md
 
 dist/morphogenesis-0.1.0-windows-x86_64   (Windows gnu build, not MSVC)
-0905763319f1a65262ae921314979361a069c8d12ff8470c6dd9a6662072d066  Morphogenesis.clap
-473abc4b8b2a50188bb4a982826fba8f1dd041f3496738e03004168a30c38168  Morphogenesis.vst3/Contents/x86_64-win/Morphogenesis.vst3
+0d7ff74e18c36c9a68302dea8355717ab0b5b3eeab18adeb9e7742e99f0f0683  Morphogenesis.clap
+a0bc9bed4f5f8afdc5272437d58524f436c225155af1334716a674c04ee71848  Morphogenesis.vst3/Contents/x86_64-win/Morphogenesis.vst3
 (INSTALL.txt, LICENSE, THIRD-PARTY-NOTICES.md alongside)
 ```
 
@@ -95,7 +94,7 @@ host: an instrument track with Morphogenesis; any effect after it (Mutation, Eve
 
 | Gate | Status |
 |---|---|
-| MOR-15 listening; the listening parts of MOR-04 and MOR-11 | **NOT RUN.** Nobody has heard Morphogenesis. `cargo xtask listen --out artifacts/listening` writes the files; the checklist is at the end of `docs/verification/listening-manifest.md` |
+| MOR-15 listening; the listening parts of MOR-04 and MOR-11 | **Open.** First set: heard, fail (static, alike). Second set: held notes heard, the six Colony presets inaudible. Third set (Colony amended and rebuilt): **NOT RUN**. `artifacts/held/` holds one-minute held notes of every preset, `artifacts/listening/` the 238-file set; the checklist is at the end of `docs/verification/listening-manifest.md` |
 | MOR-06 timing on dedicated hardware | NOT RUN: only shared-machine indications exist (they are inside the target) |
 | MOR-09 / MOR-10 validators | NOT RUN: `clap-validator`, `pluginval`, Steinberg `validator` are not on the machine; running downloaded binaries needs the owner's approval. Commands in `docs/verification/hosts-and-validators.md` |
 | MOR-13 Windows MSVC, Ubuntu under Xvfb, CI and Release workflows, signing | **NOT RUN**: nothing is pushed, so CI has never built this repository. The workflows are checked statically and their script logic by 54 tests |
@@ -103,15 +102,15 @@ host: an instrument track with Morphogenesis; any effect after it (Mutation, Eve
 
 ## Known defects, shortcomings and risks
 
-* **Colony is weak, and close to inaudible on a newly seeded field** (ADR 0004, amendment 1, with measurements).
-  The code follows the TDD's constants. On a field that has grown for a few seconds a strike is 18–23 dB stronger,
-  and still about 25 dB below Scan and Spectrum at the same Output. Three options are proposed; the owner decides.
+* **A held Colony note needs a field that changes** (ADR 0004, amendment 1, applied). On a settled or frozen field
+  it is one strike that decays, by design. The three Colony presets on a sparse field (Spore Bells, Metallic
+  Habitat, Glass Germination) are the quietest of the eighteen (−34 to −35 dB(A) on a held A2) and already at the
+  top of the Output range. In the top two octaves the full-field Colony presets converge in average tone.
 * **Table-interpolation aliases** up to −35 dB on the brightest Scan readout found, −50 dB and better typically (ADR
   0004, amendment 2). The TDD prefers linear interpolation of 256-point tables; larger tables or cubic
   interpolation are proposed.
-* **The presets have not been heard.** Their chemistry comes from the survey and their levels from measurement.
-  Spore Bells and Crumbling Shell deliberately use a regime that floods the field evenly (a uniform field is an
-  even bell in Colony and "low contrast" in the editor).
+* **The third preset set has not been heard.** The owner heard the first (static, alike) and held notes of the
+  second (Colony inaudible). Chemistry and levels of every preset come from measurement, not from listening.
 * **A floor on the product concentration** (`v < 1e-30` becomes 0) was added to the solver: without it an extinct
   field spends seconds in subnormal arithmetic on the audio thread (ADR 0003). It is the one line of the substep
   that is not in the TDD's formulas.
@@ -139,10 +138,9 @@ host: an instrument track with Morphogenesis; any effect after it (Mutation, Eve
 
 ## Owner decisions needed
 
-1. **Colony** (ADR 0004, amendment 1): accept as is, or approve any of (a) output scale ½ instead of ⅛, (b) strike
-   on √activity, (c) re-excitation along the resonator's phase. Asked twice; the owner has not answered. With
-   motion in, Colony is the one engine that still does not evolve audibly: its six presets are the open part of
-   the owner's complaint.
+1. ~~Colony (ADR 0004, amendment 1)~~ **decided 2026-12-30:** the owner approved (a) the output scale ½ and (c)
+   the re-excitation along the resonator's phase, and asked for the six presets to be tested and retuned. Done;
+   (b), the strike on √activity, was not chosen and is not applied.
 2. **Table interpolation** (ADR 0004, amendment 2): accept −35 dB worst case, or approve larger tables or cubic
    interpolation.
 3. Vendor `leo-aa88`, CLAP ID `com.leo-aa88.morphogenesis`, the two VST3 class IDs (ADR 0001), licence expression
@@ -167,7 +165,7 @@ test. All of it is local on `impl/morphogenesis-v0.1`; nothing is pushed.
 | Drifting Feed/Kill/Diffusion; scan path that wanders, turns, breathes and bends; second probe; directional spectrum (cos⁶⁴ lobe); disturbances from held notes | done in `crates/core`; reachable from the editor and from host automation in both formats |
 | Defaults are the old instrument | `cargo xtask render --preset "Bioluminescence" --input chord --seconds 15` had sha256 `bb65a863…6711a` before the presets were retuned, with the new code: identical. `mor13_motion::defaults_are_the_instrument_before_motion` |
 | `mor13_motion` (12 tests against formulas written out in the test) | pass |
-| 60-second acceptance test, loudness-matched near-duplicates (`analysis::evolution`, `mor11_factory`, 10 tests) | pass for the 12 Scan and Spectrum presets; **Colony is pinned as still faint** (below −60 dB(A) field-only on a held note) |
+| 60-second acceptance test, loudness-matched near-duplicates (`analysis::evolution`, `mor11_factory`) | passed for the 12 Scan and Spectrum presets at the time, with Colony pinned as faint; since the Colony amendment (next section) all 18 pass one test |
 | Mutations | 21 new, 7 repaired: all killed with `--only` runs. The full report `docs/verification/mutation.md` is still the 303-mutant run of `e72305e`: **rerun `python3 scripts/mutation_check.py --jobs 6 --out docs/verification/mutation.md`** |
 | Editor | 40 controls; readout picture under the field; 1100×840; overlay of the moved path and of the second probe from the published frame (`mor08_editor`); 7 new screenshots |
 | ADR 0007: FitzHugh–Nagumo and Brusselator, offline (`cargo xtask models`, `docs/verification/models.md`) | done; nothing adopted |
@@ -194,15 +192,62 @@ average at 12–21, so timings are inconclusive):
 | `bash scripts/windows_gnu_tests.sh` | 0 | 357 passed, 0 failed, 21 test targets as Windows (gnu build) executables (`docs/verification/logs/cargo-test-windows-gnu.txt`); not MSVC. A first run exited 1: the soak's own test failed (its fault drill did not expect a held note to inject during it; the drill was fixed in `6c42201`, the engine is unchanged) and `mor10_vst3_gui` exited 29 without output once, then passed three times alone and in this rerun; cause not established, the machine was under load 15–20 from another project's jobs |
 | `cargo xtask soak --minutes 30 --package dist/morphogenesis-0.1.0-linux-x86_64` | 0 | with motion in random patches: two core runners 2 046 852 002 frames, CLAP 513 871 242 and VST3 512 577 465 frames bit-identical to the reference engine, 0 faults, 0 rejected calls, resident set −1372 KiB after warm-up (`docs/verification/logs/soak.txt`) |
 
-What the motion work did **not** fix: Colony's level (ADR 0004, amendment 1, the owner's decision); the average
+What the motion work did **not** fix: Colony's level (fixed afterwards: next section); the average
 tone of two presets is about as close as before; a new instance plays the default patch with motion off; deep
 Scan motion bends partials (ADR 0006, invariant 6).
 
 The exploration tool: `cargo run --release -p morphogenesis-core --example motion [-- --set key=value] [file]`.
 
+## After the second listening (2026-12-30): Colony amended, ADR 0004 amendment 1
+
+The owner listened to `artifacts/held/` (one-minute held notes of the second preset set) and reported several
+presets inaudible. Measured on those files: the six Colony presets (three at −70 to −93 dBFS after the strike,
+three a steady anchor sine). The two changes of ADR 0004's first amendment were prototyped, measured and shown; the
+owner chose "Apply both: raise Colony 12 dB and re-strike along each resonator's phase; test and retune its six
+presets". Commit `500f5ee`, local, nothing pushed.
+
+| Item | State |
+|---|---|
+| `readout/colony.rs`: output scale ½; after a tick the level of each resonator moves towards its region's activity along the resonator's own phase (convex, bounded; proof in ADR 0004) | done; the strike, the ratios, the 2 ms and the 0.2 cap are unchanged; `Morphogenesis-TDD.md` is not edited |
+| `mor03_sonification` (28): the law against a modulus-and-angle reference, every register, the empty resonator, the unit bound on every sample, a held note on the production engine | pass |
+| The six Colony presets rebuilt, all with Anchor 0 (three on fields that keep moving, three on a chemistry where product dies out) | done; ADR 0004 has the measurements that led there, including a first retune by Anchor that was discarded because it made the anchor the sound above the low register |
+| `mor11_factory` (9): one held-note test with the same floors for all 18 presets; Colony's level inside the other engines' range; no near-duplicates (closest pair 0.239) | pass |
+| Scan and Spectrum | untouched: the 162 listening files that are not a Colony preset have the same SHA-256 before and after |
+| `artifacts/held/` (6 Colony files regenerated) and `artifacts/listening/` (238 files, manifest of `500f5ee`) | regenerated; Colony held files −31.5 to −36.5 dBFS RMS (others −25.7 to −35.4); no protection frame, fault or silent file in the set |
+| User guide, README, changelog, AGENTS.md, ADRs 0002/0004/0006, the plan, the gate table, the acceptance record | updated |
+| rawDAWg journey | **NOT RERUN** since motion (its script plays Spectrum; Colony inside the host has never been run) |
+
+Commands on `500f5ee` (2026-12-30, this machine):
+
+| Command | Exit | Result |
+|---|---|---|
+| `cargo fmt --all -- --check` | 0 | |
+| `cargo clippy --workspace --all-targets --locked --offline -- -D warnings` | 0 | |
+| the same with `--target x86_64-pc-windows-gnu` | 0 | |
+| `MOR_REQUIRE_DISPLAY=1 DISPLAY=:0 LIBGL_ALWAYS_SOFTWARE=1 cargo test --workspace --locked --offline --no-fail-fast` | 0 | 360 passed, 0 failed, 21 test targets (`docs/verification/logs/cargo-test-linux.txt`); `python3 scripts/check_test_inventory.py` on that log: exit 0 |
+| `cargo build --workspace --release --locked --offline` | 0 | |
+| `cargo deny --offline check licenses sources` | 0 | licenses ok, sources ok |
+| `cargo xtask package` and `cargo xtask abi-smoke --package dist/morphogenesis-0.1.0-linux-x86_64 --expect-version 0.1.0` | 0 | ABI smoke test passed |
+| `cargo xtask package --target x86_64-pc-windows-gnu` and `xtask.exe abi-smoke --package dist/morphogenesis-0.1.0-windows-x86_64 --expect-version 0.1.0` (the Windows gnu build of the tool, through WSL interop) | 0 | ABI smoke test passed, 40 parameters (this had not been rerun since motion) |
+| `python3 scripts/test_release_scripts.py` | 0 | 51 tests |
+| `python3 scripts/mutation_check.py --offline --jobs 6 --out docs/verification/mutation.md` | 1 | **328 of 329 killed**, none invalid; the survivor is `state-non-finite`, unreachable (the exit status is 1 because of it, as in every full run). Run on the tree just before the commit; the 19 Colony mutants again on `500f5ee`: 19 of 19 |
+| `bash scripts/windows_gnu_tests.sh` | 0 | 359 passed, 0 failed, 21 test targets as Windows (gnu build) executables, one run (`docs/verification/logs/cargo-test-windows-gnu.txt`); not MSVC |
+| `cargo xtask listen --out artifacts/listening --manifest docs/verification/listening-manifest.md` | 0 | 238 files, no violation |
+| `cargo xtask bench --seconds 10 --package dist/morphogenesis-0.1.0-linux-x86_64 --target-minutes 10 --out docs/verification/bench.md` | 0 | twice. Run of record (load average 2.0): TDD case p99 / p99.9 = core 0.556 / 0.871 ms, CLAP 0.557 / 0.850 ms, VST3 0.535 / 0.816 ms, 0 of 112 500 blocks over 5.333 ms in each; Colony alone with 8 voices p99 0.77 ms; every motion control at full depth: median tick 0.43 ms against 0.40 ms. The run before it (load 5.6): the same percentiles within 0.04 ms, and **2 of the VST3 adapter's 112 500 blocks over the deadline** (longest 9.6 ms); not repeated, cause not established. Still a shared, virtualized machine |
+| `cargo xtask soak --minutes 30 --package dist/morphogenesis-0.1.0-linux-x86_64 --log docs/verification/logs/soak.txt` | 0 | with Colony as amended: two core runners 1 808 338 619 frames, CLAP 454 512 237 and VST3 455 009 563 frames **bit-identical to the reference engine**, all three engines with up to 8 voices, 0 faults, 0 rejected calls, exact silence whenever nothing sounded, output never above 0.99 (largest sum before the ceiling 2.85), resident set −1524 KiB after warm-up (`docs/verification/logs/soak.txt`); another job loaded the machine during it (load average 13 to 18 at the end) |
+
+The benchmark and the soak name their revision as `500f5ee…+dirty`: documents and logs were uncommitted while they
+ran; `git diff 500f5ee --stat -- crates xtask scripts test-support Cargo.toml Cargo.lock` was empty. The Colony
+screenshot (`docs/verification/screenshots/editor-1100x840-colony.png`) was taken again with the rebuilt Spore
+Bells.
+
+The exploration tool gained a peak column, repeated strikes and a distance matrix:
+`cargo run --release -p morphogenesis-core --example motion -- [--strike SECONDS] [--matrix] [--key N] [file]`.
+
 ## Next concrete action
 
-Owner: listen to the second preset set (`artifacts/held/` holds one-minute held notes of every preset;
-`cargo xtask listen --out artifacts/listening` regenerates the full set), and decide 1–5, Colony first.
-Agent: rerun the full mutation report and the rawDAWg journey on the final commit.
+Owner: listen to the third set. `artifacts/held/` holds one-minute held notes of every preset (the six Colony
+ones are new); `artifacts/listening/` the full set, with `…--repeat.wav` and `…--chord.wav` for struck playing.
+Then decide 2–7 above.
+Agent: rerun the rawDAWg journey on the final commit, with a Colony preset in it.
 Agent, once authorized: push the branch and read CI's Ubuntu (Xvfb) and Windows (MSVC) jobs.

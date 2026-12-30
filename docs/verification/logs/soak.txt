@@ -1,22 +1,20 @@
-    Finished `release` profile [optimized] target(s) in 0.37s
-     Running `target/release/xtask soak --minutes 30 --package dist/morphogenesis-0.1.0-linux-x86_64`
-soak: 30 minutes, Morphogenesis 0.1.0 (revision 6c422017d292ebcd54e13afa2cbb3129e7ba7681+dirty), 12th Gen Intel(R) Core(TM) i7-12650H on linux 5.15.167.4-microsoft-standard-WSL2, load average 20.05 20.95 16.16
+soak: 30 minutes, Morphogenesis 0.1.0 (revision 500f5ee68deb5767c675f2bce27b7bf89fbb5695+dirty), 12th Gen Intel(R) Core(TM) i7-12650H on linux 5.15.167.4-microsoft-standard-WSL2, load average 1.13 3.27 11.41
   runners (one thread each, a new instance every 20 s round, rates [32000.0, 44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0], block sizes [1, 7, 64, 127, 256, 511, 1024, 4096]): two core engines, and the CLAP and VST3 binaries of dist/morphogenesis-0.1.0-linux-x86_64 in lock step with a reference engine
-  rounds per runner [14, 14, 14, 14], resident set 23740 KiB
-  rounds per runner [29, 29, 29, 29], resident set 23772 KiB
-  rounds per runner [44, 44, 44, 44], resident set 23800 KiB
-  rounds per runner [59, 59, 59, 59], resident set 23828 KiB
-  rounds per runner [74, 74, 74, 74], resident set 23872 KiB
-  rounds per runner [90, 90, 90, 90], resident set 21680 KiB
-core 1: 90 instances, 1357802 blocks, 1022237360 frames (5.92 hours of audio at 48 kHz), 882353 field ticks, up to 16 substeps in a tick, up to 8 voices (Scan 8, Spectrum 8, Colony 8; all three engines sounding after 16614 blocks)
-  3454 reseeds, 3516 state loads, 3507 resets, 3477 silence gaps; 10451 blocks checked for exact silence; largest output peak 0.9900 (ceiling 0.99), largest pre-ceiling peak 3.043, 219641 frames above the ceiling's knee, 7551877 steals, 354130 residual fades cut short; 45 injected solver faults refused, latched and recovered from
-core 2: 90 instances, 1362672 blocks, 1024614642 frames (5.93 hours of audio at 48 kHz), 870579 field ticks, up to 16 substeps in a tick, up to 8 voices (Scan 8, Spectrum 8, Colony 8; all three engines sounding after 16569 blocks)
-  3465 reseeds, 3533 state loads, 3515 resets, 3490 silence gaps; 10493 blocks checked for exact silence; largest output peak 0.9900 (ceiling 0.99), largest pre-ceiling peak 2.825, 231988 frames above the ceiling's knee, 7589251 steals, 354522 residual fades cut short; 45 injected solver faults refused, latched and recovered from
-CLAP: 90 instances, 685035 blocks, 513871242 frames (2.97 hours of audio at 48 kHz), 440586 field ticks, up to 16 substeps in a tick, up to 8 voices (Scan 8, Spectrum 8, Colony 8; all three engines sounding after 8218 blocks)
-  1722 reseeds, 1790 state loads, 1766 resets, 1743 silence gaps; 5239 blocks checked for exact silence; largest output peak 0.9900 (ceiling 0.99), largest pre-ceiling peak 2.925, 102285 frames above the ceiling's knee, 3828304 steals, 178750 residual fades cut short; 513871242 frames bit-identical to the reference engine
-VST3: 90 instances, 680514 blocks, 512577465 frames (2.97 hours of audio at 48 kHz), 446706 field ticks, up to 16 substeps in a tick, up to 8 voices (Scan 8, Spectrum 8, Colony 8; all three engines sounding after 8455 blocks)
-  1702 reseeds, 1773 state loads, 1760 resets, 1731 silence gaps; 5196 blocks checked for exact silence; largest output peak 0.9900 (ceiling 0.99), largest pre-ceiling peak 2.778, 104394 frames above the ceiling's knee, 3856019 steals, 198851 residual fades cut short; 512577465 frames bit-identical to the reference engine
-resident set: 12296 KiB at the start, 23052 KiB after warm-up, 21680 KiB at the end
-resident set growth after warm-up (3 rounds of every runner): -1372 KiB (limit 16384 KiB)
+  rounds per runner [14, 14, 14, 14], resident set 23588 KiB
+  rounds per runner [29, 29, 29, 29], resident set 23864 KiB
+  rounds per runner [44, 44, 44, 44], resident set 23892 KiB
+  rounds per runner [59, 59, 59, 59], resident set 23912 KiB
+  rounds per runner [74, 74, 74, 74], resident set 23968 KiB
+  rounds per runner [90, 90, 90, 90], resident set 21892 KiB
+core 1: 90 instances, 1201191 blocks, 903780495 frames (5.23 hours of audio at 48 kHz), 789069 field ticks, up to 16 substeps in a tick, up to 8 voices (Scan 8, Spectrum 8, Colony 8; all three engines sounding after 15021 blocks)
+  3057 reseeds, 3116 state loads, 3097 resets, 3071 silence gaps; 9216 blocks checked for exact silence; largest output peak 0.9900 (ceiling 0.99), largest pre-ceiling peak 2.852, 187460 frames above the ceiling's knee, 6563228 steals, 306345 residual fades cut short; 45 injected solver faults refused, latched and recovered from
+core 2: 90 instances, 1202855 blocks, 904558124 frames (5.23 hours of audio at 48 kHz), 772519 field ticks, up to 16 substeps in a tick, up to 8 voices (Scan 8, Spectrum 8, Colony 8; all three engines sounding after 15025 blocks)
+  3056 reseeds, 3115 state loads, 3105 resets, 3079 silence gaps; 9243 blocks checked for exact silence; largest output peak 0.9900 (ceiling 0.99), largest pre-ceiling peak 2.826, 190766 frames above the ceiling's knee, 6559762 steals, 306489 residual fades cut short; 45 injected solver faults refused, latched and recovered from
+CLAP: 90 instances, 606738 blocks, 454512237 frames (2.63 hours of audio at 48 kHz), 387312 field ticks, up to 16 substeps in a tick, up to 8 voices (Scan 8, Spectrum 8, Colony 8; all three engines sounding after 7963 blocks)
+  1519 reseeds, 1583 state loads, 1564 resets, 1544 silence gaps; 4634 blocks checked for exact silence; largest output peak 0.9900 (ceiling 0.99), largest pre-ceiling peak 2.732, 90622 frames above the ceiling's knee, 3331540 steals, 156471 residual fades cut short; 454512237 frames bit-identical to the reference engine
+VST3: 90 instances, 605797 blocks, 455009563 frames (2.63 hours of audio at 48 kHz), 394726 field ticks, up to 16 substeps in a tick, up to 8 voices (Scan 8, Spectrum 8, Colony 8; all three engines sounding after 7466 blocks)
+  1510 reseeds, 1582 state loads, 1568 resets, 1542 silence gaps; 4623 blocks checked for exact silence; largest output peak 0.9900 (ceiling 0.99), largest pre-ceiling peak 2.640, 105076 frames above the ceiling's knee, 3382314 steals, 176651 residual fades cut short; 455009563 frames bit-identical to the reference engine
+resident set: 12320 KiB at the start, 23416 KiB after warm-up, 21892 KiB at the end
+resident set growth after warm-up (3 rounds of every runner): -1524 KiB (limit 16384 KiB)
 no invariant violation: every sample finite and at or below the ceiling, exact silence whenever nothing sounded, solver, readout, voice and output faults 0, rejected calls 0, malformed events 0, ledger overflows 0
-load average at the end: 15.36 16.63 13.22
+load average at the end: 13.02 18.12 14.89
