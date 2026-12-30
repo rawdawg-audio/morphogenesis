@@ -13,24 +13,32 @@
 //! queue is bounded, visible and never breaks a gesture; an editor edit is
 //! not part of the host's transaction and survives a rejected call; the
 //! panic button silences every note at the next call; whatever needs audio
-//! time while the plugin may be asleep asks the host for it.
+//! time while the plugin may be asleep asks the host for it; the pictures
+//! the editor is given are the plugin's real field and output, and drawing
+//! them changes no sample.
 #![allow(clippy::unnecessary_mut_passed)] // host extension wrappers differ in which calls take `&mut`
 
 mod common;
 
-use mor_core::analysis::{Stereo, Timeline};
-use mor_core::engine::{Engine, PrepareSpec, SCOPE_STAGE};
-use mor_core::midi::{EventKind, Origin};
-use mor_core::params::{ParamId as P, ParamValues, PARAM_COUNT};
-use morphogenesis_clap::{apply_restore, drain_editor, editor_port, main_thread_flush, settle_restore, Core, GIVE_UP_AFTER};
 use clack_extensions::params::PluginParams;
-use clack_host::events::event_types::{NoteOnEvent, ParamValueEvent};
+use clack_host::events::event_types::{NoteChokeEvent, NoteOnEvent, ParamValueEvent};
 use clack_host::events::io::{EventBuffer, OutputEventBuffer, TryPushError};
 use clack_host::events::spaces::CoreEventSpace;
 use clack_host::events::{Pckn, UnknownEvent};
-use clack_host::prelude::{InputEvents, OutputEvents, ProcessStatus, StartedPluginAudioProcessor};
+use clack_host::prelude::{
+    AudioPortBuffer, AudioPortBufferType, AudioPorts, InputAudioBuffers, InputEvents, OutputEvents, ProcessStatus,
+    StartedPluginAudioProcessor,
+};
 use clack_host::utils::ClapId;
-use common::{call, instantiate_static, pckn, run, start, values_of, Returned, TestHost, FS};
+use common::{call, instantiate_static, load_state, pckn, run, set_patch, silent, start, still, values_of, Returned, TestHost, FS};
+use mor_core::analysis::{render_into, Stereo, Timeline};
+use mor_core::engine::{Engine, PrepareSpec, FRAME_TICKS, SCOPE_STAGE};
+use mor_core::midi::{EventKind, Origin};
+use mor_core::params::{ParamId as P, ParamValues, PARAM_COUNT};
+use mor_core::readout::telemetry::{at, flags, FieldFrame};
+use mor_core::rt::Telemetry;
+use mor_core::state::PluginState as MorState;
+use morphogenesis_clap::{apply_restore, drain_editor, editor_port, main_thread_flush, settle_restore, Core, GIVE_UP_AFTER};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -97,16 +105,19 @@ fn well_formed(events: &[Out]) -> bool {
 fn an_editor_gesture_reaches_the_engine_and_the_host_exactly_once() {
     let mut rig = Rig::new();
     let port = editor_port(&rig.core);
-    assert!(port.begin(P::Rate));
-    port.set(P::Rate, 2.25);
-    port.set(P::Rate, 2.5);
-    port.end(P::Rate);
+    assert!(port.begin(P::Evolution));
+    port.set(P::Evolution, 225.0);
+    port.set(P::Evolution, 250.0);
+    port.end(P::Evolution);
     // Visible to the host's `get_value` and to a state save at once, before any audio block.
-    assert_eq!(rig.core.params.get(P::Rate), 2.5);
-    assert_eq!(rig.engine.values().get(P::Rate), 1.0, "the engine has not run yet");
+    assert_eq!(rig.core.params.get(P::Evolution), 250.0);
+    assert_eq!(rig.engine.values().get(P::Evolution), 180.0, "the engine has not run yet");
     let out = rig.block();
-    assert_eq!(out, vec![Out::Begin(P::Rate), Out::Value(P::Rate, 2.25), Out::Value(P::Rate, 2.5), Out::End(P::Rate)]);
-    assert_eq!(rig.engine.values().get(P::Rate), 2.5);
+    assert_eq!(
+        out,
+        vec![Out::Begin(P::Evolution), Out::Value(P::Evolution, 225.0), Out::Value(P::Evolution, 250.0), Out::End(P::Evolution)]
+    );
+    assert_eq!(rig.engine.values().get(P::Evolution), 250.0);
     assert!(rig.block().is_empty(), "delivered once, not again");
     // Values are exact plain values, and out-of-range ones are clamped on the way in.
     assert!(port.begin(P::Attack));
@@ -121,12 +132,19 @@ fn an_editor_gesture_reaches_the_engine_and_the_host_exactly_once() {
     );
     assert_eq!(rig.core.params.get(P::Attack), 10_000.0);
     // A choice edited from the editor arrives as a whole step, in the store, the engine and the report alike.
-    assert!(port.begin(P::Model));
-    port.set(P::Model, 1.6);
-    port.end(P::Model);
-    assert_eq!(rig.core.params.get(P::Model), 2.0);
-    assert_eq!(rig.block(), vec![Out::Begin(P::Model), Out::Value(P::Model, 2.0), Out::End(P::Model)]);
-    assert_eq!(rig.engine.values().get(P::Model), 2.0);
+    assert!(port.begin(P::Mode));
+    port.set(P::Mode, 1.6);
+    port.end(P::Mode);
+    assert_eq!(rig.core.params.get(P::Mode), 2.0);
+    assert_eq!(rig.block(), vec![Out::Begin(P::Mode), Out::Value(P::Mode, 2.0), Out::End(P::Mode)]);
+    assert_eq!(rig.engine.values().get(P::Mode), 2.0);
+    // The Reseed button is a Seed gesture like any other (TDD §7): the engine schedules a new field.
+    assert!(!rig.engine.reseed_pending());
+    assert!(port.begin(P::Seed));
+    port.set(P::Seed, 2027.0);
+    port.end(P::Seed);
+    assert_eq!(rig.block(), vec![Out::Begin(P::Seed), Out::Value(P::Seed, 2027.0), Out::End(P::Seed)]);
+    assert!(rig.engine.reseed_pending(), "a new seed from the editor reseeds on the next tick");
 }
 
 #[test]
@@ -138,7 +156,7 @@ fn an_edit_queued_before_a_restore_cannot_override_it() {
     port.set(P::Width, 0.80);
     port.set(P::Width, 0.85);
     // The host restores a state (main thread) before the audio thread ran.
-    let restored = ParamValues::default().with(P::Width, 0.10).with(P::Rate, 2.9);
+    let restored = ParamValues::default().with(P::Width, 0.10).with(P::Evolution, 290.0);
     rig.core.post_restore(&restored);
     assert_eq!(rig.core.params.snapshot(), restored, "the host reads the restored patch at once");
     assert_eq!(port.restore_generation(), 1);
@@ -161,53 +179,55 @@ fn an_edit_queued_before_a_restore_cannot_override_it() {
 fn an_edit_made_after_a_restore_waits_for_the_restore_to_arrive() {
     let mut rig = Rig::new();
     let port = editor_port(&rig.core);
-    let restored = ParamValues::default().with(P::Projection, 0.9);
+    let restored = ParamValues::default().with(P::ScanX, 0.9);
     rig.core.post_restore(&restored);
     // The user edits on top of the restored patch before the audio thread has taken it.
-    assert!(port.begin(P::Projection));
-    port.set(P::Projection, 0.5);
-    port.end(P::Projection);
+    assert!(port.begin(P::ScanX));
+    port.set(P::ScanX, 0.25);
+    port.end(P::ScanX);
     // Drain *without* taking the restore first (as if the mailbox read lost a race this block).
     let mut buffer = EventBuffer::new();
     drain_editor(&rig.core, &mut rig.engine, rig.epoch, &mut rig.renotify, &mut OutputEvents::from_buffer(&mut buffer));
     assert_eq!(buffer.len(), 0, "an edit from a newer generation is not applied to the older patch");
-    assert_eq!(rig.engine.values().get(P::Projection), 0.0);
-    // Next block the restore arrives, then the edit lands on top of it.
+    assert_eq!(rig.engine.values().get(P::ScanX), 0.5);
+    assert!(!rig.engine.reseed_pending(), "the restore has not arrived");
+    // Next block the restore arrives (and with it the request for a new field), then the edit lands on top of it.
     let out = rig.block();
-    assert_eq!(out, vec![Out::Begin(P::Projection), Out::Value(P::Projection, 0.5), Out::End(P::Projection)]);
-    assert_eq!(rig.engine.values().get(P::Projection), 0.5);
-    assert_eq!(rig.core.params.get(P::Projection), 0.5);
+    assert_eq!(out, vec![Out::Begin(P::ScanX), Out::Value(P::ScanX, 0.25), Out::End(P::ScanX)]);
+    assert_eq!(rig.engine.values().get(P::ScanX), 0.25);
+    assert_eq!(rig.core.params.get(P::ScanX), 0.25);
+    assert!(rig.engine.reseed_pending(), "a restore asks for the field to be written anew on the next tick");
 }
 
 #[test]
 fn many_restores_and_edits_interleaved_always_end_on_the_newest_writer() {
     let mut rig = Rig::new();
     let port = editor_port(&rig.core);
-    let mut expected = 1.0;
+    let mut expected = 180.0;
     for round in 0..200u32 {
-        let from_editor = 0.5 + (round % 19) as f64 * 0.1;
-        let from_state = 0.55 + (round % 17) as f64 * 0.1;
+        let from_editor = 50.0 + (round % 19) as f64 * 10.0;
+        let from_state = 55.0 + (round % 17) as f64 * 10.0;
         match round % 4 {
             // edit, then restore: the restore wins
             0 => {
-                assert!(port.begin(P::Rate));
-                port.set(P::Rate, from_editor);
-                port.end(P::Rate);
-                rig.core.post_restore(&ParamValues::default().with(P::Rate, from_state));
+                assert!(port.begin(P::Evolution));
+                port.set(P::Evolution, from_editor);
+                port.end(P::Evolution);
+                rig.core.post_restore(&ParamValues::default().with(P::Evolution, from_state));
                 expected = from_state;
             }
             // restore, then edit: the edit wins
             1 => {
-                rig.core.post_restore(&ParamValues::default().with(P::Rate, from_state));
-                assert!(port.begin(P::Rate));
-                port.set(P::Rate, from_editor);
-                port.end(P::Rate);
+                rig.core.post_restore(&ParamValues::default().with(P::Evolution, from_state));
+                assert!(port.begin(P::Evolution));
+                port.set(P::Evolution, from_editor);
+                port.end(P::Evolution);
                 expected = from_editor;
             }
             // two restores back to back: the later one wins
             2 => {
-                rig.core.post_restore(&ParamValues::default().with(P::Rate, from_editor));
-                rig.core.post_restore(&ParamValues::default().with(P::Rate, from_state));
+                rig.core.post_restore(&ParamValues::default().with(P::Evolution, from_editor));
+                rig.core.post_restore(&ParamValues::default().with(P::Evolution, from_state));
                 expected = from_state;
             }
             // nothing but an audio block
@@ -215,8 +235,8 @@ fn many_restores_and_edits_interleaved_always_end_on_the_newest_writer() {
         }
         let out = rig.block();
         assert!(well_formed(&out), "round {round}: {out:?}");
-        assert_eq!(rig.engine.values().get(P::Rate), expected, "round {round}: the engine");
-        assert_eq!(rig.core.params.get(P::Rate), expected, "round {round}: what the host reads back");
+        assert_eq!(rig.engine.values().get(P::Evolution), expected, "round {round}: the engine");
+        assert_eq!(rig.core.params.get(P::Evolution), expected, "round {round}: what the host reads back");
     }
     // The generation counter wrapped (more than 64 restores) without confusing old and new.
     assert!(rig.core.restores() > 64);
@@ -227,7 +247,7 @@ fn a_flood_of_edits_is_bounded_visible_and_never_breaks_a_gesture() {
     let mut rig = Rig::new();
     let port = editor_port(&rig.core);
     // No audio block runs: 20 000 gestures on several parameters pile up.
-    let ids = [P::Rate, P::Dynamics, P::Width, P::Projection];
+    let ids = [P::Evolution, P::Feed, P::Width, P::ScanX];
     let mut accepted = 0;
     for i in 0..20_000usize {
         let id = ids[i % ids.len()];
@@ -255,11 +275,11 @@ fn a_flood_of_edits_is_bounded_visible_and_never_breaks_a_gesture() {
     assert_eq!(all.iter().filter(|e| matches!(e, Out::Begin(_))).count(), accepted, "every accepted gesture reached the host, no other");
     assert!(blocks > 1, "more than one block was needed: the lock-free queue is smaller than the backlog");
     // The editor works normally afterwards.
-    assert!(port.begin(P::Rate));
-    port.set(P::Rate, 1.5);
-    port.end(P::Rate);
-    assert_eq!(rig.block(), vec![Out::Begin(P::Rate), Out::Value(P::Rate, 1.5), Out::End(P::Rate)]);
-    assert_eq!(rig.engine.values().get(P::Rate), 1.5);
+    assert!(port.begin(P::Evolution));
+    port.set(P::Evolution, 150.0);
+    port.end(P::Evolution);
+    assert_eq!(rig.block(), vec![Out::Begin(P::Evolution), Out::Value(P::Evolution, 150.0), Out::End(P::Evolution)]);
+    assert_eq!(rig.engine.values().get(P::Evolution), 150.0);
 }
 
 /// A host output list that takes `room` events and refuses the rest.
@@ -287,7 +307,7 @@ impl OutputEventBuffer for Limited {
 
 #[test]
 fn a_full_host_output_queue_delays_events_but_loses_none_and_keeps_their_order() {
-    let edits = [(P::Rate, 2.5), (P::Dynamics, 0.4), (P::Width, 0.2)];
+    let edits = [(P::Evolution, 250.0), (P::Feed, 0.04), (P::Width, 0.2)];
     let want: Vec<Out> = edits.iter().flat_map(|(id, v)| [Out::Begin(*id), Out::Value(*id, *v), Out::End(*id)]).collect();
     // `room` events are accepted per block, the rest refused: 0 for the
     // first blocks, then every pattern from one event per block upwards.
@@ -300,7 +320,7 @@ fn a_full_host_output_queue_delays_events_but_loses_none_and_keeps_their_order()
             port.end(id);
         }
         // What the host reads back is the edit, at once.
-        assert_eq!(rig.core.params.get(P::Rate), 2.5);
+        assert_eq!(rig.core.params.get(P::Evolution), 250.0);
         // The host's output list refuses everything: nothing is consumed and nothing is lost.
         for _ in 0..3 {
             let mut full = Limited { room: 0, taken: Vec::new() };
@@ -315,8 +335,8 @@ fn a_full_host_output_queue_delays_events_but_loses_none_and_keeps_their_order()
         }
         assert_eq!(seen, want, "room for {room} per block: every gesture begins, carries its value and ends, in order");
         assert_eq!(
-            (rig.engine.values().get(P::Rate), rig.engine.values().get(P::Dynamics), rig.engine.values().get(P::Width)),
-            (2.5, 0.4, 0.2)
+            (rig.engine.values().get(P::Evolution), rig.engine.values().get(P::Feed), rig.engine.values().get(P::Width)),
+            (250.0, 0.04, 0.2)
         );
         assert!(rig.renotify.iter().all(|r| !r), "nothing is owed to the host any more");
         assert!(rig.block().is_empty());
@@ -328,14 +348,14 @@ fn a_value_the_audio_thread_published_after_a_restore_was_posted_does_not_surviv
     let mut rig = Rig::new();
     rig.block();
     // Block k is running. The main thread loads a state...
-    rig.core.post_restore(&ParamValues::default().with(P::Dynamics, 0.9));
+    rig.core.post_restore(&ParamValues::default().with(P::Feed, 0.06));
     // ...and the audio thread, which has not seen it yet, publishes an
     // automation point of the old patch (what it does after an accepted call).
-    rig.core.params.set(P::Dynamics, 0.1);
+    rig.core.params.set(P::Feed, 0.02);
     // Block k+1 takes the restore.
     rig.block();
-    assert_eq!(rig.engine.values().get(P::Dynamics), 0.9);
-    assert_eq!(rig.core.params.get(P::Dynamics), 0.9, "what the host reads back and saves is what the engine plays");
+    assert_eq!(rig.engine.values().get(P::Feed), 0.06);
+    assert_eq!(rig.core.params.get(P::Feed), 0.06, "what the host reads back and saves is what the engine plays");
 }
 
 #[test]
@@ -345,30 +365,30 @@ fn a_restore_the_audio_thread_never_took_survives_deactivation() {
     rig.block();
     // Block k is running and has already looked for a restore. The main
     // thread loads a state...
-    rig.core.post_restore(&ParamValues::default().with(P::Dynamics, 0.9));
+    rig.core.post_restore(&ParamValues::default().with(P::Feed, 0.06));
     // ...block k publishes an automation point of the old patch...
-    rig.core.params.set(P::Dynamics, 0.1);
-    // ...and the user moves Influence after the load.
-    assert!(port.begin(P::Influence));
-    port.set(P::Influence, 0.9);
-    port.end(P::Influence);
+    rig.core.params.set(P::Feed, 0.02);
+    // ...and the user moves Pitch Anchor after the load.
+    assert!(port.begin(P::Anchor));
+    port.set(P::Anchor, 0.9);
+    port.end(P::Anchor);
     // No further block: the host deactivates (the audio thread has stopped).
     settle_restore(&rig.core, &mut rig.seen);
-    assert_eq!(rig.core.params.get(P::Dynamics), 0.9, "the restore is what the host reads back, not the older automation");
+    assert_eq!(rig.core.params.get(P::Feed), 0.06, "the restore is what the host reads back, not the older automation");
     // While inactive the host flushes: the edit made after the restore is reported and stands.
     let mut out = EventBuffer::new();
     main_thread_flush(&rig.core, &InputEvents::from_buffer(&EventBuffer::new()), &mut OutputEvents::from_buffer(&mut out));
-    assert_eq!(rig.core.params.get(P::Influence), 0.9, "the edit made after the restore is newer than it");
+    assert_eq!(rig.core.params.get(P::Anchor), 0.9, "the edit made after the restore is newer than it");
     // Activation builds the engine from the store: the restored patch with the later edit.
     let engine = Engine::new(PrepareSpec { sample_rate: 48_000.0, max_block: 64 }, &rig.core.params.snapshot()).unwrap();
-    assert_eq!((engine.values().get(P::Dynamics), engine.values().get(P::Influence)), (0.9, 0.9));
+    assert_eq!((engine.values().get(P::Feed), engine.values().get(P::Anchor)), (0.06, 0.9));
 }
 
 #[test]
 fn a_host_that_keeps_refusing_reports_does_not_hold_back_the_edits() {
     let mut rig = Rig::new();
     let port = editor_port(&rig.core);
-    let edits = [(P::Rate, 2.5), (P::Dynamics, 0.4), (P::Width, 0.2)];
+    let edits = [(P::Evolution, 250.0), (P::Feed, 0.04), (P::Width, 0.2)];
     for (id, v) in edits {
         assert!(port.begin(id));
         port.set(id, v);
@@ -387,12 +407,12 @@ fn a_host_that_keeps_refusing_reports_does_not_hold_back_the_edits() {
     }
     assert_eq!(port.refused_reports(), 6, "the three gestures' begin and end reports were dropped, and counted");
     // When the host takes events again the values it missed are reported, and new gestures are whole.
-    assert!(port.begin(P::Influence));
-    port.set(P::Influence, 0.7);
-    port.end(P::Influence);
+    assert!(port.begin(P::Anchor));
+    port.set(P::Anchor, 0.7);
+    port.end(P::Anchor);
     let seen = rig.block();
-    assert!(seen.contains(&Out::Value(P::Rate, 2.5)) && seen.contains(&Out::Value(P::Dynamics, 0.4)));
-    assert!(seen.ends_with(&[Out::Begin(P::Influence), Out::Value(P::Influence, 0.7), Out::End(P::Influence)]), "{seen:?}");
+    assert!(seen.contains(&Out::Value(P::Evolution, 250.0)) && seen.contains(&Out::Value(P::Feed, 0.04)));
+    assert!(seen.ends_with(&[Out::Begin(P::Anchor), Out::Value(P::Anchor, 0.7), Out::End(P::Anchor)]), "{seen:?}");
     assert_eq!(port.refused_reports(), 6);
 }
 
@@ -401,14 +421,14 @@ fn a_host_that_refuses_for_a_while_still_gets_every_gesture() {
     // Up to GIVE_UP_AFTER - 1 refused attempts in a row lose nothing.
     let mut rig = Rig::new();
     let port = editor_port(&rig.core);
-    assert!(port.begin(P::Rate));
-    port.set(P::Rate, 2.0);
-    port.end(P::Rate);
+    assert!(port.begin(P::Evolution));
+    port.set(P::Evolution, 200.0);
+    port.end(P::Evolution);
     for _ in 0..GIVE_UP_AFTER - 1 {
         let mut none = Limited { room: 0, taken: Vec::new() };
         drain_editor(&rig.core, &mut rig.engine, rig.epoch, &mut rig.renotify, &mut OutputEvents::from_buffer(&mut none));
     }
-    assert_eq!(rig.block(), vec![Out::Begin(P::Rate), Out::Value(P::Rate, 2.0), Out::End(P::Rate)]);
+    assert_eq!(rig.block(), vec![Out::Begin(P::Evolution), Out::Value(P::Evolution, 200.0), Out::End(P::Evolution)]);
     assert_eq!(port.refused_reports(), 0);
 }
 
@@ -416,13 +436,13 @@ fn a_host_that_refuses_for_a_while_still_gets_every_gesture() {
 fn a_value_the_full_backlog_refuses_is_not_published_either() {
     let rig = Rig::new();
     let port = editor_port(&rig.core);
-    let before = rig.core.params.get(P::Rate);
-    assert!(port.begin(P::Rate));
+    let before = rig.core.params.get(P::Evolution);
+    assert!(port.begin(P::Evolution));
     // Nobody drains: fill the backlog with other gestures until it refuses.
     let mut rounds = 0;
     while port.rejected_edits() == 0 {
         for id in P::ALL {
-            if id != P::Rate && port.begin(id) {
+            if id != P::Evolution && port.begin(id) {
                 port.set(id, id.desc().min);
                 port.end(id);
             }
@@ -431,11 +451,11 @@ fn a_value_the_full_backlog_refuses_is_not_published_either() {
         assert!(rounds < 100_000, "the backlog never filled");
     }
     let refused = port.rejected_edits();
-    port.set(P::Rate, 2.9);
+    port.set(P::Evolution, 290.0);
     assert!(port.rejected_edits() > refused, "the value was expected to be refused by the full backlog");
-    assert_eq!(rig.core.params.get(P::Rate), before, "a refused edit must not be what the host reads back");
+    assert_eq!(rig.core.params.get(P::Evolution), before, "a refused edit must not be what the host reads back");
     // The gesture that was begun can still be ended.
-    port.end(P::Rate);
+    port.end(P::Evolution);
 }
 
 #[test]
@@ -452,9 +472,9 @@ fn editor_threads_and_restores_running_concurrently_stay_consistent() {
             let port = editor_port(&core);
             let mut n = 0u64;
             while !stop.load(Ordering::Relaxed) {
-                if port.begin(P::Rate) {
-                    port.set(P::Rate, 0.5 + (n % 100) as f64 * 0.019);
-                    port.end(P::Rate);
+                if port.begin(P::Evolution) {
+                    port.set(P::Evolution, 50.0 + (n % 100) as f64 * 1.9);
+                    port.end(P::Evolution);
                 }
                 n += 1;
                 made.store(n, Ordering::Relaxed);
@@ -480,12 +500,12 @@ fn editor_threads_and_restores_running_concurrently_stay_consistent() {
             std::thread::yield_now();
         }
         if round % 7 == 0 {
-            rig.core.post_restore(&ParamValues::default().with(P::Rate, 0.6 + (round % 13) as f64 * 0.1));
+            rig.core.post_restore(&ParamValues::default().with(P::Evolution, 60.0 + (round % 13) as f64 * 10.0));
         }
         all.extend(rig.block());
-        // After every block the engine and the published value are each a valid rate.
-        let (engine, shown) = (rig.engine.values().get(P::Rate), rig.core.params.get(P::Rate));
-        assert!((0.125..=4.0).contains(&engine) && (0.125..=4.0).contains(&shown));
+        // After every block the engine and the published value are each one of the rates somebody wrote.
+        let (engine, shown) = (rig.engine.values().get(P::Evolution), rig.core.params.get(P::Evolution));
+        assert!((50.0..=240.0).contains(&engine) && (50.0..=240.0).contains(&shown), "{engine} {shown}");
     }
     stop.store(true, Ordering::Relaxed);
     let edits = editor.join().unwrap();
@@ -494,7 +514,7 @@ fn editor_threads_and_restores_running_concurrently_stay_consistent() {
         all.extend(rig.block());
     }
     assert!(well_formed(&all), "gestures were torn by the race");
-    assert_eq!(rig.engine.values().get(P::Rate), rig.core.params.get(P::Rate), "engine and host-visible value agree at rest");
+    assert_eq!(rig.engine.values().get(P::Evolution), rig.core.params.get(P::Evolution), "engine and host-visible value agree at rest");
     assert!(edits >= 500, "the editor thread really ran ({edits} gestures in {round} blocks)");
 }
 
@@ -512,9 +532,24 @@ fn block(proc_: &mut StartedPluginAudioProcessor<TestHost>, ev: &EventBuffer, fr
     (out, back)
 }
 
+/// One real zero-frame `flush` on the audio thread; what the plugin sent back.
+fn flush(proc_: &mut StartedPluginAudioProcessor<TestHost>, ev: &EventBuffer) -> Returned {
+    let mut out = EventBuffer::new();
+    {
+        let mut handle = proc_.plugin_handle();
+        let params = handle.get_extension::<PluginParams>().unwrap();
+        params.flush_active(&mut handle, &InputEvents::from_buffer(ev), &mut OutputEvents::from_buffer(&mut out));
+    }
+    let mut back = Returned::default();
+    common::collect(&out, 0, &mut back);
+    back
+}
+
 #[test]
 fn the_panic_button_silences_sounding_notes_through_the_real_process_callback() {
     let (mut inst, core) = instantiate_static();
+    // Frozen, so that rest follows the panic and the plugin can be seen going to sleep.
+    set_patch(&mut inst, &still());
     let port = editor_port(&core);
     let mut proc_ = start(&mut inst, 256);
     // Three native notes and a MIDI note under a held pedal, with a bend.
@@ -531,14 +566,14 @@ fn the_panic_button_silences_sounding_notes_through_the_real_process_callback() 
     // The user presses the panic button (the editor's thread).
     port.panic();
     assert_eq!(inst.counters.processes.load(Ordering::Relaxed), processes + 1, "the host is asked to process, should it be idling");
-    // The very next call: every native note is reported as ended at its first frame, the output
-    // is the decimator's remaining history (at most 33 frames) and then exact silence.
+    // The very next call: every native note is reported as ended at its first frame, and the output
+    // is exact silence from that frame on (there is no latency and nothing to drain).
     let (after, back) = block(&mut proc_, &EventBuffer::new(), 256);
     let mut ended: Vec<(u64, i32)> = back.note_ends.iter().map(|e| (e.0, e.3)).collect();
     ended.sort();
     assert_eq!(ended, vec![(0, 1), (0, 2), (0, 3)], "the three native notes ended at the panic; the MIDI note ends unreported");
-    assert!(after.l[..33].iter().any(|v| *v != 0.0), "the decimator's history still drains");
-    assert!(after.l[33..].iter().chain(after.r[33..].iter()).all(|v| *v == 0.0), "exact silence 33 frames after the panic");
+    assert!(after.l.iter().chain(after.r.iter()).all(|v| v.to_bits() == 0), "exact silence from the panic on");
+    assert_eq!(back.statuses[0].1, ProcessStatus::Continue, "the bend is still on its way back to centre");
     // The pedal was lifted and ownership forgotten: nothing comes back, and the plugin goes to sleep once the bend is back at centre.
     let mut none = Timeline::new();
     let (quiet, back) = run(&mut proc_, &mut none, 48_000, &[256]);
@@ -546,21 +581,33 @@ fn the_panic_button_silences_sounding_notes_through_the_real_process_callback() 
     assert!(back.note_ends.is_empty());
     assert_eq!(back.statuses.last().unwrap().1, ProcessStatus::Sleep);
     // The patch is untouched and a new note plays; the panic happens once, not on every call.
-    assert_eq!(values_of(&mut inst), ParamValues::default());
+    assert_eq!(values_of(&mut inst), still());
     let mut ev = EventBuffer::new();
     ev.push(&NoteOnEvent::new(0, pckn(0, 60, 9), 1.0));
     let (again, _) = block(&mut proc_, &ev, 2_048);
-    let (still, back) = block(&mut proc_, &EventBuffer::new(), 2_048);
-    assert!(again.peak() > 0.01 && still.peak() > 0.01 && back.note_ends.is_empty());
+    let (held, back) = block(&mut proc_, &EventBuffer::new(), 2_048);
+    assert!(again.peak() > 0.01 && held.peak() > 0.01 && back.note_ends.is_empty());
+    // The field is not the panic button's business: the whole run is the engine's with `Engine::panic`
+    // at that call boundary, the note after it included (same field, same clock).
+    let mut engine = Engine::new(PrepareSpec { sample_rate: FS, max_block: 256 }, &still()).unwrap();
+    let (want_playing, _) = render_into(&mut engine, &mut t, 4_096, &[256]);
+    engine.panic();
+    let (want_quiet, _) = render_into(&mut engine, &mut none, 256 + 48_000, &[256]);
+    let mut note = Timeline::new();
+    note.at(0, native_on(0, 60, 9, 1.0));
+    let (want_again, _) = render_into(&mut engine, &mut note, 2_048, &[2_048]);
+    assert!(playing.bit_equal(&want_playing) && want_quiet.peak() == 0.0);
+    assert!(again.bit_equal(&want_again), "{:?}", again.difference(&want_again));
     inst.plugin.deactivate(proc_.stop_processing());
 }
 
 #[test]
 fn an_editor_edit_wakes_a_sleeping_plugin_and_survives_a_rejected_call() {
     let (mut inst, core) = instantiate_static();
+    // A frozen field: at rest from the start, the plugin tells the host it may stop calling.
+    set_patch(&mut inst, &still());
     let port = editor_port(&core);
     let mut proc_ = start(&mut inst, 256);
-    // Idle from the start: the plugin tells the host it may stop calling.
     let (_, back) = block(&mut proc_, &EventBuffer::new(), 256);
     assert_eq!(back.statuses[0].1, ProcessStatus::Sleep);
     assert_eq!(core.sleeps(), 1);
@@ -571,10 +618,10 @@ fn an_editor_edit_wakes_a_sleeping_plugin_and_survives_a_rejected_call() {
         inst.counters.get(&inst.counters.flushes),
         inst.counters.get(&inst.counters.processes),
     );
-    assert!(port.begin(P::Rate));
-    port.set(P::Rate, 3.0);
-    port.end(P::Rate);
-    assert_eq!(values_of(&mut inst).get(P::Rate), 3.0, "the host reads the edit back at once");
+    assert!(port.begin(P::Evolution));
+    port.set(P::Evolution, 300.0);
+    port.end(P::Evolution);
+    assert_eq!(values_of(&mut inst).get(P::Evolution), 300.0, "the host reads the edit back at once");
     assert!(
         inst.counters.get(&inst.counters.callbacks) > callbacks,
         "no audio block is taking the edits: the plugin asks for its main thread"
@@ -584,19 +631,12 @@ fn an_editor_edit_wakes_a_sleeping_plugin_and_survives_a_rejected_call() {
     assert!(inst.counters.get(&inst.counters.flushes) > flushes, "with edits waiting and no audio running, a flush is requested");
     assert_eq!(core.blocks_processed(), blocks, "no process call happened in between");
     // The host flushes on the audio thread (the plugin is active): the gesture is reported whole, exactly once.
-    let mut out = EventBuffer::new();
-    {
-        let mut handle = proc_.plugin_handle();
-        let params = handle.get_extension::<PluginParams>().unwrap();
-        params.flush_active(&mut handle, &InputEvents::from_buffer(&EventBuffer::new()), &mut OutputEvents::from_buffer(&mut out));
-    }
-    let mut back = Returned::default();
-    common::collect(&out, 0, &mut back);
-    assert_eq!(back.gestures, vec![(true, P::Rate), (false, P::Rate)]);
-    assert_eq!(back.values, vec![(P::Rate, 3.0)]);
-    // No time passes in a flush and Rate now glides: the plugin asks to be processed.
+    let back = flush(&mut proc_, &EventBuffer::new());
+    assert_eq!(back.gestures, vec![(true, P::Evolution), (false, P::Evolution)]);
+    assert_eq!(back.values, vec![(P::Evolution, 300.0)]);
+    // No time passes in a flush and the rate now glides: the plugin asks to be processed.
     assert!(inst.counters.get(&inst.counters.processes) > processes, "the flushed edit needs audio time: request_process");
-    // Processed again, it stays awake while the control glides and then sleeps again.
+    // Processed again, it stays awake while the control glides and then, the field still frozen, sleeps again.
     let mut none = Timeline::new();
     let (quiet, back) = run(&mut proc_, &mut none, 48_000, &[256]);
     assert_eq!(quiet.peak(), 0.0);
@@ -604,14 +644,32 @@ fn an_editor_edit_wakes_a_sleeping_plugin_and_survives_a_rejected_call() {
     assert_eq!(back.statuses.last().unwrap().1, ProcessStatus::Sleep);
     assert!(back.values.is_empty() && back.gestures.is_empty(), "reported once, not again");
 
+    // The user lets the field run (Freeze off) while the plugin sleeps: the same path, and from then on
+    // the plugin stays awake, in exact silence, for as long as the field evolves.
+    let (sleeps, processes) = (core.sleeps(), inst.counters.get(&inst.counters.processes));
+    assert!(port.begin(P::Freeze));
+    port.set(P::Freeze, 0.0);
+    port.end(P::Freeze);
+    inst.plugin.call_on_main_thread_callback();
+    let back = flush(&mut proc_, &EventBuffer::new());
+    assert_eq!((back.gestures, back.values), (vec![(true, P::Freeze), (false, P::Freeze)], vec![(P::Freeze, 0.0)]));
+    assert!(
+        inst.counters.get(&inst.counters.processes) > processes,
+        "the field is in motion and no time passes in a flush: request_process"
+    );
+    let (quiet, back) = run(&mut proc_, &mut none, 48_000, &[256]);
+    assert!(quiet.l.iter().chain(quiet.r.iter()).all(|v| v.to_bits() == 0), "nothing sounds");
+    assert!(back.statuses.iter().all(|s| s.1 == ProcessStatus::Continue), "an evolving field keeps the plugin awake");
+    assert_eq!(core.sleeps(), sleeps);
+
     // An editor edit is not part of the host's transaction: a call the engine rejects
     // discards the host's values and keeps the editor's.
     assert!(port.begin(P::Width));
     port.set(P::Width, 0.9);
     port.end(P::Width);
     let mut ev = EventBuffer::new();
-    ev.push(&ParamValueEvent::new(20, ClapId::new(P::Projection.id()), Pckn::match_all(), 0.7));
-    ev.push(&ParamValueEvent::new(10, ClapId::new(P::Rate.id()), Pckn::match_all(), 0.5)); // out of order
+    ev.push(&ParamValueEvent::new(20, ClapId::new(P::ScanX.id()), Pckn::match_all(), 0.7));
+    ev.push(&ParamValueEvent::new(10, ClapId::new(P::Evolution.id()), Pckn::match_all(), 60.0)); // out of order
     let rejected = core.rejected_calls();
     let (out, back) = block(&mut proc_, &ev, 256);
     assert_eq!(core.rejected_calls(), rejected + 1);
@@ -620,11 +678,12 @@ fn an_editor_edit_wakes_a_sleeping_plugin_and_survives_a_rejected_call() {
     assert_eq!(back.values, vec![(P::Width, 0.9)]);
     let v = values_of(&mut inst);
     assert_eq!(
-        (v.get(P::Width), v.get(P::Projection), v.get(P::Rate)),
-        (0.9, 0.0, 3.0),
+        (v.get(P::Width), v.get(P::ScanX), v.get(P::Evolution)),
+        (0.9, 0.5, 300.0),
         "the edit stands; the host's values were discarded"
     );
-    // And the engine plays exactly that patch: a note now equals the engine's with Width 0.9 arriving one call earlier.
+    assert_eq!(v, still().with(P::Evolution, 300.0).with(P::Freeze, 0.0).with(P::Width, 0.9));
+    // And the engine plays exactly that patch: Width 0.9 is in effect for a note now.
     let mut ev = EventBuffer::new();
     ev.push(&NoteOnEvent::new(0, pckn(0, 60, 1), 1.0));
     let (got, _) = block(&mut proc_, &ev, 4_096);
@@ -634,46 +693,102 @@ fn an_editor_edit_wakes_a_sleeping_plugin_and_survives_a_rejected_call() {
 }
 
 #[test]
-fn the_scope_and_trajectory_the_editor_reads_are_the_plugin_s_real_output() {
+fn the_field_frames_scope_and_meter_the_editor_reads_are_the_plugin_s_real_field_and_output() {
     let (mut inst, core) = instantiate_static();
     let port = editor_port(&core);
     let telemetry = port.telemetry().expect("the adapter gives the editor its telemetry");
     assert!(!telemetry.is_enabled(), "nothing is published while no editor is open");
     let mut proc_ = start(&mut inst, 512);
+    // The same calls through the engine, published through a telemetry of its own exactly as the adapter does.
+    let mut engine = Engine::new(PrepareSpec { sample_rate: FS, max_block: 512 }, &ParamValues::default()).unwrap();
+    let reference = Telemetry::default();
+    let mut note = Timeline::new();
+    note.at(0, native_on(0, 57, 1, 1.0));
     let mut ev = EventBuffer::new();
     ev.push(&NoteOnEvent::new(0, pckn(0, 57, 1), 1.0));
     let (_, _) = block(&mut proc_, &ev, 512);
-    let (mut points, mut frames) = (0, 0);
-    telemetry.drain_trajectory(|_| points += 1);
-    telemetry.drain_scope(|_, _| frames += 1);
-    assert_eq!((points, frames), (0, 0), "closed editor: nothing published");
+    let _ = render_into(&mut engine, &mut note, 512, &[512]);
+    reference.publish(&mut engine);
+    let mut frame = FieldFrame::new();
+    let mut scope_frames = 0;
+    telemetry.drain_scope(|_, _| scope_frames += 1);
+    assert!(!telemetry.take_frame(&mut frame) && scope_frames == 0, "closed editor: nothing published");
     // The editor opens.
     telemetry.set_enabled(true);
+    reference.set_enabled(true);
     let mut heard = Vec::new();
     let mut scope = Vec::new();
-    let mut trajectory = Vec::new();
-    for _ in 0..8 {
+    let mut frames = Vec::new();
+    let mut want_frame = FieldFrame::new();
+    let mut none = Timeline::new();
+    let calls = 96_000 / 512;
+    for call in 0..calls {
+        // Half way: the host loads a state with another seed. The field in the pictures starts over.
+        if call == calls / 2 {
+            let restored = ParamValues::default().with(P::Seed, 4.0);
+            assert!(load_state(&mut inst, &MorState::new(restored).to_bytes()));
+            engine.restore(&restored);
+        }
         let (out, _) = block(&mut proc_, &EventBuffer::new(), 512);
         heard.extend(out.l.iter().zip(out.r.iter()).map(|(l, r)| (*l, *r)));
         telemetry.drain_scope(|l, r| scope.push((l, r)));
-        telemetry.drain_trajectory(|p| trajectory.push(p));
+        let _ = render_into(&mut engine, &mut none, 512, &[512]);
+        reference.publish(&mut engine);
+        reference.drain_scope(|_, _| {});
+        let mut published = 0;
+        while telemetry.take_frame(&mut frame) {
+            published += 1;
+            assert!(reference.take_frame(&mut want_frame), "call {call}: the engine published no frame here");
+            assert!(frame == want_frame, "call {call}: the published frame is not the engine's field, word for word");
+            frames.push(frame.clone());
+        }
+        assert!(published <= 1, "call {call}: at most one frame per call");
+        assert!(!reference.take_frame(&mut want_frame), "call {call}: the engine published a frame the plugin did not");
     }
     const { assert!(SCOPE_STAGE >= 512, "a 512-frame call is staged whole") };
-    assert_eq!(scope.len(), 8 * 512);
+    assert_eq!(scope.len(), calls * 512);
     assert!(
         scope.iter().zip(heard.iter()).all(|(a, b)| a.0.to_bits() == b.0.to_bits() && a.1.to_bits() == b.1.to_bits()),
         "the scope is the output, sample for sample"
     );
     assert!(heard.iter().any(|s| s.0 != 0.0));
-    // One trajectory record every 16 frames while the voice sounds: the default patch's Rössler system.
-    assert_eq!(trajectory.len(), 8 * 512 / 16);
-    assert!(trajectory.iter().all(|p| p.model == 1 && p.serial == 0 && p.x.is_finite() && p.y.is_finite() && p.z.is_finite()));
-    assert!(trajectory.windows(2).any(|w| w[0].x != w[1].x), "the trajectory moves");
+    // At most 30 frames a second (every second 60 Hz tick), and that many: two seconds were rendered.
+    assert_eq!(FRAME_TICKS, 2);
+    assert!((58..=61).contains(&frames.len()), "{} frames in two seconds", frames.len());
+    assert!(frames.windows(2).all(|w| w[1].tick() > w[0].tick() && w[1].sample() > w[0].sample()), "frames are in tick order");
+    // The first one is the picture an editor gets as it opens (the frame that was due and nobody had
+    // taken); from then on never more often than every second tick.
+    assert_eq!(frames[0].sample(), 1_024, "a picture at the end of the first call after the editor opened");
+    assert!(frames[1..].windows(2).all(|w| w[1].tick() - w[0].tick() >= FRAME_TICKS as u64), "never more often than every second tick");
+    // The pictures are a live field: it evolves at the patch's rate (6 substeps a tick), its cells move,
+    // and it is not flagged frozen, faulted or a preview.
+    let reloaded = frames.iter().position(|f| f.word(at::SEED) == 4).expect("frames of the loaded state's field");
+    let (first, middle, restarted, last) = (&frames[0], &frames[reloaded - 1], &frames[reloaded], &frames[frames.len() - 1]);
+    assert_eq!((first.word(at::SEED), middle.word(at::SEED)), (2026, 2026));
+    assert_eq!(first.word(at::STEPS), 6);
+    assert_eq!(first.flags() & (flags::FROZEN | flags::FAULT | flags::STOPPED | flags::PREVIEW | flags::AFTER_GAP), 0);
+    assert!(middle.model_time() > first.model_time() + 100.0, "model time advances: {} -> {}", first.model_time(), middle.model_time());
+    assert!((0..64).any(|x| (0..64).any(|y| middle.v(x, y) != first.v(x, y))), "the field moved");
+    assert!((0..64).all(|x| (0..64).all(|y| (0.0..=1.0).contains(&middle.u(x, y)) && middle.v(x, y) >= 0.0)));
+    // The state load wrote the field anew from the new seed on the next tick: model time started
+    // over (at most two ticks of 6 substeps of 0.5 by the time of its first picture) and runs on from there.
+    assert!(
+        restarted.model_time() <= 6.0 && restarted.model_time() < middle.model_time(),
+        "the loaded state restarted the field: {} then {}",
+        middle.model_time(),
+        restarted.model_time()
+    );
+    assert!(last.word(at::SEED) == 4 && last.model_time() > restarted.model_time() + 100.0);
     assert_eq!(telemetry.dropped(), (0, 0));
-    // The meter is real too: one voice, the model and mode of the note.
+    // The meter is real too: the one voice on Scan, the rate, the field's clock.
     let (meter, seq) = port.meter().expect("a meter path").expect("a complete reading");
     assert!(seq > 0 && meter.voices == 1 && meter.sample_rate == FS as f32);
-    assert_eq!((meter.model(), meter.mode()), (Some(mor_core::dynamics::Model::Rossler), Some(mor_core::dynamics::Mode::Tuned)));
+    assert_eq!((meter.scan_voices, meter.spectrum_voices, meter.colony_voices), (1, 0, 0));
+    assert_eq!((meter.ticks, meter.steps_last_tick), ((512 + 96_000) / 800, 6));
+    assert!(meter.model_time > 0.0 && meter.contrast > 0.0 && meter.injections >= 1);
+    assert_eq!((meter.solver_faults, meter.readout_faults, meter.voice_faults, meter.output_faults, meter.rejected_calls), (0, 0, 0, 0, 0));
+    inst.plugin.deactivate(proc_.stop_processing());
+
     // Audio is the same with the editor open or closed (telemetry on or off, drained or full).
     let render = |enabled: bool, drain: bool| -> Stereo {
         let (mut inst, core) = instantiate_static();
@@ -682,6 +797,10 @@ fn the_scope_and_trajectory_the_editor_reads_are_the_plugin_s_real_output() {
         let mut proc_ = start(&mut inst, 512);
         let mut t = Timeline::new();
         t.note_id(0, 20_000, 0, 57, 1, 1.0).note_id(3_000, 9_000, 0, 64, 2, 0.6);
+        t.param(10_000, P::Mode, 1.0).note_id(12_000, 9_000, 1, 52, 3, 0.9);
+        t.param(22_000, P::Mode, 2.0).note_id(24_000, 9_000, 1, 45, 4, 0.9);
+        t.param(30_000, P::Seed, 11.0);
+        let mut frame = FieldFrame::new();
         let mut out = Stereo::silence(0);
         let mut pos = 0;
         while pos < 40_000 {
@@ -696,12 +815,13 @@ fn the_scope_and_trajectory_the_editor_reads_are_the_plugin_s_real_output() {
             out.r.extend_from_slice(&part.r);
             if drain {
                 port.telemetry().unwrap().drain_scope(|_, _| {});
-                port.telemetry().unwrap().drain_trajectory(|_| {});
+                while port.telemetry().unwrap().take_frame(&mut frame) {}
             }
             pos += 4_000;
         }
         if enabled && !drain {
-            assert!(port.telemetry().unwrap().dropped().1 > 0, "the undrained scope ring filled and dropped frames");
+            let (frames, scope) = port.telemetry().unwrap().dropped();
+            assert!(frames > 0 && scope > 0, "the undrained rings filled and dropped records: {frames} frames, {scope} scope frames");
         }
         inst.plugin.deactivate(proc_.stop_processing());
         out
@@ -710,5 +830,238 @@ fn the_scope_and_trajectory_the_editor_reads_are_the_plugin_s_real_output() {
     assert!(closed.peak() > 0.02);
     assert!(render(true, true).bit_equal(&closed), "an open, drawing editor changes no sample");
     assert!(render(true, false).bit_equal(&closed), "a stalled editor (full rings, dropped records) changes no sample");
+}
+
+/// One real `process` call of `frames` frames whose output events go to a
+/// host output list of the test's own.
+fn process_into(
+    proc_: &mut StartedPluginAudioProcessor<TestHost>,
+    ev: &EventBuffer,
+    frames: usize,
+    sink: &mut impl OutputEventBuffer,
+) -> (Stereo, ProcessStatus) {
+    let mut out = Stereo::silence(frames);
+    let mut ports = AudioPorts::with_capacity(2, 1);
+    let status = {
+        let mut audio = ports.with_output_buffers([AudioPortBuffer {
+            latency: 0,
+            channels: AudioPortBufferType::f32_output_only([&mut out.l[..], &mut out.r[..]]),
+        }]);
+        proc_
+            .process(
+                &InputAudioBuffers::empty(),
+                &mut audio,
+                &InputEvents::from_buffer(ev),
+                &mut OutputEvents::from_buffer(sink),
+                None,
+                None,
+            )
+            .expect("process")
+    };
+    (out, status)
+}
+
+/// A host output list that refuses parameter values, or everything.
+struct Refusing {
+    everything: bool,
+}
+
+impl OutputEventBuffer for Refusing {
+    fn try_push(&mut self, event: &UnknownEvent) -> Result<(), TryPushError> {
+        if self.everything || matches!(event.as_core_event(), Some(CoreEventSpace::ParamValue(_))) {
+            return Err(TryPushError::new());
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn what_the_host_refused_keeps_the_plugin_awake_until_it_is_delivered() {
+    let (mut inst, core) = instantiate_static();
+    // A frozen field: but for what is owed to the host, every call below ends at rest.
+    set_patch(&mut inst, &still());
+    let port = editor_port(&core);
+    let mut proc_ = start(&mut inst, 256);
+    let (_, back) = block(&mut proc_, &EventBuffer::new(), 256);
+    assert_eq!(back.statuses[0].1, ProcessStatus::Sleep);
+    // A note that starts and is choked in one call, and a host whose output list is full: the
+    // note's end could not be reported. Asleep, the plugin would sit on it until the next event.
+    let mut ev = EventBuffer::new();
+    ev.push(&NoteOnEvent::new(0, pckn(2, 61, 7), 1.0));
+    ev.push(&NoteChokeEvent::new(50, pckn(2, 61, 7)));
+    let (out, status) = process_into(&mut proc_, &ev, 256, &mut Refusing { everything: true });
+    assert!(out.l[50..].iter().chain(out.r[50..].iter()).all(|v| *v == 0.0), "the note is over");
+    assert_eq!(status, ProcessStatus::Continue, "the note's end is still owed to the host");
+    let (_, status) = process_into(&mut proc_, &EventBuffer::new(), 256, &mut Refusing { everything: true });
+    assert_eq!(status, ProcessStatus::Continue, "and still is");
+    // The host takes events again: the end arrives, once, at the start of that call, and the plugin rests.
+    let (_, back) = block(&mut proc_, &EventBuffer::new(), 256);
+    assert_eq!(back.note_ends, vec![(0, 2, 61, 7)]);
+    assert_eq!(back.statuses[0].1, ProcessStatus::Sleep);
+    let (_, back) = block(&mut proc_, &EventBuffer::new(), 256);
+    assert!(back.note_ends.is_empty() && back.statuses[0].1 == ProcessStatus::Sleep);
+
+    // An editor edit whose value the host's list refused (its gesture events were taken): the engine
+    // has the value, the host has not been told. The engine itself is at rest (the engine choice does
+    // not glide).
+    assert!(port.begin(P::Mode));
+    port.set(P::Mode, 2.0);
+    port.end(P::Mode);
+    let (_, status) = process_into(&mut proc_, &EventBuffer::new(), 256, &mut Refusing { everything: false });
+    assert_eq!(status, ProcessStatus::Continue, "the value is still owed to the host");
+    assert_eq!(values_of(&mut inst).get(P::Mode), 2.0);
+    let (_, back) = block(&mut proc_, &EventBuffer::new(), 256);
+    assert_eq!((back.values, back.gestures), (vec![(P::Mode, 2.0)], vec![]), "the value arrives in the next call the host takes it in");
+    assert_eq!(back.statuses[0].1, ProcessStatus::Sleep);
+
+    // A whole gesture the host's list refused stays queued, in order, behind its begin: not applied
+    // yet, not lost, and not slept on.
+    assert!(port.begin(P::Mode));
+    port.set(P::Mode, 1.0);
+    port.end(P::Mode);
+    let (_, status) = process_into(&mut proc_, &EventBuffer::new(), 256, &mut Refusing { everything: true });
+    assert_eq!(status, ProcessStatus::Continue, "the gesture is still queued for the host");
+    let (_, back) = block(&mut proc_, &EventBuffer::new(), 256);
+    assert_eq!((back.gestures, back.values), (vec![(true, P::Mode), (false, P::Mode)], vec![(P::Mode, 1.0)]));
+    assert_eq!(back.statuses[0].1, ProcessStatus::Sleep);
+
+    // The panic button pressed while a call runs is taken by the next one: no sleep before that.
+    let (_, status) = process_into(&mut proc_, &EventBuffer::new(), 256, &mut PressesPanic { core: &core, pressed: false });
+    assert_eq!(status, ProcessStatus::Sleep, "nothing was pushed, so nothing was pressed: the control case");
+    let mut ev = EventBuffer::new();
+    ev.push(&NoteOnEvent::new(0, pckn(0, 60, 1), 1.0));
+    ev.push(&NoteChokeEvent::new(10, pckn(0, 60, 1)));
+    let (_, status) = process_into(&mut proc_, &ev, 256, &mut PressesPanic { core: &core, pressed: false });
+    assert_eq!(status, ProcessStatus::Continue, "the panic button is waiting for the next call");
+    let (_, back) = block(&mut proc_, &EventBuffer::new(), 256);
+    assert_eq!(back.statuses[0].1, ProcessStatus::Sleep);
+    inst.plugin.deactivate(proc_.stop_processing());
+}
+
+/// A host output list during whose first push the editor's panic button is pressed.
+struct PressesPanic<'a> {
+    core: &'a Core,
+    pressed: bool,
+}
+
+impl OutputEventBuffer for PressesPanic<'_> {
+    fn try_push(&mut self, _event: &UnknownEvent) -> Result<(), TryPushError> {
+        if !std::mem::replace(&mut self.pressed, true) {
+            self.core.request_panic();
+        }
+        Ok(())
+    }
+}
+
+/// A host output list during whose first push the host's main thread loads
+/// a state: a load that arrives while a call is running, after the call
+/// looked for one.
+struct LoadsDuringTheCall<'a> {
+    core: &'a Core,
+    patch: ParamValues,
+    loaded: bool,
+    note_ends: usize,
+}
+
+impl OutputEventBuffer for LoadsDuringTheCall<'_> {
+    fn try_push(&mut self, event: &UnknownEvent) -> Result<(), TryPushError> {
+        if !std::mem::replace(&mut self.loaded, true) {
+            self.core.post_restore(&self.patch);
+        }
+        self.note_ends += matches!(event.as_core_event(), Some(CoreEventSpace::NoteEnd(_))) as usize;
+        Ok(())
+    }
+}
+
+#[test]
+fn a_state_loaded_while_a_call_runs_keeps_the_plugin_awake_until_it_is_taken() {
+    let (mut inst, core) = instantiate_static();
+    set_patch(&mut inst, &still());
+    let mut proc_ = start(&mut inst, 256);
+    let (_, back) = block(&mut proc_, &EventBuffer::new(), 256);
+    assert_eq!(back.statuses[0].1, ProcessStatus::Sleep, "a frozen field: at rest");
+    // A call in which a note starts and is choked ends at rest again. While it runs (here: as the
+    // plugin reports the note's end, after it looked for a restore) the main thread loads a state.
+    let restored = still().with(P::Seed, 99.0).with(P::Mode, 2.0);
+    let mut ev = EventBuffer::new();
+    ev.push(&NoteOnEvent::new(0, pckn(0, 60, 1), 1.0));
+    ev.push(&NoteChokeEvent::new(100, pckn(0, 60, 1)));
+    let mut sink = LoadsDuringTheCall { core: &core, patch: restored, loaded: false, note_ends: 0 };
+    let (choked, status) = process_into(&mut proc_, &ev, 256, &mut sink);
+    assert_eq!(sink.note_ends, 1, "the choked note was reported");
+    assert!(choked.l[..100].iter().any(|v| *v != 0.0) && choked.l[100..].iter().all(|v| *v == 0.0));
+    assert_eq!(values_of(&mut inst), restored, "the host reads the loaded state back at once");
+    assert_eq!(
+        status,
+        ProcessStatus::Continue,
+        "nothing sounds and the old field is at rest, but a loaded state is waiting: the plugin must not go to sleep on it"
+    );
+    // The next call takes it; the field is written anew from the new seed on the next tick, the
+    // readouts settle on it, and then the plugin rests.
+    let mut none = Timeline::new();
+    let (quiet, back) = run(&mut proc_, &mut none, 9_600, &[256]);
+    assert!(silent(&quiet));
+    assert_eq!(back.statuses[0].1, ProcessStatus::Continue, "the new field is not there yet");
+    assert_eq!(back.statuses.last().unwrap().1, ProcessStatus::Sleep);
+    // A note now plays the loaded patch on its seed's field, exactly as the engine does.
+    let mut note = Timeline::new();
+    note.at(0, native_on(0, 64, 2, 1.0));
+    let (got, _) = run(&mut proc_, &mut note, 2_048, &[256]);
+    let mut engine = Engine::new(PrepareSpec { sample_rate: FS, max_block: 256 }, &still()).unwrap();
+    let _ = render_into(&mut engine, &mut none, 256, &[256]);
+    let mut first = Timeline::new();
+    first.at(0, native_on(0, 60, 1, 1.0));
+    first.at(100, EventKind::NoteChoke { addr: mor_core::midi::NoteAddr { channel: 0, key: 60, note_id: 1 } });
+    let (want_choked, _) = render_into(&mut engine, &mut first, 256, &[256]);
+    engine.restore(&restored);
+    let _ = render_into(&mut engine, &mut none, 9_600, &[256]);
+    assert_eq!(engine.field().seed(), 99);
+    let (want, _) = render_into(&mut engine, &mut note, 2_048, &[256]);
+    assert!(choked.bit_equal(&want_choked));
+    assert!(got.peak() > 0.0 && got.bit_equal(&want), "{:?}", got.difference(&want));
+    inst.plugin.deactivate(proc_.stop_processing());
+}
+
+#[test]
+fn a_reset_shows_the_editor_the_new_field_and_the_meter_at_once() {
+    let (mut inst, core) = instantiate_static();
+    let port = editor_port(&core);
+    let telemetry = port.telemetry().expect("telemetry");
+    telemetry.set_enabled(true);
+    let mut proc_ = start(&mut inst, 512);
+    // A second of a held note, the editor drawing all the while (the frame ring holds four pictures).
+    let mut frame = FieldFrame::new();
+    let (mut seen, mut peak) = (0, 0.0f32);
+    for chunk in 0..10 {
+        let mut t = Timeline::new();
+        if chunk == 0 {
+            t.at(0, native_on(0, 57, 1, 1.0));
+        }
+        let (part, _) = run(&mut proc_, &mut t, 4_608, &[512]);
+        peak = peak.max(part.peak());
+        while telemetry.take_frame(&mut frame) {
+            seen += 1;
+        }
+        telemetry.drain_scope(|_, _| {});
+    }
+    assert!(peak > 0.01);
+    assert!(seen > 20 && frame.model_time() > 100.0 && frame.sample() > 40_000, "the field grew for a second: {}", frame.model_time());
+    assert_eq!(telemetry.dropped(), (0, 0));
+    telemetry.drain_scope(|_, _| {});
+    let (meter, published) = port.meter().unwrap().unwrap();
+    assert_eq!(meter.voices, 1);
+    // Host reset, and then no block at all.
+    proc_.reset();
+    assert!(telemetry.take_frame(&mut frame), "the reset published the picture of the new field");
+    assert_eq!((frame.tick(), frame.sample(), frame.model_time(), frame.word(at::SEED)), (0, 0, 0.0, 2026));
+    assert!(!telemetry.take_frame(&mut frame), "one picture");
+    // It is the initial field of the patch's seed: what a freshly prepared engine holds.
+    let engine = Engine::new(PrepareSpec { sample_rate: FS, max_block: 512 }, &ParamValues::default()).unwrap();
+    let mut fresh = FieldFrame::new();
+    engine.capture_frame(&mut fresh);
+    assert!(frame == fresh, "the picture after a reset is the prepared initial field, word for word");
+    let (meter, after) = port.meter().unwrap().unwrap();
+    assert!(after != published && meter.voices == 0 && meter.ticks == 0 && meter.model_time == 0.0, "the meter is the reset engine's");
+    assert_eq!(core.blocks_processed(), 10 * 4_608 / 512, "a reset is not a block");
     inst.plugin.deactivate(proc_.stop_processing());
 }

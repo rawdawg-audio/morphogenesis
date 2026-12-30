@@ -1,30 +1,47 @@
 //! The editor's own dark theme.
+//!
+//! Colour is assigned by the job it does. Text wears [`TEXT`] and [`DIM`].
+//! The two stereo channels are the only data series and have one colour
+//! each ([`LEFT`], [`RIGHT`]) wherever they are plotted. The status colours
+//! ([`GOOD`], [`WARN`], [`HOT`]) are never used for a series and always
+//! come with words. The field's own palette is in [`crate::field_view`].
 
 use egui::{Color32, CornerRadius, Stroke, Visuals};
+use mor_core::params::Mode;
 
 pub const BG: Color32 = Color32::from_rgb(10, 11, 18);
 pub const PANEL: Color32 = Color32::from_rgb(18, 20, 32);
 pub const RAISED: Color32 = Color32::from_rgb(30, 33, 52);
 pub const HOVER: Color32 = Color32::from_rgb(44, 48, 76);
 pub const TEXT: Color32 = Color32::from_rgb(214, 218, 235);
-pub const DIM: Color32 = Color32::from_rgb(128, 134, 160);
-pub const ACCENT: Color32 = Color32::from_rgb(140, 110, 255);
-pub const COLD: Color32 = Color32::from_rgb(90, 200, 250);
-pub const WARN: Color32 = Color32::from_rgb(255, 170, 70);
-pub const HOT: Color32 = Color32::from_rgb(255, 90, 90);
-/// Accent of the Lorenz system.
-pub const LORENZ: Color32 = Color32::from_rgb(80, 210, 235);
-/// Accent of the Rössler system.
-pub const ROSSLER: Color32 = Color32::from_rgb(255, 180, 70);
-/// Accent of the Thomas system.
-pub const THOMAS: Color32 = Color32::from_rgb(235, 95, 215);
+pub const DIM: Color32 = Color32::from_rgb(134, 140, 166);
+/// Group titles and the selected control.
+pub const ACCENT: Color32 = Color32::from_rgb(152, 135, 239);
+/// The left channel, in every plot.
+pub const LEFT: Color32 = Color32::from_rgb(0x33, 0x8c, 0xed);
+/// The right channel, in every plot.
+pub const RIGHT: Color32 = Color32::from_rgb(0xe7, 0x66, 0x24);
+/// Value text.
+pub const COLD: Color32 = Color32::from_rgb(120, 200, 245);
+/// Status: as it should be.
+pub const GOOD: Color32 = Color32::from_rgb(0x0a, 0xac, 0x23);
+/// Status: worth knowing.
+pub const WARN: Color32 = Color32::from_rgb(0xfb, 0xb3, 0x15);
+/// Status: wrong.
+pub const HOT: Color32 = Color32::from_rgb(0xeb, 0x62, 0x63);
+/// What is drawn over the field: paths and seed marks.
+pub const OVERLAY: Color32 = Color32::from_rgb(250, 250, 250);
+/// The ring under an overlay mark, so it reads on any colour of the field.
+pub const HALO: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 190);
+/// An injection mark over the field.
+pub const INJECTION: Color32 = RIGHT;
 
-/// The accent colour of a model: Lorenz cyan, Rössler amber, Thomas magenta.
-pub fn accent(model: mor_core::dynamics::Model) -> Color32 {
-    match model {
-        mor_core::dynamics::Model::Lorenz => LORENZ,
-        mor_core::dynamics::Model::Rossler => ROSSLER,
-        mor_core::dynamics::Model::Thomas => THOMAS,
+/// The accent of an engine's panel and selector.
+pub fn accent(mode: Mode) -> Color32 {
+    match mode {
+        Mode::Scan => Color32::from_rgb(120, 200, 245),
+        Mode::Spectrum => Color32::from_rgb(152, 135, 239),
+        Mode::Colony => Color32::from_rgb(0, 190, 154),
     }
 }
 

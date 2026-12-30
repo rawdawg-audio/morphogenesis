@@ -117,7 +117,8 @@ impl EventKind {
                 channel_ok(channel) && key < 128 && note_id >= ANY && velocity.is_finite()
             }
             EventKind::NoteOff { addr, .. } | EventKind::NoteChoke { addr } => addr.is_valid(),
-            EventKind::Param { .. } => true,
+            // The checked constructor refuses a non-finite value; one built by hand is counted here.
+            EventKind::Param { plain, .. } => plain.is_finite(),
             EventKind::PitchBend { channel, value } => channel_ok(channel) && value.is_finite(),
             EventKind::Sustain { channel, .. }
             | EventKind::AllNotesOff { channel }
@@ -449,6 +450,8 @@ mod tests {
         assert!(!EventKind::NoteOn { origin: Origin::Midi, channel: 0, key: 1, note_id: -1, velocity: f32::NAN }.is_well_formed());
         assert!(!EventKind::NoteOff { origin: Origin::Midi, addr: NoteAddr { channel: 99, key: 1, note_id: -1 } }.is_well_formed());
         assert!(!EventKind::Sustain { channel: 16, down: true }.is_well_formed());
+        assert!(!EventKind::Param { id: ParamId::Feed, plain: f64::NAN }.is_well_formed());
+        assert!(EventKind::Param { id: ParamId::Feed, plain: 9.0 }.is_well_formed(), "out of range is clamped, not malformed");
     }
 
     #[test]

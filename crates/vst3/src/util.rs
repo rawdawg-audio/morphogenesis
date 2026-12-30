@@ -185,7 +185,7 @@ mod tests {
         let mut c = [1 as c_char; 8];
         copy_cstring("Morphogenesis", &mut c);
         assert_eq!(c[7], 0);
-        assert_eq!(c[0] as u8, b'A');
+        assert_eq!(c.map(|x| x as u8), *b"Morphog\0", "truncated to the buffer, terminator included");
         let mut w = [1u16; 4];
         copy_wstring("abcdef", &mut w);
         assert_eq!(w, [b'a' as u16, b'b' as u16, b'c' as u16, 0]);

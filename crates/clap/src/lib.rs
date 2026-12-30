@@ -17,7 +17,11 @@
 //!   [`Core`]: atomics, plus a mutex-protected bounded backlog that the
 //!   audio thread never touches.
 //!
-//! Rules of this adapter (TDD §6.2, §7, §10; ADR 0005):
+//! The structure, the thread and ownership rules, the event translation and
+//! the state path are adapted from Attractor's CLAP adapter (same owner,
+//! AGPL-3.0-or-later; ADR 0001 records the provenance).
+//!
+//! Rules of this adapter (TDD §6, §8, §11; ADR 0005):
 //!
 //! * **One transaction per call.** The host's events are translated first,
 //!   then the engine admits or rejects them as a whole. Host automation
@@ -28,26 +32,57 @@
 //! * **Editor edits are not part of that transaction.** They are applied
 //!   with `Engine::set_param` before the call's events and are never
 //!   discarded by a rejection.
-//! * **Sleep.** `process` returns `Sleep` only when the engine is idle
-//!   (nothing sounds, the decimator has drained, no control is gliding) and
-//!   nothing is waiting: no note end, no editor edit, no value owed to the
-//!   host. Whatever changes that while the host may be asleep (an edit
-//!   flushed without audio, a state load, the panic button) asks the host
-//!   to process again.
-//! * **NOTE_END** is sent for notes that arrived as CLAP note events, with
-//!   the port, channel, key and note ID of their note-on. Notes that
-//!   arrived as MIDI messages have no CLAP note-on to match and are ended
-//!   silently.
+//! * **Continue and sleep (TDD §3.4, §11).** The shared field only moves on
+//!   processed samples, so `process` returns `Continue` for as long as the
+//!   engine is not idle: while anything sounds, while a control glides, and
+//!   while the field evolves, **even when every output sample is exactly
+//!   zero**. That is not an audio tail (the tail extension reports the
+//!   release only): it tells the host that the instrument's state is still
+//!   changing. `Sleep` is returned only when the engine is idle (nothing
+//!   sounds, every control is settled, and the field is at rest: frozen, at
+//!   rate 0 or paused by a fault, with nothing pending and the readouts
+//!   settled on it) and nothing is waiting: no note end, no editor edit, no
+//!   value owed to the host, no loaded state the audio thread has not
+//!   taken, no panic request. From then on nothing changes until an event
+//!   arrives, so a host that stops calling changes nothing. Whatever ends
+//!   that rest while the host may be asleep (an edit flushed without audio,
+//!   a state load, the panic button) asks the host to process again.
+//!   A host that stops calling `process` anyway (a stopped engine, a
+//!   suspended track) stops the field with it: there is no background
+//!   clock, and no catch-up when processing resumes.
+//! * **Constant mask.** The output port's constant mask is written on every
+//!   call: both channels constant only when every sample of the call is
+//!   exactly zero, none otherwise.
+//! * **NOTE_END** follows `include/clap/events.h` of CLAP 1.2.2 (the
+//!   version the pinned `clap-sys` 0.5.0 binds; the crate carries the
+//!   constants but not the header's prose, which was read upstream at tag
+//!   `1.2.2`): "NOTE_END is sent by the plugin to the host. The port,
+//!   channel, key and note_id are those given by the host in the NOTE_ON
+//!   event", and "CLAP assumes that the host will allocate a unique voice on
+//!   NOTE_ON event for a given port, channel and key. This voice will run
+//!   until the plugin will instruct the host to terminate it by sending a
+//!   NOTE_END event". So:
+//!   * a note whose note-on carried a note ID is ended with that ID, at the
+//!     frame its sound ended, once;
+//!   * a note whose note-on carried no ID (`-1`, "a host which does not
+//!     support note ids should set the note id to -1") is known to the host
+//!     by port, channel and key alone, as one voice, and an end without an
+//!     ID matches every voice of that channel and key: it is reported only
+//!     when no other CLAP note of that channel and key still sounds (the
+//!     header's example: two notes end, the key of one is struck again
+//!     before the call is over, and the plugin "will tell the host to
+//!     terminate the voice on key 16 but not 64, because a note has been
+//!     started"),
+//!     and once per channel and key in a call (when several such notes of
+//!     one key end inside one call, at the frame of the first: the header's
+//!     example marks the time of a NOTE_END as ignored);
+//!   * notes that arrived as MIDI messages have no CLAP note-on to answer
+//!     and are ended silently.
+//!
+//!   Output events are pushed in sample order, as the header requires:
+//!   the editor's reports at frame 0, then the note ends in the order they
+//!   happened.
 
-use mor_core::engine::{Engine, Meter, PrepareSpec, Tail};
-use mor_core::midi::{decode_midi1, EventBuffer, EventKind, Origin, MAX_EVENTS};
-use mor_core::params::{Group, ParamId, ParamValues, Unit, DESCRIPTORS, PARAM_COUNT};
-use mor_core::rt::{
-    edit_age, edit_epoch, settle_untaken_restore, EditAge, EditBacklog, EditEvent, EditKind, EditQueue, Pushed, RestoreMailbox,
-    SharedMeter, SharedParams, Telemetry,
-};
-use mor_core::state::{PluginState as AtState, MAX_STATE_BYTES};
-use mor_editor::{EditorWindow, HostHooks, HostPort, ParentWindow};
 use clack_extensions::audio_ports::{
     AudioPortFlags, AudioPortInfo, AudioPortInfoWriter, AudioPortType, PluginAudioPorts, PluginAudioPortsImpl,
 };
@@ -67,8 +102,18 @@ use clack_plugin::events::event_types::{NoteEndEvent, ParamGestureBeginEvent, Pa
 use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::events::Pckn;
 use clack_plugin::prelude::*;
+use clack_plugin::process::ConstantMask;
 use clack_plugin::stream::{InputStream, OutputStream};
 use clack_plugin::utils::Cookie;
+use mor_core::engine::{Engine, Meter, PrepareSpec, Tail};
+use mor_core::midi::{decode_midi1, EventBuffer, EventKind, Origin, MAX_EVENTS};
+use mor_core::params::{Group, ParamId, ParamValues, Unit, DESCRIPTORS, PARAM_COUNT};
+use mor_core::rt::{
+    edit_age, edit_epoch, settle_untaken_restore, EditAge, EditBacklog, EditEvent, EditKind, EditQueue, Pushed, RestoreMailbox,
+    SharedMeter, SharedParams, Telemetry,
+};
+use mor_core::state::{PluginState as MorState, MAX_STATE_BYTES};
+use mor_editor::{EditorWindow, HostHooks, HostPort, ParentWindow};
 use std::cell::{Cell, RefCell};
 use std::ffi::CStr;
 use std::fmt::Write as _;
@@ -97,7 +142,7 @@ pub struct Core {
     /// Serializes mailbox writers (main thread only in practice).
     mailbox_writer: Mutex<()>,
     pub meter: SharedMeter,
-    /// The trajectory and scope rings for the editor. Lossy, off while the
+    /// The field-frame and scope rings for the editor. Lossy, off while the
     /// editor is closed.
     pub telemetry: Telemetry,
     /// Set by the editor's panic button; the audio thread takes it at the
@@ -149,6 +194,9 @@ pub const GIVE_UP_AFTER: u32 = 16;
 
 /// [`Core::tail`] while notes are held.
 const TAIL_INFINITE: u64 = u64::MAX;
+
+/// The constant mask of a call whose two channels are exactly zero.
+const BOTH_CHANNELS_CONSTANT: ConstantMask = ConstantMask::from_bits(0b11);
 
 fn tail_word(tail: Tail) -> u64 {
     match tail {
@@ -339,8 +387,9 @@ impl Core {
         self.params.set_all(values);
         self.mailbox.post(values, restores);
         drop(writer);
-        // A sleeping plugin has to take it: the restored controls glide
-        // from the next block boundary, not from the next note (TDD §5).
+        // A sleeping plugin has to take it: the restored controls glide and
+        // the field is written anew from the next block boundary, not from
+        // the next note (TDD §6, §8).
         self.wake_processing();
     }
 }
@@ -362,8 +411,10 @@ pub fn live_cores() -> Vec<Arc<Core>> {
 
 /// Audio thread: applies a restored patch posted by [`Core::post_restore`],
 /// if there is a new one, and records the restore generation the engine
-/// now holds. Sounding notes keep playing (TDD §7): the engine takes the
-/// patch, nothing else.
+/// now holds. Sounding notes keep playing with their engine, phase and
+/// envelope; the engine takes the patch and schedules the field to be
+/// written anew from the patch's seed on the next 60 Hz tick (TDD §6, §9: a
+/// state is a recipe, not a snapshot of the field).
 #[doc(hidden)]
 pub fn apply_restore(core: &Core, engine: &mut Engine, seen: &mut u32, epoch: &mut u8) {
     if let Some((values, restores)) = core.mailbox.take(seen) {
@@ -523,6 +574,32 @@ pub struct Processor<'a> {
     tail_infinite: bool,
 }
 
+/// A set of (channel, key) pairs: one bit each, on the stack.
+#[derive(Clone, Copy)]
+struct KeySet([u64; 32]);
+
+impl KeySet {
+    const EMPTY: KeySet = KeySet([0; 32]);
+
+    #[inline]
+    fn bit(channel: u8, key: u8) -> (usize, u64) {
+        let index = (channel as usize & 15) << 7 | (key as usize & 127);
+        (index >> 6, 1 << (index & 63))
+    }
+
+    #[inline]
+    fn insert(&mut self, channel: u8, key: u8) {
+        let (word, bit) = Self::bit(channel, key);
+        self.0[word] |= bit;
+    }
+
+    #[inline]
+    fn contains(&self, channel: u8, key: u8) -> bool {
+        let (word, bit) = Self::bit(channel, key);
+        self.0[word] & bit != 0
+    }
+}
+
 fn clap_id(id: ParamId) -> ClapId {
     ClapId::new(id.id())
 }
@@ -637,10 +714,17 @@ impl Processor<'_> {
     }
 
     fn publish(&mut self) {
+        self.publish_state();
+        self.shared.core.blocks.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// What the editor and the host read from other threads: the picture
+    /// of the field (when one is due) and the staged output, the meter, the
+    /// tail. Wait-free, bounded, no allocation.
+    fn publish_state(&mut self) {
         let core = &self.shared.core;
-        core.telemetry.publish(&self.engine);
+        core.telemetry.publish(&mut self.engine);
         core.meter.publish(&self.engine.take_meter());
-        core.blocks.fetch_add(1, Ordering::Relaxed);
         self.publish_tail();
     }
 
@@ -657,27 +741,54 @@ impl Processor<'_> {
         }
     }
 
-    /// Reports ended notes to the host. One the host's queue refuses stays
-    /// queued in the engine for the next call (one attempt per call, no
-    /// retry loop). Notes that arrived as MIDI messages are taken off the
-    /// queue without a report: NOTE_END answers a CLAP note-on.
+    /// Reports ended notes to the host (see the module documentation for
+    /// the rule and its source). One the host's queue refuses stays queued
+    /// in the engine for the next call (one attempt per call, no retry
+    /// loop). Notes that arrived as MIDI messages are taken off the queue
+    /// without a report: NOTE_END answers a CLAP note-on. Bounded by the
+    /// engine's note-end queue; no allocation.
     fn report_note_ends(&mut self, out: &mut OutputEvents) {
-        self.engine.drain_note_ends(|end| match end.origin {
-            Origin::Midi => true,
-            Origin::Native => {
-                let pckn = Pckn::from_raw(0, end.channel as i16, end.key as i16, end.note_id);
-                out.try_push(NoteEndEvent::new(end.offset, pckn)).is_ok()
+        // The CLAP notes that still sound now, at the end of the call.
+        let mut sounding = KeySet::EMPTY;
+        for v in self.engine.bank().voices.iter() {
+            if !v.is_idle() && v.origin == Origin::Native {
+                sounding.insert(v.channel, v.key);
             }
+        }
+        // The keys whose ID-less end this call has reported.
+        let mut ended = KeySet::EMPTY;
+        self.engine.drain_note_ends(|end| {
+            if end.origin == Origin::Midi {
+                return true;
+            }
+            let anonymous = end.note_id < 0;
+            if anonymous && (sounding.contains(end.channel, end.key) || ended.contains(end.channel, end.key)) {
+                // The host has one voice for this port, channel and key, and
+                // either a note still needs it or it has just been told.
+                return true;
+            }
+            let pckn = Pckn::from_raw(0, end.channel as i16, end.key as i16, end.note_id);
+            let pushed = out.try_push(NoteEndEvent::new(end.offset, pckn)).is_ok();
+            if pushed && anonymous {
+                ended.insert(end.channel, end.key);
+            }
+            pushed
         });
     }
 
     /// `true` if nothing is waiting that a sleeping plugin would sit on.
     fn nothing_pending(&self) -> bool {
         let core = &self.shared.core;
+        // A state the main thread posted after this call looked for one
+        // (`begin_call`) is waiting too: it replaces the patch and asks for
+        // a new field, which must not wait for the next note. The probe
+        // reads the mailbox without consuming anything (`seen` is a copy).
+        let mut seen = self.restore_seen;
         self.engine.bank().pending_note_ends() == 0
             && core.queue.is_empty()
             && !core.panic.load(Ordering::Relaxed)
             && self.renotify.iter().all(|owed| !owed)
+            && core.mailbox.take(&mut seen).is_none()
     }
 }
 
@@ -747,9 +858,12 @@ impl<'a> PluginAudioProcessor<'a, Shared<'a>, MainThread<'a>> for Processor<'a> 
     ) -> Result<Self, PluginError> {
         let spec = PrepareSpec { sample_rate: config.sample_rate, max_block: config.max_frames_count as usize };
         let values = shared.core.params.snapshot();
-        // Main thread: everything is allocated and the warm-state tables are
-        // generated here. An unsupported sample rate, a zero block size or
-        // a failed table refuses the activation and prepares nothing.
+        // Main thread: everything is allocated here, the transforms are
+        // planned, the initial field of the patch's seed is written and its
+        // readouts are measured. A sample rate that is not a whole number
+        // of hertz in 32 kHz … 192 kHz (TDD §3.4) or a zero block size
+        // refuses the activation and prepares nothing: the instance stays
+        // inactive and usable.
         let engine = Engine::new(spec, &values)?;
         // Anything posted before activation is already in `values`.
         let mut restore_seen = 0;
@@ -782,7 +896,13 @@ impl<'a> PluginAudioProcessor<'a, Shared<'a>, MainThread<'a>> for Processor<'a> 
     }
 
     fn reset(&mut self) {
+        // Full: voices, controllers, counters, the field (written anew from
+        // the patch's seed), its clock and the readouts (TDD §6).
         self.engine.reset();
+        // No block may follow for a while (a host resets a plugin it then
+        // leaves asleep): the tail the host reads back must not still be
+        // the held note's, and an open editor gets the new field now.
+        self.publish_state();
     }
 
     fn process(&mut self, _process: Process, mut audio: Audio, events: Events) -> Result<ProcessStatus, PluginError> {
@@ -794,7 +914,10 @@ impl<'a> PluginAudioProcessor<'a, Shared<'a>, MainThread<'a>> for Processor<'a> 
         self.begin_call(events.output);
         gather(events.input, &mut self.events);
 
-        // One stereo 32-bit output and nothing else.
+        // One stereo 32-bit output and nothing else. The host's buffers go
+        // to the engine as they are, whatever their length: the engine
+        // keeps no per-block scratch and neither does this adapter, so a
+        // call longer than the announced maximum allocates nothing.
         let mut port = audio.output_port(0).ok_or(PluginError::Message("no main audio output"))?;
         let mut channels = port.channels()?.into_f32().ok_or(PluginError::Message("only 32-bit float audio is supported"))?;
         if channels.channel_count() != 2 {
@@ -804,7 +927,12 @@ impl<'a> PluginAudioProcessor<'a, Shared<'a>, MainThread<'a>> for Processor<'a> 
         let (Some(left), Some(right)) = (first.channel_mut(0), second.channel_mut(0)) else {
             return Err(PluginError::Message("stereo output buffers are missing"));
         };
+        // A call the engine rejects still passes through it: the output is
+        // silence, and the field clock runs for the call's frames (TDD §8).
         let status = self.engine.process(&self.events, left, right);
+        // A hint for the host, written on every call: both channels are
+        // constant only if every sample of this call is exactly zero.
+        port.set_constant_mask(if status.silent { BOTH_CHANNELS_CONSTANT } else { ConstantMask::FULLY_DYNAMIC });
         if status.rejected {
             self.shared.core.rejected_calls.fetch_add(1, Ordering::Relaxed);
         } else {
@@ -813,12 +941,19 @@ impl<'a> PluginAudioProcessor<'a, Shared<'a>, MainThread<'a>> for Processor<'a> 
         self.report_note_ends(events.output);
         self.publish();
         if status.idle && self.nothing_pending() {
-            // Nothing sounds, nothing glides, nothing is owed: until the
-            // next event the output is exact silence and no state changes.
+            // Nothing sounds, nothing glides, the field is at rest and
+            // nothing is owed: until the next event the output is exact
+            // silence and no state changes, so the host may stop calling.
             self.shared.core.sleeps.fetch_add(1, Ordering::Relaxed);
             self.shared.core.asleep.store(true, Ordering::Release);
             Ok(ProcessStatus::Sleep)
         } else {
+            // Something sounds, glides or is owed, or the field is evolving
+            // (TDD §3.4, §11): the field's clock is the processed samples,
+            // so the host is asked to keep calling even though the output
+            // may be exactly zero. This is not a tail. If the host stops
+            // calling anyway, the field stops with it and resumes where it
+            // was: nothing here runs between calls.
             Ok(ProcessStatus::Continue)
         }
     }
@@ -839,9 +974,10 @@ impl PluginAudioProcessorParams for Processor<'_> {
         self.report_note_ends(output);
         self.publish_tail();
         if !status.idle {
-            // A flushed value started a glide (or the panic button left a
-            // decimator to drain) and no time passes in a flush: if the host
-            // is not processing, ask it to.
+            // A flushed value started a glide, set the field in motion
+            // (Freeze off, a rate above zero) or asked for a new field (a
+            // new Seed, a restored patch), and no time passes in a flush:
+            // if the host is not processing, ask it to.
             self.shared.host.request_process();
         }
     }
@@ -1011,8 +1147,9 @@ impl PluginNotePortsImpl for MainThread<'_> {
 
 impl PluginLatencyImpl for MainThread<'_> {
     fn get(&self) -> u32 {
-        // The group delay of the fixed 2x decimator: 16 frames at every
-        // rate, in every mode, for every patch. It never changes, so
+        // None: the band-limited table oscillators and the resonators render
+        // at the host rate with no look-ahead (TDD §5.3, §6). At every
+        // rate, for every engine and patch; it never changes, so
         // `clap_host_latency.changed` is never called.
         mor_core::LATENCY_FRAMES
     }
@@ -1020,10 +1157,14 @@ impl PluginLatencyImpl for MainThread<'_> {
 
 fn module_of(group: Group) -> &'static [u8] {
     match group {
-        Group::System => b"System",
-        Group::Flow => b"Flow",
-        Group::Envelope => b"Envelope",
+        Group::Engine => b"Engine",
+        Group::Field => b"Field",
+        Group::Injection => b"Injection",
+        Group::Scan => b"Scan",
+        Group::Spectrum => b"Spectrum",
+        Group::Colony => b"Colony",
         Group::Output => b"Output",
+        Group::Envelope => b"Envelope",
     }
 }
 
@@ -1041,8 +1182,11 @@ impl PluginMainThreadParams for MainThread<'_> {
         if d.is_stepped() {
             flags |= ParamInfoFlags::IS_STEPPED;
         }
-        if matches!(d.unit, Unit::ModelName | Unit::ModeName) {
-            // A choice among names: CLAP's enum flag (which requires the stepped one).
+        if d.is_stepped() && matches!(d.unit, Unit::ModeName | Unit::PathName) {
+            // A choice among names (Engine, Scan Path): CLAP's enum flag,
+            // which requires the stepped one. Freeze is a stepped 0/1
+            // switch with `Off`/`On` as its text; Seed and Injection Radius
+            // are stepped numbers.
             flags |= ParamInfoFlags::IS_ENUM;
         }
         info.set(&ParamInfo {
@@ -1142,7 +1286,7 @@ impl PluginStateImpl for MainThread<'_> {
     fn save(&self, output: &mut OutputStream) -> Result<(), PluginError> {
         // The shared store is the patch: it includes host automation and
         // editor edits whether or not audio is running.
-        output.write_all(&AtState::new(self.shared.core.params.snapshot()).to_bytes())?;
+        output.write_all(&MorState::new(self.shared.core.params.snapshot()).to_bytes())?;
         Ok(())
     }
 
@@ -1151,7 +1295,7 @@ impl PluginStateImpl for MainThread<'_> {
         let mut bytes = Vec::new();
         input.take(MAX_STATE_BYTES as u64 + 1).read_to_end(&mut bytes)?;
         // Validate completely before touching anything.
-        let state = AtState::from_bytes(&bytes)?;
+        let state = MorState::from_bytes(&bytes)?;
         self.shared.core.post_restore(&state.params);
         // Parameter values changed without the host asking for it: CLAP
         // requires the plugin to tell the host to re-read them.

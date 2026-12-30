@@ -134,10 +134,60 @@ with `float_roundtrip`, so a document round-trips bit for bit across formats and
 recipe and nothing else: no field cells, voices, phases, controllers, counters or editor preferences (TDD §9); a
 "snapshot of the colony" format would be a separate, owner-approved design.
 
-## Format adapters: what each one decides
+## Format adapters: what each one decides (2026-12-30)
 
-Filled in from the adapters as built; see `crates/clap/src/lib.rs` and `crates/vst3/src/lib.rs` and the records in
-`docs/verification/acceptance.md` (MOR-09, MOR-10). Both translate into `EventKind`, call `Engine::process` once per
-host call (also for a call they know will be rejected, so the field stays on its timeline), publish what the host
-reads back after the call from the events the engine accepted, report latency 0 and `Engine::tail()`, and set
-silence flags only for calls whose samples were all exactly zero.
+Both translate into `EventKind`, call `Engine::process` once per host call (also for a call they know will be
+rejected, so the field stays on its timeline), publish what the host reads back after the call from the events the
+engine accepted, publish the meter on every call (the editor shows "audio not running" when it stops arriving) and a
+field frame when one is due, report latency 0 and `Engine::tail()`, and mark output as silent only for calls whose
+samples were all exactly zero. Neither has per-block scratch, so a block larger than the prepared maximum goes
+straight to the engine.
+
+**CLAP (`crates/clap`)**
+
+* *Budget.* A host input list longer than 4096 events of any kind is rejected without being traversed.
+* *`NOTE_END`.* Sent only for notes that arrived as CLAP note events. For a note that carried a note ID: one
+  `NOTE_END` with that ID when its voice (or its residual) ends, as in Attractor. **For a note without an ID
+  (`note_id = −1`) this adapter deviates from Attractor:** the end is reported only when no other CLAP voice of that
+  channel and key still sounds, and at most once per channel and key per call. Reason: CLAP's `events.h` (read at tag
+  1.2.2 from the upstream repository as text; the pinned `clap-sys` 0.5.0 carries the constants but not the prose)
+  says a host without note IDs keeps "a unique voice on NOTE_ON event for a given port, channel and key" and ends it
+  on `NOTE_END` for that port, channel and key; one `NOTE_END` per overlapping ID-less note would end the host's one
+  voice while another note of the key still sounds. Known limit: when two such notes of one key end inside one call
+  the event carries the frame of the first. Notes that arrived as MIDI get no `NOTE_END`.
+* *Sleep.* `process` returns `CONTINUE` whenever the engine is not idle — **including an evolving field with exactly
+  zero output**, which is not a tail — and `SLEEP` only when the engine is idle and nothing is owed: no note end, no
+  edit, no panic request, **and no state load the audio thread has not taken yet** (a load slept on would delay the
+  new field until the next note). A flush that leaves the engine not idle, an editor edit, a state load and the
+  panic button request processing. When the host stops calling, the chemistry stops.
+* *Reset.* `reset` is `Engine::reset()`, and publishes the tail, the meter and a field frame at once.
+* *Flags.* Engine, Freeze, Seed, Injection Radius and Scan Path are stepped; Engine and Scan Path are also
+  enumerations.
+* *Stepped values.* A fractional value sent to a stepped parameter is **rounded** (TDD §7, the one schema), in
+  value, text and state. CLAP's `params.h` describes stepped values as cast to integer (truncation); a host that
+  sends fractions to a stepped parameter would differ for fractions of ½ and above. Accepted: hosts send whole
+  values for stepped parameters, and one rule for both formats matters more.
+
+**VST3 (`crates/vst3`)**
+
+* *Order.* Parameter points, controller points and note events are merged with `EventBuffer::push_ranked` and
+  `sort`: by sample offset, then patch parameters in ascending ID, then the hidden MIDI-controller parameters in
+  ascending ID, then note events in list order. The bindings give no cross-stream order, so this is the adapter's
+  definition (TDD §8).
+* *Budget.* At most 107 parameter queues (27 parameters and 80 controller parameters) and 4097 examined points and
+  events per call; beyond that the call is rejected. A negative sample offset is outside the block.
+* *Setup.* A refused `setupProcessing` (a fractional, non-finite or out-of-range rate, 64-bit samples, a block size
+  below 1) **blocks activation**: `setActive(1)` fails and `process` renders flagged silence until a supported setup
+  arrives. Activating at an older rate would mean a wrong pitch and a wrong field clock.
+* *Lifecycle.* A fresh engine, and with it a fresh field from the seed, comes with `setActive(1)`.
+  `setProcessing(true)` requests `Engine::release_all` at the start of the next call: keys and pedals are let go and
+  the field carries on. Nothing in VST3 maps to `Engine::reset()`; a host may suspend processing, and the field then
+  stops.
+* *Editor edits.* They go to the host with `beginEdit` / `performEdit` / `endEdit` and come back as parameter queues.
+* *MIDI controllers.* `IMidiMapping` maps pitch bend (controller 129), CC64, CC120, CC121 and CC123 of each of the 16
+  channels to the hidden parameters `1000 + 5·channel + k` (ADR 0001): bend is `2n − 1` of ±2 semitones, sustain is
+  down from `n ≥ ½`, any point of the other three is the message.
+* *Parameters.* Step counts: Engine 2, Freeze 1, Seed 65535, Injection Radius 4, Scan Path 2; Engine and Scan Path
+  are lists. Unit strings are empty because the value text already carries the unit. Logarithmic parameters do not
+  survive the normalized round trip bit for bit (0.7 s returns as 0.7000000000000001); the editor therefore
+  recognises a factory preset with a tolerance.

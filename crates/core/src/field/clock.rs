@@ -58,6 +58,11 @@ impl Clock {
     /// and the excess is dropped, never queued.
     #[inline]
     pub fn take_steps(&mut self, rate: f64) -> u32 {
+        // Nothing to add for a rate of zero; a rate that is not a number (never
+        // produced by the engine's smoother) must not poison the credit.
+        if !(rate > 0.0) {
+            return 0;
+        }
         self.credit += rate / (TICK_HZ as f64 * DT);
         let mut steps = 0u32;
         while self.credit >= 1.0 && steps < MAX_STEPS {
@@ -150,6 +155,10 @@ mod tests {
         c.take_steps(7.5);
         let credit = c.credit();
         assert_eq!(c.take_steps(0.0), 0);
+        assert_eq!(c.credit(), credit);
+        // Neither does a rate that is not a number, or a negative one.
+        assert_eq!(c.take_steps(f64::NAN), 0);
+        assert_eq!(c.take_steps(-5.0), 0);
         assert_eq!(c.credit(), credit);
         // Over a second the executed steps match the rate.
         let mut c = Clock::new(48_000);

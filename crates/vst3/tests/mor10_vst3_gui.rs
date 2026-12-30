@@ -8,11 +8,22 @@
 //! The pointer part does not know the editor's layout: it finds a control
 //! by pressing on a grid of points inside the editor until the host's
 //! `IComponentHandler` is told that a gesture began and is still open.
+//!
+//! A processor of the same module is connected to the controller and
+//! processes audio from the host's thread before, while and after the editor
+//! is open, so the editor draws from the telemetry of a running engine (its
+//! thread reads the rings the processing thread writes). Every sample is
+//! compared with the core engine: an open editor changes none (TDD §10).
+//!
+//! Adapted from Attractor's `at10_vst3_gui.rs` (same owner, same licence).
 #![allow(clippy::unnecessary_cast)] // binding integer types differ per platform
 #![cfg(any(target_os = "linux", target_os = "windows"))]
 #![allow(non_snake_case)]
 
-use std::cell::RefCell;
+use mor_core::engine::{Engine, PrepareSpec};
+use mor_core::midi::{EventBuffer, EventKind};
+use mor_core::params::ParamValues;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -74,6 +85,103 @@ struct Handler {
     log: Arc<Mutex<Vec<String>>>,
     /// The host's UI thread: the only thread a handler may be called on.
     ui: std::thread::ThreadId,
+}
+
+/// The host's event list of one call: at most one note-on.
+struct Notes {
+    note: Option<Event>,
+}
+
+impl Class for Notes {
+    type Interfaces = (IEventList,);
+}
+
+impl IEventListTrait for Notes {
+    unsafe fn getEventCount(&self) -> int32 {
+        self.note.is_some() as int32
+    }
+    unsafe fn getEvent(&self, index: int32, e: *mut Event) -> tresult {
+        match (index, self.note) {
+            (0, Some(note)) if !e.is_null() => {
+                // SAFETY: checked for null; the plugin passes a valid out-pointer.
+                unsafe { *e = note };
+                kResultOk
+            }
+            _ => kResultFalse,
+        }
+    }
+    unsafe fn addEvent(&self, _e: *mut Event) -> tresult {
+        kNotImplemented
+    }
+}
+
+/// The processor of the module under test next to a core engine that is
+/// given the same calls.
+struct Audio {
+    processor: ComPtr<IAudioProcessor>,
+    reference: RefCell<Engine>,
+    /// Calls made so far; the first one carries a note-on that is then held.
+    calls: Cell<usize>,
+    frames: Cell<usize>,
+    peak: Cell<f32>,
+}
+
+const BLOCK: usize = 256;
+
+impl Audio {
+    /// Processes `blocks` calls of 256 frames through the module and through
+    /// the core engine, and compares every sample bit for bit.
+    fn run(&self, blocks: usize, stage: &str) {
+        for _ in 0..blocks {
+            let first = self.calls.get() == 0;
+            let note = first.then_some(Event {
+                busIndex: 0,
+                sampleOffset: 0,
+                ppqPosition: 0.0,
+                flags: 0,
+                r#type: Event_::EventTypes_::kNoteOnEvent as u16,
+                __field0: Event__type0 { noteOn: NoteOnEvent { channel: 0, pitch: 57, tuning: 0.0, velocity: 1.0, length: 0, noteId: 1 } },
+            });
+            let events = ComWrapper::new(Notes { note }).to_com_ptr::<IEventList>().unwrap();
+            let (mut l, mut r) = ([0.5f32; BLOCK], [0.5f32; BLOCK]);
+            let mut channels = [l.as_mut_ptr(), r.as_mut_ptr()];
+            let mut bus = AudioBusBuffers {
+                numChannels: 2,
+                silenceFlags: 0,
+                __field0: AudioBusBuffers__type0 { channelBuffers32: channels.as_mut_ptr() },
+            };
+            let mut data = ProcessData {
+                processMode: ProcessModes_::kRealtime as i32,
+                symbolicSampleSize: SymbolicSampleSizes_::kSample32 as i32,
+                numSamples: BLOCK as i32,
+                numInputs: 0,
+                numOutputs: 1,
+                inputs: std::ptr::null_mut(),
+                outputs: &mut bus,
+                inputParameterChanges: std::ptr::null_mut(),
+                outputParameterChanges: std::ptr::null_mut(),
+                inputEvents: events.as_ptr(),
+                outputEvents: std::ptr::null_mut(),
+                processContext: std::ptr::null_mut(),
+            };
+            // SAFETY: every pointer in `data` refers to a live local for the duration of the call.
+            assert_eq!(unsafe { self.processor.process(&mut data) }, kResultOk, "{stage}");
+            let mut canonical = EventBuffer::new();
+            if first {
+                canonical.push_checked(0, EventKind::note_on(0, 57, 1, 1.0));
+            }
+            let (mut wl, mut wr) = ([0.0f32; BLOCK], [0.0f32; BLOCK]);
+            let mut engine = self.reference.borrow_mut();
+            let status = engine.process(&canonical, &mut wl, &mut wr);
+            engine.drain_note_ends(|_| true);
+            let same = l.iter().zip(wl.iter()).chain(r.iter().zip(wr.iter())).all(|(a, b)| a.to_bits() == b.to_bits());
+            assert!(same, "{stage}: call {} through the module is not the core engine's audio", self.calls.get());
+            assert_eq!(bus.silenceFlags != 0, status.silent, "{stage}");
+            self.peak.set(l.iter().chain(r.iter()).fold(self.peak.get(), |m, v| m.max(v.abs())));
+            self.calls.set(self.calls.get() + 1);
+            self.frames.set(self.frames.get() + BLOCK);
+        }
+    }
 }
 
 impl Handler {
@@ -383,7 +491,7 @@ fn view_embeds_resizes_and_tears_down_in_a_native_parent() {
     let dog = host_window::Watchdog::start("mor10_vst3_gui", Duration::from_secs(120));
     dog.stage("open the host window and load the plugin");
     // Anything the editor would write (user presets) goes to a scratch directory of this test.
-    let scratch = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("at10-vst3-gui-data");
+    let scratch = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("mor10-vst3-gui-data");
     std::fs::create_dir_all(&scratch).unwrap();
     std::env::set_var("XDG_DATA_HOME", &scratch);
     std::env::set_var("APPDATA", &scratch);
@@ -416,6 +524,37 @@ fn view_embeds_resizes_and_tears_down_in_a_native_parent() {
         assert_eq!(factory.createInstance(morphogenesis_vst3::CONTROLLER_CID.as_ptr(), iid, &mut obj), kResultOk);
         ComPtr::from_raw(obj as *mut IEditController).unwrap()
     };
+    // A processor for the controller, connected the way a host connects the two halves and
+    // activated: from here on the editor has a running engine's telemetry to draw.
+    // SAFETY: valid IDs and out-pointer; then the lifecycle a host runs, with valid pointers.
+    let (component, connections, audio) = unsafe {
+        let mut obj: *mut c_void = std::ptr::null_mut();
+        let iid = std::ptr::from_ref(&IComponent::IID).cast();
+        assert_eq!(factory.createInstance(morphogenesis_vst3::PROCESSOR_CID.as_ptr(), iid, &mut obj), kResultOk);
+        let component = ComPtr::from_raw(obj as *mut IComponent).unwrap();
+        assert_eq!(component.initialize(std::ptr::null_mut()), kResultOk);
+        let processor = component.cast::<IAudioProcessor>().expect("IAudioProcessor");
+        let pc = component.cast::<IConnectionPoint>().expect("processor IConnectionPoint");
+        let cc = controller.cast::<IConnectionPoint>().expect("controller IConnectionPoint");
+        assert_eq!(pc.connect(cc.as_ptr()), kResultOk);
+        assert_eq!(cc.connect(pc.as_ptr()), kResultOk);
+        let mut stereo = SpeakerArr::kStereo;
+        assert_eq!(processor.setBusArrangements(std::ptr::null_mut(), 0, &mut stereo, 1), kResultTrue);
+        let mut setup = ProcessSetup {
+            processMode: ProcessModes_::kRealtime as i32,
+            symbolicSampleSize: SymbolicSampleSizes_::kSample32 as i32,
+            maxSamplesPerBlock: BLOCK as i32,
+            sampleRate: 48_000.0,
+        };
+        assert_eq!(processor.setupProcessing(&mut setup), kResultOk);
+        assert_eq!(component.setActive(1), kResultOk);
+        assert_eq!(processor.setProcessing(1), kResultOk);
+        let reference = Engine::new(PrepareSpec { sample_rate: 48_000.0, max_block: BLOCK }, &ParamValues::default()).unwrap();
+        let audio =
+            Audio { processor, reference: RefCell::new(reference), calls: Cell::new(0), frames: Cell::new(0), peak: Cell::new(0.0) };
+        (component, (pc, cc), audio)
+    };
+    audio.run(8, "before the editor is opened");
     let log = Arc::new(Mutex::new(Vec::new()));
     let handler = ComWrapper::new(Handler { log: log.clone(), ui: std::thread::current().id() }).to_com_ptr::<IComponentHandler>().unwrap();
     let frame_obj = ComWrapper::new(Frame { timers: RefCell::new(Vec::new()), log: log.clone() });
@@ -473,6 +612,14 @@ fn view_embeds_resizes_and_tears_down_in_a_native_parent() {
             let appeared = host.wait(WAIT, &pump, |h| h.child_visible() && h.child_size() == expected);
             assert!(appeared, "round {round}: no visible {INITIAL:?} child in the host window (size {:?})", host.child_size());
             assert!(handler_calls(&log).is_empty(), "opening the editor is not an edit: {:?}", handler_calls(&log));
+            // The engine runs while the editor is open: a quarter of a second of audio in bursts,
+            // the editor drawing the field between them. Not one sample differs from the core's.
+            dog.stage(format!("round {round}: audio while the editor is open"));
+            for burst in 0..6 {
+                audio.run(8, &format!("round {round}, editor open, burst {burst}"));
+                host.wait(Duration::from_millis(40), &pump, |_| false);
+            }
+            assert!(handler_calls(&log).is_empty(), "processing is not an edit: {:?}", handler_calls(&log));
             dog.stage(format!("round {round}: pointer and keyboard input (Linux only)"));
 
             // Linux, first round: hold a control with real pointer input and
@@ -573,8 +720,10 @@ fn view_embeds_resizes_and_tears_down_in_a_native_parent() {
                 );
                 assert_eq!(host.child_size(), Some((BIGGER.0 as u32, BIGGER.1 as u32)), "round {round}: clipping changed the view's size");
             }
+            audio.run(8, &format!("round {round}, editor open and resized"));
             dog.stage(format!("round {round}: removed"));
             assert_eq!(view.removed(), kResultOk);
+            audio.run(8, &format!("round {round}, editor closed"));
             dog.stage(format!("round {round}: after removed, wait for the child window to go"));
             if cfg!(target_os = "linux") {
                 assert!(log.lock().unwrap().iter().any(|l| l == "unregisterTimer"), "the timer was not unregistered");
@@ -620,7 +769,9 @@ fn view_embeds_resizes_and_tears_down_in_a_native_parent() {
         let pending: Vec<ComPtr<ITimerHandler>> = frame_obj.timers.borrow().clone();
         assert_eq!(pending.len(), usize::from(cfg!(target_os = "linux")), "one run-loop timer on Linux");
         dog.stage("release while attached: release the view");
+        audio.run(8, "a view about to be released while attached");
         drop(view);
+        audio.run(8, "after the attached view was released");
         dog.stage("release while attached: late timers, wait for the child window to go");
         assert!(frame_obj.timers.borrow().is_empty(), "the released view unregistered its timer");
         for timer in pending.iter() {
@@ -628,6 +779,21 @@ fn view_embeds_resizes_and_tears_down_in_a_native_parent() {
         }
         assert!(host.wait(WAIT, &pump, |h| h.child_count() == 0), "child window survived the release of the view");
         println!("MOR-10 VST3 GUI: view released while attached; child window removed; a late timer was harmless");
+        // Half a second of the field's time and more went by, heard through a held note, with the
+        // editor opened and closed five times: the same samples as the core engine alone.
+        assert!(audio.frames.get() >= 48_000 && audio.peak.get() > 0.01, "{} frames, peak {}", audio.frames.get(), audio.peak.get());
+        assert!(audio.reference.borrow().ticks() >= 60 && audio.reference.borrow().field().model_time() > 0.0);
+        println!(
+            "MOR-10 VST3 GUI: {} frames in {} calls through the module while the editor opened and closed; bit-identical to the core engine",
+            audio.frames.get(),
+            audio.calls.get()
+        );
+        dog.stage("deactivate, disconnect and terminate the processor");
+        assert_eq!(audio.processor.setProcessing(0), kResultOk);
+        assert_eq!(component.setActive(0), kResultOk);
+        assert_eq!(connections.1.disconnect(connections.0.as_ptr()), kResultOk);
+        assert_eq!(connections.0.disconnect(connections.1.as_ptr()), kResultOk);
+        assert_eq!(component.terminate(), kResultOk);
         dog.stage("terminate the controller");
         assert_eq!(controller.terminate(), kResultOk);
         for timer in pending.iter() {
@@ -636,7 +802,10 @@ fn view_embeds_resizes_and_tears_down_in_a_native_parent() {
         drop(pending);
         assert!(handler_calls(&log).is_empty(), "{:?}", handler_calls(&log));
     }
-    dog.stage("release the controller and the factory, unload the library, close the host window");
+    dog.stage("release the processor, the controller and the factory, unload the library, close the host window");
+    drop(audio);
+    drop(connections);
+    drop(component);
     drop(controller);
     drop(factory);
     drop(lib);

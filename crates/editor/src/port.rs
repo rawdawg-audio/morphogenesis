@@ -31,10 +31,10 @@ pub trait HostPort: Send + Sync {
     /// time (the audio thread was in the middle of publishing); nothing new
     /// to show. The editor never invents meter data.
     fn meter(&self) -> Option<Option<(Meter, u32)>>;
-    /// The trajectory and scope rings the audio thread publishes into, if
+    /// The field-frame and scope rings the audio thread publishes into, if
     /// this instance has them. The editor turns publishing on while it is
-    /// open and drains the rings every frame; it never draws a trajectory
-    /// or a waveform that did not come out of them as live.
+    /// open and drains the rings every frame; it never draws a field or a
+    /// waveform as live that did not come out of them.
     fn telemetry(&self) -> Option<&Telemetry> {
         None
     }
@@ -181,28 +181,38 @@ mod tests {
     fn well_formed_accepts_whole_gestures_only() {
         use PortEvent::*;
         assert!(well_formed(&[]));
-        assert!(well_formed(&[Begin(P::Rate), Set(P::Rate, 1.5), Set(P::Rate, 1.6), End(P::Rate), Begin(P::Width), End(P::Width)]));
-        assert!(!well_formed(&[Set(P::Rate, 1.5)]), "a value outside a gesture");
-        assert!(!well_formed(&[Begin(P::Rate)]), "left open");
-        assert!(!well_formed(&[Begin(P::Rate), Begin(P::Width), End(P::Width), End(P::Rate)]), "nested");
-        assert!(!well_formed(&[Begin(P::Rate), Set(P::Width, 1.0), End(P::Rate)]), "a value of another parameter");
-        assert!(!well_formed(&[End(P::Rate)]));
+        assert!(well_formed(&[
+            Begin(P::Evolution),
+            Set(P::Evolution, 150.0),
+            Set(P::Evolution, 160.0),
+            End(P::Evolution),
+            Begin(P::Width),
+            End(P::Width)
+        ]));
+        assert!(!well_formed(&[Set(P::Evolution, 150.0)]), "a value outside a gesture");
+        assert!(!well_formed(&[Begin(P::Evolution)]), "left open");
+        assert!(!well_formed(&[Begin(P::Evolution), Begin(P::Width), End(P::Width), End(P::Evolution)]), "nested");
+        assert!(!well_formed(&[Begin(P::Evolution), Set(P::Width, 1.0), End(P::Evolution)]), "a value of another parameter");
+        assert!(!well_formed(&[End(P::Evolution)]));
     }
 
     #[test]
     fn loopback_records_and_can_refuse() {
         let port = LoopbackPort::new(&ParamValues::default(), true);
-        assert!(port.begin(P::Rate));
-        port.set(P::Rate, 2.5);
-        port.end(P::Rate);
-        assert_eq!(port.param(P::Rate), 2.5);
-        assert_eq!(port.take_events(), vec![PortEvent::Begin(P::Rate), PortEvent::Set(P::Rate, 2.5), PortEvent::End(P::Rate)]);
+        assert!(port.begin(P::Evolution));
+        port.set(P::Evolution, 240.0);
+        port.end(P::Evolution);
+        assert_eq!(port.param(P::Evolution), 240.0);
+        assert_eq!(
+            port.take_events(),
+            vec![PortEvent::Begin(P::Evolution), PortEvent::Set(P::Evolution, 240.0), PortEvent::End(P::Evolution)]
+        );
         port.refuse.store(true, Ordering::Relaxed);
-        assert!(!port.begin(P::Rate));
+        assert!(!port.begin(P::Evolution));
         assert_eq!(port.rejected_edits(), 1);
         assert!(port.take_events().is_empty());
         port.host_restores(&ParamValues::default());
-        assert_eq!((port.restore_generation(), port.param(P::Rate)), (1, 1.0));
+        assert_eq!((port.restore_generation(), port.param(P::Evolution)), (1, 180.0));
         assert!(port.meter().is_some() && port.telemetry().is_some());
         port.panic();
         assert_eq!(port.panics.load(Ordering::Acquire), 1);

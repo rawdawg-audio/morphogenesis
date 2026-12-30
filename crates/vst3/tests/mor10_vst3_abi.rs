@@ -1,18 +1,25 @@
-//! MOR-10 (and the ABI side of MOR-04 … MOR-07): the built module is loaded
-//! with `dlopen`, its factory is obtained from the exported
+//! MOR-10 (and the ABI side of MOR-02, MOR-05 … MOR-07): the built module
+//! is loaded with `dlopen`, its factory is obtained from the exported
 //! `GetPluginFactory`, and the processor and controller are driven through
 //! their COM interfaces by a small host written in this file.
 //!
 //! The audio a host gets through the ABI is compared bit for bit with the
-//! core engine fed the same canonical event sequence (`mor_core::analysis`).
+//! core engine fed the same canonical event sequence (`mor_core::analysis`),
+//! on the same build and target. VST3 automation travels normalized: the
+//! conversion is tested by itself (`wire`), and the engine reference is fed
+//! the plain value that conversion yields.
+//!
+//! The host objects, the loading code and the structure of the suite are
+//! adapted from Attractor's `at10_vst3_abi.rs` (same owner, same licence).
 #![allow(clippy::unnecessary_cast)] // binding integer types differ per platform
 #![allow(non_snake_case)]
 
 use mor_core::analysis::{render, render_into, Rng, Stereo, Timeline};
-use mor_core::engine::{release_tail_frames, Engine, PrepareSpec};
+use mor_core::engine::{release_tail_frames, Engine, Meter, PrepareSpec};
 use mor_core::midi::{EventBuffer, EventKind, NoteAddr, Origin, MAX_EVENTS};
 use mor_core::params::{ParamId as P, ParamValues, DESCRIPTORS, PARAM_COUNT};
 use mor_core::presets::FACTORY;
+use mor_core::readout::telemetry::{at, flags as field_flags, FieldFrame};
 use mor_core::state::PluginState;
 use morphogenesis_vst3::{
     midi_param, midi_param_id, MidiKind, CONTROLLER_CID, MIDI_PARAM_BASE, MIDI_PARAM_COUNT, PROCESSOR_CID, SUBCATEGORIES,
@@ -139,7 +146,7 @@ impl IParameterChangesTrait for Changes {
         self.queues.get(index as usize).map(|q| q.as_ptr()).unwrap_or(std::ptr::null_mut())
     }
     unsafe fn addParameterData(&self, _id: *const ParamID, _index: *mut int32) -> *mut IParamValueQueue {
-        // Like rawDAWg: output parameter changes are not accepted.
+        // A host that accepts no output parameter changes (the plugin sends none).
         std::ptr::null_mut()
     }
 }
@@ -234,7 +241,7 @@ fn load_module() -> Module {
         {
             let entry: libloading::Symbol<unsafe extern "system" fn(*mut c_void) -> bool> =
                 lib.get(b"ModuleEntry\0").expect("ModuleEntry export");
-            // rawDAWg passes NULL here; the module must not depend on the handle.
+            // A host may pass NULL here; the module must not depend on the handle.
             assert!(entry(std::ptr::null_mut()));
             let _exit: libloading::Symbol<unsafe extern "system" fn() -> bool> = lib.get(b"ModuleExit\0").expect("ModuleExit export");
         }
@@ -299,7 +306,7 @@ fn instantiate(module: &Module) -> Plugin {
     Plugin { component, processor, controller }
 }
 
-/// The activation sequence rawDAWg uses for an instrument: no input
+/// The activation sequence of a host for an instrument: no input
 /// arrangement (a dangling, non-null pointer and a count of zero), one
 /// stereo output, 32-bit samples, real-time mode.
 fn activate(p: &Plugin, rate: f64, max_block: i32) -> tresult {
@@ -330,7 +337,7 @@ fn activate(p: &Plugin, rate: f64, max_block: i32) -> tresult {
         if r != kResultOk {
             return r;
         }
-        // rawDAWg requires exactly kResultOk here.
+        // A host may require exactly kResultOk here.
         assert_eq!(p.processor.setProcessing(1), kResultOk);
         kResultOk
     }
@@ -436,6 +443,9 @@ fn run(proc_: &ComPtr<IAudioProcessor>, timeline: &mut Timeline, frames: usize, 
         }
         let (r, silence) = process_block(proc_, &input, &mut out.l[pos..pos + len], &mut out.r[pos..pos + len]);
         assert_eq!(r, kResultOk);
+        // Both channels are flagged silent exactly when every sample of the call is exactly zero.
+        let zero = out.l[pos..pos + len].iter().chain(out.r[pos..pos + len].iter()).all(|v| v.to_bits() == 0);
+        assert_eq!(silence, if zero { 0b11 } else { 0 }, "silence flags of the call at frame {pos}");
         flags.push(silence);
         pos += len;
     }
@@ -466,7 +476,7 @@ fn wire(id: P, plain: f64) -> f64 {
     on_the_wire
 }
 
-/// The tie rank the adapter gives an event (TDD §6.2): patch parameters by
+/// The tie rank the adapter gives an event (TDD §8): patch parameters by
 /// ID, then controller parameters by ID, then notes.
 fn rank(kind: &EventKind) -> u32 {
     match *kind {
@@ -525,31 +535,43 @@ fn engine(rate: f64, values: &ParamValues) -> Engine {
     Engine::new(PrepareSpec { sample_rate: rate, max_block: 1024 }, values).unwrap()
 }
 
-/// Notes with IDs on several channels, dense automation of every kind of
-/// parameter (smoothed, stage-latched, note-latched), and every mapped
-/// controller.
+/// Notes with IDs on several channels and on all three engines, dense
+/// automation of every kind of parameter (smoothed per sample, read on the
+/// field tick, stage-latched, note-latched), a new Seed, Freeze on and off,
+/// another Scan path, and every mapped controller.
 fn performance() -> Timeline {
     let mut t = Timeline::new();
-    t.note_id(0, 9_000, 0, 57, 1, 1.0).note_id(700, 6_000, 0, 64, 2, 0.5).note_id(2_048, 12_000, 1, 76, 3, 0.75);
+    // Scan (the patch's engine), then Spectrum, then Colony: the three sound together.
+    t.note_id(0, 9_000, 0, 57, 1, 1.0).note_id(700, 6_000, 0, 64, 2, 0.5);
+    t.param(2_000, P::Mode, 1.0);
+    t.note_id(2_048, 12_000, 1, 76, 3, 0.75);
+    t.param(3_900, P::Mode, 2.0);
     t.note_id(4_000, 2_000, 0, 57, 4, 0.25);
-    t.ramp(500, 4_000, 64, P::Dynamics, 0.2, 0.95);
-    t.ramp(1_000, 5_000, 37, P::Rate, 1.0, 2.7);
-    t.ramp(3_000, 3_000, 1, P::Projection, 0.0, 1.0);
+    t.ramp(500, 4_000, 64, P::Feed, 0.02, 0.06);
+    t.ramp(1_000, 5_000, 37, P::Evolution, 60.0, 480.0);
+    t.ramp(3_000, 3_000, 1, P::ScanX, 0.2, 0.8);
+    t.param(4_500, P::Kill, 0.055).param(4_500, P::DiffusionRatio, 0.4).param(4_500, P::Injection, 0.9).param(4_500, P::InjectRadius, 6.0);
     t.param(8_191, P::Width, 1.0);
-    t.param(8_192, P::Influence, 0.9);
+    t.param(8_192, P::Anchor, 0.9);
     t.param(8_192, P::Sustain, 0.5);
     t.param(9_500, P::OutputDb, -3.0);
     t.at(5_000, EventKind::PitchBend { channel: 0, value: 1.0 });
     t.at(6_500, EventKind::Sustain { channel: 1, down: true });
     t.at(15_000, EventKind::Sustain { channel: 1, down: false });
-    // The next notes are a Thomas system in Orbit, from another seed.
-    t.param(15_500, P::Seed, 77.0).param(15_500, P::Mode, 0.0).param(15_500, P::Model, 2.0);
+    // Another field (a new seed, on the next tick), read along another path, played by Scan again.
+    t.param(15_500, P::Seed, 77.0).param(15_500, P::Mode, 0.0).param(15_500, P::ScanPath, 1.0);
     t.at(16_000, native_on(2, 40, 9, 1.0));
     t.at(17_000, EventKind::AllSoundOff { channel: 2 });
+    // Frozen: the next note plays but does not disturb the field.
+    t.param(17_200, P::Freeze, 1.0);
+    t.at(17_300, native_on(4, 50, 11, 0.8));
     t.at(18_000, EventKind::PitchBend { channel: 0, value: -0.5 });
+    t.param(18_500, P::Freeze, 0.0).param(18_500, P::Mode, 1.0).param(18_500, P::SpectralTilt, 1.2);
     t.at(19_000, native_on(3, 52, 10, 0.9));
     t.at(19_500, EventKind::ResetControllers { channel: 0 });
     t.at(20_000, EventKind::AllNotesOff { channel: 3 });
+    t.param(20_500, P::Mode, 2.0).param(20_500, P::ColonyDecay, 2.0).param(20_500, P::ColonyInharm, 0.8);
+    t.at(21_000, native_on(5, 64, 12, 1.0));
     t
 }
 
@@ -565,6 +587,50 @@ fn layouts(words: [u32; 4]) -> (String, String) {
     com[6..8].reverse();
     let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02X}")).collect::<String>();
     (hex(&be), hex(&com))
+}
+
+/// This product's class IDs as four big-endian words each (ADR 0001):
+/// processor, controller. Generated once for Morphogenesis.
+const OWN_CLASS_IDS: [[u32; 4]; 2] = [[0x29DADC96, 0xD6A74DAD, 0xAFBB2990, 0x77E6F839], [0x9A3AD32F, 0x71CC4D95, 0xA2309DB1, 0x52DEE1E7]];
+
+/// The class IDs of every sibling plugin of the same owner, read from their
+/// repositories (processor, then controller).
+const SIBLING_CLASS_IDS: [(&str, [u32; 4]); 8] = [
+    ("Attractor (processor)", [0x1CD9111E, 0x93BB470F, 0xB82722B8, 0xB3ABC044]),
+    ("Attractor (controller)", [0x2697D44A, 0xE54047DB, 0x9B1E3E6B, 0xE6DAB6FA]),
+    ("Mandelbrot (processor)", [0x7F68D91F, 0x9BEB4C72, 0x92F650C3, 0xA016EF83]),
+    ("Mandelbrot (controller)", [0x27C5C640, 0x2B5141BD, 0xB621C5CE, 0x6E5AABC0]),
+    ("Event Horizon (processor)", [0x00414361, 0x6AAF28E0, 0xB1A796E7, 0x250F1D1B]),
+    ("Event Horizon (controller)", [0x637F70B6, 0x675F1420, 0x4F65D500, 0xEEF03D78]),
+    ("Mutation (processor)", [0xCEEB768E, 0x753BEF14, 0x55CB6EBB, 0xE98DEA0F]),
+    ("Mutation (controller)", [0x0C88D8EB, 0xC26B04EE, 0x3300AAF0, 0xF40AC3E6]),
+];
+
+#[test]
+fn class_ids_are_this_products_own_and_no_siblings() {
+    let uid = |w: [u32; 4]| vst3::uid(w[0], w[1], w[2], w[3]);
+    // The constants the adapter exports are the recorded ones, in this platform's byte layout.
+    assert_eq!(PROCESSOR_CID, uid(OWN_CLASS_IDS[0]));
+    assert_eq!(CONTROLLER_CID, uid(OWN_CLASS_IDS[1]));
+    assert_ne!(PROCESSOR_CID, CONTROLLER_CID, "two classes, two IDs");
+    assert_ne!(OWN_CLASS_IDS[0], OWN_CLASS_IDS[1]);
+    for (name, words) in SIBLING_CLASS_IDS {
+        // Compared as the four words (independent of the byte layout) and as the bytes a host sees.
+        assert!(words != OWN_CLASS_IDS[0] && words != OWN_CLASS_IDS[1], "a class ID of {name} is reused");
+        assert!(uid(words) != PROCESSOR_CID && uid(words) != CONTROLLER_CID, "a class ID of {name} is reused");
+        // Not a byte-order variant of a sibling's ID either (a GUID written in the other layout).
+        for own in OWN_CLASS_IDS {
+            assert!(layouts(own).0 != layouts(words).1 && layouts(own).1 != layouts(words).0, "{name}");
+        }
+    }
+    // The sibling list itself has no duplicates (eight distinct IDs were compared).
+    for (i, a) in SIBLING_CLASS_IDS.iter().enumerate() {
+        assert!(SIBLING_CLASS_IDS[i + 1..].iter().all(|b| a.1 != b.1), "{} is listed twice", a.0);
+    }
+    // Neither ID is a degenerate value.
+    for own in OWN_CLASS_IDS {
+        assert!(own.iter().all(|w| *w != 0 && *w != u32::MAX));
+    }
 }
 
 #[test]
@@ -603,25 +669,28 @@ fn factory_exports_two_classes_with_the_stable_instrument_identity() {
         assert_eq!(cstr(&i2.subCategories), "");
     }
     // The canonical class IDs of ADR 0001, pinned in both byte layouts.
-    let processor = layouts([0x1CD9111E, 0x93BB470F, 0xB82722B8, 0xB3ABC044]);
-    let controller = layouts([0x2697D44A, 0xE54047DB, 0x9B1E3E6B, 0xE6DAB6FA]);
-    assert_eq!(processor, ("1CD9111E93BB470FB82722B8B3ABC044".to_owned(), "1E11D91CBB930F47B82722B8B3ABC044".to_owned()));
-    assert_eq!(controller, ("2697D44AE54047DB9B1E3E6BE6DAB6FA".to_owned(), "4AD4972640E5DB479B1E3E6BE6DAB6FA".to_owned()));
+    let processor = layouts(OWN_CLASS_IDS[0]);
+    let controller = layouts(OWN_CLASS_IDS[1]);
+    assert_eq!(processor, ("29DADC96D6A74DADAFBB299077E6F839".to_owned(), "96DCDA29A7D6AD4DAFBB299077E6F839".to_owned()));
+    assert_eq!(controller, ("9A3AD32F71CC4D95A2309DB152DEE1E7".to_owned(), "2FD33A9ACC71954DA2309DB152DEE1E7".to_owned()));
     let hex = |cid: &TUID| cid.iter().map(|b| format!("{:02X}", *b as u8)).collect::<String>();
     if cfg!(windows) {
         assert_eq!((hex(&PROCESSOR_CID), hex(&CONTROLLER_CID)), (processor.1, controller.1), "Windows: COM GUID layout");
     } else {
         assert_eq!((hex(&PROCESSOR_CID), hex(&CONTROLLER_CID)), (processor.0, controller.0), "Linux: the digits in order");
     }
-    assert_ne!(PROCESSOR_CID, CONTROLLER_CID);
-    // Not Mandelbrot's class IDs (7F68D91F… / 27C5C640…) and not Event Horizon's (00414361… / 637F70B6…).
-    for sibling in [
-        vst3::uid(0x7F68D91F, 0x9BEB4C72, 0x92F650C3, 0xA016EF83),
-        vst3::uid(0x27C5C640, 0x2B5141BD, 0xB621C5CE, 0x6E5AABC0),
-        vst3::uid(0x00414361, 0x6AAF28E0, 0xB1A796E7, 0x250F1D1B),
-        vst3::uid(0x637F70B6, 0x675F1420, 0x4F65D500, 0xEEF03D78),
-    ] {
-        assert!(PROCESSOR_CID != sibling && CONTROLLER_CID != sibling);
+    // What the built module exports is not a sibling's class either.
+    for (name, words) in SIBLING_CLASS_IDS {
+        let sibling = vst3::uid(words[0], words[1], words[2], words[3]);
+        // SAFETY: plain factory queries with valid out-pointers.
+        unsafe {
+            for index in 0..2 {
+                let mut info: PClassInfo = std::mem::zeroed();
+                assert_eq!(f.getClassInfo(index, &mut info), kResultOk);
+                assert!(info.cid != sibling, "class {index} of the module has the class ID of {name}");
+            }
+        }
+        assert!(create::<FUnknown>(f, &sibling).is_none(), "the module instantiates a class of {name}");
     }
     // An unknown class is refused.
     let unknown: TUID = [7; 16];
@@ -687,7 +756,8 @@ fn buses_are_an_event_input_and_a_stereo_output_and_nothing_else() {
         };
         assert_ne!(p.processor.setupProcessing(&mut setup64), kResultOk);
         assert_ne!(p.processor.setupProcessing(std::ptr::null_mut()), kResultOk);
-        assert_eq!(p.processor.getLatencySamples(), 16, "the decimator's group delay");
+        assert_eq!(p.processor.getLatencySamples(), 0, "no latency");
+        assert_eq!(mor_core::LATENCY_FRAMES, 0);
         let req = p.processor.cast::<IProcessContextRequirements>().expect("IProcessContextRequirements");
         assert_eq!(req.getProcessContextRequirements(), 0, "no transport dependency");
     }
@@ -701,17 +771,32 @@ fn parameters_are_the_schema_plus_hidden_midi_controllers() {
     // SAFETY: plain controller queries with valid out-pointers.
     unsafe {
         assert_eq!(c.getParameterCount() as usize, PARAM_COUNT + MIDI_PARAM_COUNT as usize);
-        assert_eq!((PARAM_COUNT, MIDI_PARAM_COUNT), (14, 80));
+        assert_eq!((PARAM_COUNT, MIDI_PARAM_COUNT), (27, 80));
+        // The stepped parameters and their step counts (TDD §7); everything else is continuous.
+        let stepped = [(P::Mode, 2), (P::Freeze, 1), (P::Seed, 65_535), (P::InjectRadius, 4), (P::ScanPath, 2)];
+        // The two short lists of named values are shown as lists.
+        let lists = [P::Mode, P::ScanPath];
         for (i, d) in DESCRIPTORS.iter().enumerate() {
             let mut info: ParameterInfo = std::mem::zeroed();
             assert_eq!(c.getParameterInfo(i as i32, &mut info), kResultOk);
             assert_eq!(info.id, d.id.id(), "{}", d.key);
             assert_eq!(info.id, 100 + i as u32);
             assert_eq!(wstr(&info.title), d.label);
+            assert_eq!(wstr(&info.shortTitle), d.label);
+            assert!(!d.label.is_empty() && d.label.encode_utf16().count() < 128, "{}: the title fits", d.key);
             // The value text carries the unit; a second one here would be shown twice.
             assert_eq!(wstr(&info.units), "", "{}", d.key);
-            assert_eq!(info.stepCount as u32, d.step_count(), "{}", d.key);
-            assert_eq!(info.flags, ParameterInfo_::ParameterFlags_::kCanAutomate as i32, "{}: automatable, visible, writable", d.key);
+            assert_eq!(info.unitId, kRootUnitId, "{}", d.key);
+            let steps = stepped.iter().find(|(id, _)| *id == d.id).map(|(_, n)| *n).unwrap_or(0);
+            assert_eq!(info.stepCount, steps, "{}", d.key);
+            assert_eq!(info.stepCount as u32, d.step_count(), "{}: the schema's step count", d.key);
+            let list = if lists.contains(&d.id) { ParameterInfo_::ParameterFlags_::kIsList as i32 } else { 0 };
+            assert_eq!(
+                info.flags,
+                ParameterInfo_::ParameterFlags_::kCanAutomate as i32 | list,
+                "{}: automatable, visible, writable; a list only where the values are names",
+                d.key
+            );
             assert!((info.defaultNormalizedValue - d.default_normalized()).abs() < 1e-15);
             // The controller's mapping is the schema's.
             assert_eq!(c.getParamNormalized(info.id), d.default_normalized());
@@ -743,17 +828,63 @@ fn parameters_are_the_schema_plus_hidden_midi_controllers() {
         }
         // The names of the discrete values come from the schema, both ways.
         let mut text: String128 = [0; 128];
-        for (n, name) in [(0.0, "Lorenz"), (0.5, "Rössler"), (1.0, "Thomas")] {
-            assert_eq!(c.getParamStringByValue(P::Model.id(), n, &mut text), kResultOk);
+        for (id, n, name) in [
+            (P::Mode, 0.0, "Scan"),
+            (P::Mode, 0.5, "Spectrum"),
+            (P::Mode, 1.0, "Colony"),
+            (P::ScanPath, 0.0, "Circle"),
+            (P::ScanPath, 0.5, "Figure Eight"),
+            (P::ScanPath, 1.0, "Trefoil Trace"),
+            (P::Freeze, 0.0, "Off"),
+            (P::Freeze, 1.0, "On"),
+            (P::InjectRadius, 0.0, "2 cells"),
+            (P::InjectRadius, 0.5, "4 cells"),
+            (P::InjectRadius, 1.0, "6 cells"),
+            (P::Seed, 0.0, "0"),
+            (P::Seed, 1.0, "65535"),
+        ] {
+            assert_eq!(c.getParamStringByValue(id.id(), n, &mut text), kResultOk);
             assert_eq!(wstr(&text), name);
             let mut back = -1.0;
-            assert_eq!(c.getParamValueByString(P::Model.id(), text.as_mut_ptr(), &mut back), kResultOk);
-            assert_eq!(back, n);
+            assert_eq!(c.getParamValueByString(id.id(), text.as_mut_ptr(), &mut back), kResultOk);
+            assert_eq!(back, n, "{name}");
+        }
+        // Every step of the small stepped parameters is reachable at k / stepCount and reads back as that step.
+        for (id, steps) in [(P::Mode, 2), (P::Freeze, 1), (P::InjectRadius, 4), (P::ScanPath, 2)] {
+            for k in 0..=steps {
+                let n = k as f64 / steps as f64;
+                let plain = c.normalizedParamToPlain(id.id(), n);
+                assert_eq!(plain, id.desc().min + k as f64, "{}", id.desc().key);
+                assert_eq!(c.plainParamToNormalized(id.id(), plain), n, "{}", id.desc().key);
+            }
+        }
+        // The seed is a whole number at every normalized value, and every seed has its own normalized value.
+        for seed in [0u32, 1, 2, 77, 2026, 32_767, 32_768, 65_534, 65_535] {
+            let n = c.plainParamToNormalized(P::Seed.id(), seed as f64);
+            assert_eq!(c.normalizedParamToPlain(P::Seed.id(), n), seed as f64, "seed {seed} does not survive the normalized form");
+        }
+        assert_eq!(c.normalizedParamToPlain(P::Seed.id(), 0.123_456), (0.123_456f64 * 65_535.0).round());
+        // A value text with its unit, as the schema writes it.
+        for (id, plain, shown) in [
+            (P::Evolution, 180.0, "180.0 t/s"),
+            (P::Attack, 25.0, "25.0 ms"),
+            (P::Release, 1_500.0, "1.50 s"),
+            (P::OutputDb, -6.0, "-6.0 dB"),
+            (P::ColonyDecay, 0.7, "0.70 s"),
+        ] {
+            let n = c.plainParamToNormalized(id.id(), plain);
+            assert_eq!(c.getParamStringByValue(id.id(), n, &mut text), kResultOk);
+            assert_eq!(wstr(&text), id.desc().format_normalized(n), "{}", id.desc().key);
+            assert_eq!(wstr(&text), shown, "{}", id.desc().key);
         }
         let mut garbage: Vec<u16> = "not a value".encode_utf16().chain(std::iter::once(0)).collect();
         let mut back = -1.0;
-        assert_ne!(c.getParamValueByString(P::Rate.id(), garbage.as_mut_ptr(), &mut back), kResultOk);
+        assert_ne!(c.getParamValueByString(P::Evolution.id(), garbage.as_mut_ptr(), &mut back), kResultOk);
         assert_eq!(back, -1.0);
+        assert_ne!(c.getParamValueByString(P::Evolution.id(), std::ptr::null_mut(), &mut back), kResultOk);
+        assert_ne!(c.getParamValueByString(P::Evolution.id(), garbage.as_mut_ptr(), std::ptr::null_mut()), kResultOk);
+        assert_ne!(c.getParamValueByString(99, garbage.as_mut_ptr(), &mut back), kResultOk, "an unknown parameter");
+        assert_ne!(c.getParamStringByValue(127, 0.5, &mut text), kResultOk, "an unknown parameter");
         // The hidden controller parameters: not patch settings.
         for i in 0..MIDI_PARAM_COUNT {
             let mut info: ParameterInfo = std::mem::zeroed();
@@ -767,6 +898,19 @@ fn parameters_are_the_schema_plus_hidden_midi_controllers() {
             let rest = if kind == MidiKind::PitchBend { 0.5 } else { 0.0 };
             assert_eq!((info.defaultNormalizedValue, c.getParamNormalized(info.id)), (rest, rest));
         }
+        // Their text and conversions: the normalized value itself.
+        let bend = midi_param_id(2, MidiKind::PitchBend);
+        assert_eq!(c.getParamStringByValue(bend, 0.25, &mut text), kResultOk);
+        assert_eq!(wstr(&text), "0.250");
+        let mut back = -1.0;
+        assert_eq!(c.getParamValueByString(bend, text.as_mut_ptr(), &mut back), kResultOk);
+        assert_eq!(back, 0.25);
+        assert_eq!((c.normalizedParamToPlain(bend, 0.25), c.plainParamToNormalized(bend, 0.25)), (0.25, 0.25));
+        assert_eq!(c.setParamNormalized(bend, 3.0), kResultOk);
+        assert_eq!(c.getParamNormalized(bend), 1.0, "clamped to the normalized range");
+        assert_ne!(c.setParamNormalized(bend, f64::NAN), kResultOk);
+        assert_eq!(c.getParamNormalized(bend), 1.0);
+        assert_eq!(c.setParamNormalized(bend, 0.5), kResultOk);
         let mut info: ParameterInfo = std::mem::zeroed();
         assert_ne!(c.getParameterInfo((PARAM_COUNT as u32 + MIDI_PARAM_COUNT) as i32, &mut info), kResultOk);
         assert_ne!(c.getParameterInfo(-1, &mut info), kResultOk);
@@ -777,7 +921,18 @@ fn parameters_are_the_schema_plus_hidden_midi_controllers() {
     }
     assert_eq!(midi_param(999), None);
     assert_eq!(midi_param(MIDI_PARAM_BASE + MIDI_PARAM_COUNT), None);
+    assert_eq!(midi_param_id(0, MidiKind::PitchBend), 1000);
     assert_eq!(midi_param_id(15, MidiKind::AllNotesOff), 1079);
+    assert_eq!((MIDI_PARAM_BASE, MIDI_PARAM_COUNT), (1000, 80), "the recorded controller-parameter IDs are 1000…1079");
+    // The whole map, as recorded in ADR 0001: 1000 + 5·channel + kind.
+    for channel in 0..16u8 {
+        let base = 1000 + 5 * channel as u32;
+        assert_eq!(midi_param_id(channel, MidiKind::PitchBend), base);
+        assert_eq!(midi_param_id(channel, MidiKind::Sustain), base + 1);
+        assert_eq!(midi_param_id(channel, MidiKind::AllSoundOff), base + 2);
+        assert_eq!(midi_param_id(channel, MidiKind::ResetControllers), base + 3);
+        assert_eq!(midi_param_id(channel, MidiKind::AllNotesOff), base + 4);
+    }
     // No overlap between the two ID ranges, and the hidden parameters are never in a state document.
     assert!(DESCRIPTORS.iter().all(|d| midi_param(d.id.id()).is_none()));
     // SAFETY: plain controller call.
@@ -840,19 +995,82 @@ fn midi_mapping_assigns_bend_pedal_and_channel_modes_on_every_channel() {
 }
 
 #[test]
+fn the_wire_conversion_is_the_schemas_and_survives_the_round_trip() {
+    // What travels is the normalized value. For every parameter: the value
+    // the adapter stores for a normalized point is the schema's plain value
+    // for it, a second trip changes nothing, and the performance's values
+    // are within a rounding error of what the timeline asked for.
+    for d in DESCRIPTORS.iter() {
+        for k in 0..=1000 {
+            let n = k as f64 / 1000.0;
+            let plain = d.sanitize_normalized(n).unwrap();
+            assert!(plain >= d.min && plain <= d.max, "{} {n}", d.key);
+            if d.is_stepped() {
+                assert_eq!(plain.fract(), 0.0, "{} {n}: a stepped parameter is a whole number", d.key);
+            }
+            let w = wire(d.id, plain);
+            assert!((w - plain).abs() <= 1e-12 * (d.max - d.min).abs().max(1.0), "{} {n}: {plain} became {w}", d.key);
+        }
+        for plain in [d.min, d.max] {
+            assert_eq!(wire(d.id, plain), plain, "{}: the ends of the range are exact on the wire", d.key);
+            assert_eq!(d.sanitize_normalized(d.to_normalized(plain)), Some(plain), "{}", d.key);
+        }
+        // A default comes back from its normalized form exactly where the mapping is linear or
+        // stepped, and within a rounding error where it is logarithmic (0.7 s returns as
+        // 0.7000000000000001 s, 1000 ms as 999.9999999999989 ms): a host that sends
+        // `defaultNormalizedValue` sets that value. The tolerance is one part in 10^12.
+        let default = d.sanitize_normalized(d.default_normalized()).unwrap();
+        if d.mapping == mor_core::params::Mapping::Log {
+            assert!((default - d.default).abs() <= 1e-12 * d.default, "{}: {default}", d.key);
+        } else {
+            assert_eq!(default, d.default, "{}", d.key);
+        }
+    }
+    let mut original = performance();
+    let mut converted = canonical(&mut performance());
+    let (mut a, mut b): (Vec<_>, Vec<_>) = (original.events().to_vec(), converted.events().to_vec());
+    assert_eq!(a.len(), b.len());
+    let key = |e: &(u64, EventKind)| (e.0, rank(&e.1));
+    a.sort_by_key(key);
+    b.sort_by_key(key);
+    let mut automation = 0;
+    for (x, y) in a.iter().zip(b.iter()) {
+        match (x.1, y.1) {
+            (EventKind::Param { id, plain }, EventKind::Param { id: other, plain: on_the_wire }) => {
+                assert_eq!((x.0, id), (y.0, other));
+                let d = id.desc();
+                let asked = d.sanitize_plain(plain).unwrap();
+                assert!((on_the_wire - asked).abs() <= 1e-12 * (d.max - d.min).abs().max(1.0), "{}: {asked} became {on_the_wire}", d.key);
+                automation += 1;
+            }
+            (p, q) => assert_eq!((x.0, p), (y.0, q), "notes and controllers are not converted"),
+        }
+    }
+    assert!(automation > 3_000, "{automation} automation points");
+}
+
+#[test]
 fn notes_automation_and_mapped_controllers_match_the_engine_for_any_block_size() {
     let module = load_module();
     let frames = 24_000;
     let mut timeline = canonical(&mut performance());
     for (rate, partitions) in [
+        (32_000.0, vec![&[512usize][..]]),
         (44_100.0, vec![&[64usize][..], &[127], &[1, 5, 64, 3, 480, 2, 31, 1000]]),
         (48_000.0, vec![&[7usize][..], &[64], &[256], &[511], &[1024], &[8192], &[1, 5, 64, 3, 480, 2, 31, 1000]]),
+        (88_200.0, vec![&[441usize][..]]),
         (96_000.0, vec![&[256usize][..], &[1024], &[17, 4096]]),
+        (192_000.0, vec![&[2048usize][..]]),
     ] {
         let (expected, log) = render(&quick(), rate, &mut timeline, frames, &[64]);
         assert!(expected.peak() > 0.03, "{rate}: the performance is audible ({})", expected.peak());
-        assert_eq!((log.last.solver_faults, log.last.rejected_calls, log.last.malformed_events), (0, 0, 0));
-        assert!(log.last.steals == 0 && log.last.protection == 0);
+        assert_eq!((log.last.solver_faults, log.last.readout_faults, log.last.voice_faults, log.last.output_faults), (0, 0, 0, 0));
+        assert_eq!((log.last.rejected_calls, log.last.malformed_events, log.last.steals), (0, 0, 0));
+        // The performance is what it says: the field ticked, was reseeded and took injections,
+        // and the three engines sounded together at some point.
+        assert!(log.last.ticks as f64 >= (frames as f64 * 60.0 / rate).floor() && log.last.model_time > 0.0, "{rate}: {:?}", log.last);
+        assert!(log.meters.iter().any(|m| m.scan_voices > 0 && m.spectrum_voices > 0 && m.colony_voices > 0), "{rate}: all three engines");
+        assert!(log.meters.iter().any(|m| m.field_flags & field_flags::FROZEN != 0), "{rate}: the field was frozen for a while");
         for blocks in partitions {
             let p = instantiate(&module);
             assert_eq!(set_component_state(&p, &quick()), kResultOk);
@@ -875,6 +1093,114 @@ fn notes_automation_and_mapped_controllers_match_the_engine_for_any_block_size()
     let (out, _) = run(&p.processor, &mut timeline, 6_000, &[1]);
     assert!(out.bit_equal(&expected));
     deactivate(&p);
+}
+
+/// Renders `timeline` through a fresh instance of the loaded module with `patch`.
+fn through_the_module(
+    module: &Module,
+    patch: &ParamValues,
+    timeline: &mut Timeline,
+    frames: usize,
+    blocks: &[usize],
+) -> (Stereo, Vec<u64>) {
+    let p = instantiate(module);
+    assert_eq!(set_component_state(&p, patch), kResultOk);
+    assert_eq!(activate(&p, FS, 1024), kResultOk);
+    let result = run(&p.processor, timeline, frames, blocks);
+    deactivate(&p);
+    result
+}
+
+#[test]
+fn each_engine_plays_the_evolving_field_exactly_as_the_core_does() {
+    // One and a half seconds per engine (90 field ticks), no pitch anchor:
+    // everything heard is read from the field. Two keys, the second after the
+    // field has grown and taken the first key's injection.
+    let module = load_module();
+    let frames = 72_000;
+    let mut outputs = Vec::new();
+    for mode in 0..3 {
+        let patch = ParamValues::default().with(P::Mode, mode as f64).with(P::Anchor, 0.0).with(P::Release, 300.0);
+        let mut t = Timeline::new();
+        t.note_id(0, 20_000, 0, 57, 1, 1.0).note_id(36_000, 30_000, 0, 64, 2, 0.8);
+        let (want, log) = render(&patch, FS, &mut t, frames, &[64]);
+        assert!(want.peak() > 0.005, "engine {mode}: the field alone is audible ({})", want.peak());
+        assert_eq!((log.last.ticks, log.last.solver_faults, log.last.readout_faults), (90, 0, 0), "engine {mode}");
+        for blocks in [&[512usize][..], &[1, 799, 800, 801, 3]] {
+            let (got, flags) = through_the_module(&module, &patch, &mut t, frames, blocks);
+            assert!(got.bit_equal(&want), "engine {mode}, blocks {blocks:?}: {:?}", got.difference(&want));
+            assert!(flags.contains(&0));
+        }
+        // The field is what is heard: with the chemistry stopped the same notes sound different.
+        let (still, _) = through_the_module(&module, &patch.with(P::Evolution, 0.0), &mut t, frames, &[512]);
+        assert!(!still.bit_equal(&want), "engine {mode}: the evolving field is not audible through the ABI");
+        // And the first key's injection is part of the field the second key plays.
+        let mut alone = Timeline::new();
+        alone.note_id(36_000, 30_000, 0, 64, 2, 0.8);
+        let (second_alone, _) = through_the_module(&module, &patch, &mut alone, frames, &[512]);
+        let tail = |s: &Stereo| Stereo { l: s.l[36_000..].to_vec(), r: s.r[36_000..].to_vec() };
+        let first_released =
+            want.l[20_000 + 14_400 + 64..36_000].iter().chain(want.r[20_000 + 14_400 + 64..36_000].iter()).all(|v| v.to_bits() == 0);
+        assert!(first_released, "engine {mode}: the first note has ended before the second starts");
+        assert!(!tail(&second_alone).bit_equal(&tail(&want)), "engine {mode}: an earlier note leaves no trace in the field");
+        outputs.push(want);
+    }
+    assert!(!outputs[0].bit_equal(&outputs[1]) && !outputs[1].bit_equal(&outputs[2]) && !outputs[0].bit_equal(&outputs[2]));
+}
+
+#[test]
+fn seed_freeze_and_reset_by_activation_follow_the_core_timeline() {
+    let module = load_module();
+    let patch = ParamValues::default().with(P::Anchor, 0.0).with(P::Release, 100.0);
+    let frames = 48_000;
+    let note = |t: &mut Timeline| {
+        t.note_id(100, 20_000, 0, 60, 1, 1.0).note_id(26_000, 15_000, 0, 67, 2, 1.0);
+    };
+    // A new seed mid-stream: the field starts over from it on the next tick.
+    let mut reseeded = Timeline::new();
+    note(&mut reseeded);
+    reseeded.param(12_345, P::Seed, 4_242.0);
+    let mut reseeded = canonical(&mut reseeded);
+    let (want, log) = render(&patch, FS, &mut reseeded, frames, &[64]);
+    let (got, _) = through_the_module(&module, &patch, &mut reseeded, frames, &[333]);
+    assert!(got.bit_equal(&want) && got.peak() > 0.005, "a Seed change: {:?}", got.difference(&want));
+    assert_eq!(log.last.solver_faults, 0);
+    let mut plain = Timeline::new();
+    note(&mut plain);
+    let (unchanged, _) = through_the_module(&module, &patch, &mut plain, frames, &[333]);
+    assert!(unchanged.l[..12_345] == got.l[..12_345], "before the change the two are the same performance");
+    assert!(!unchanged.bit_equal(&got), "the new seed is audible");
+    // The same seed again is not a change: nothing restarts (TDD §7).
+    let mut same = Timeline::new();
+    note(&mut same);
+    same.param(12_345, P::Seed, 2_026.0);
+    let (same_seed, _) = through_the_module(&module, &patch, &mut canonical(&mut same), frames, &[333]);
+    assert!(same_seed.bit_equal(&unchanged), "setting the seed it already has reseeded the field");
+
+    // Freeze: the chemistry stops and notes stop injecting; unfreezing goes on from there.
+    let mut frozen = Timeline::new();
+    note(&mut frozen);
+    frozen.param(6_000, P::Freeze, 1.0).param(30_000, P::Freeze, 0.0);
+    let mut frozen = canonical(&mut frozen);
+    let (want, log) = render(&patch, FS, &mut frozen, frames, &[64]);
+    let (got, _) = through_the_module(&module, &patch, &mut frozen, frames, &[256]);
+    assert!(got.bit_equal(&want), "Freeze: {:?}", got.difference(&want));
+    assert!(!got.bit_equal(&unchanged), "Freeze is audible");
+    assert!(log.meters.iter().any(|m| m.field_flags & field_flags::FROZEN != 0) && log.last.field_flags & field_flags::FROZEN == 0);
+
+    // Deactivating and activating is the host's reset: the field starts over from the seed, and
+    // the same performance is the same audio again. (Without the reset it would go on evolving.)
+    let p = instantiate(&module);
+    assert_eq!(set_component_state(&p, &patch), kResultOk);
+    assert_eq!(activate(&p, FS, 1024), kResultOk);
+    let (first, _) = run(&p.processor, &mut plain, frames, &[512]);
+    let (carried_on, _) = run(&p.processor, &mut plain, frames, &[512]);
+    deactivate(&p);
+    assert_eq!(activate(&p, FS, 1024), kResultOk);
+    let (again, _) = run(&p.processor, &mut plain, frames, &[512]);
+    deactivate(&p);
+    assert!(first.bit_equal(&unchanged) && again.bit_equal(&first), "activation did not start the field over");
+    assert!(!carried_on.bit_equal(&first), "without a reset the field keeps what the performance did to it");
 }
 
 /// Renders two 1024-frame blocks: `first` then `second`, through a fresh
@@ -985,16 +1311,44 @@ fn the_tie_order_between_queues_and_the_event_list_is_the_documented_one() {
 
     // 4. Points of one queue at one offset keep their queue order: the last one stands.
     let mut tie = BlockInput::default();
-    tie.points.push((P::Model.id(), 500, n(P::Model, 2.0)));
-    tie.points.push((P::Model.id(), 500, n(P::Model, 0.0)));
+    tie.points.push((P::Mode.id(), 500, n(P::Mode, 2.0)));
+    tie.points.push((P::Mode.id(), 500, n(P::Mode, 0.0)));
     tie.events.push(note_on_event(500, 0, 72, 2, 1.0));
     let got = two_blocks(&module, &first, &tie);
-    let lorenz =
-        engine_second_block(&[start, (1524, param(P::Model, 2.0)), (1524, param(P::Model, 0.0)), (1524, native_on(0, 72, 2, 1.0))]);
-    let thomas =
-        engine_second_block(&[start, (1524, param(P::Model, 0.0)), (1524, param(P::Model, 2.0)), (1524, native_on(0, 72, 2, 1.0))]);
-    assert!(!lorenz.bit_equal(&thomas));
-    assert!(got.bit_equal(&lorenz), "two points of one parameter at one offset: the later one in the queue stands");
+    let scan = engine_second_block(&[start, (1524, param(P::Mode, 2.0)), (1524, param(P::Mode, 0.0)), (1524, native_on(0, 72, 2, 1.0))]);
+    let colony = engine_second_block(&[start, (1524, param(P::Mode, 0.0)), (1524, param(P::Mode, 2.0)), (1524, native_on(0, 72, 2, 1.0))]);
+    assert!(!scan.bit_equal(&colony));
+    assert!(got.bit_equal(&scan), "two points of one parameter at one offset: the later one in the queue stands");
+
+    // 4b. The same rule decides which field a note meets: Seed (ID 107) is applied before the
+    // note-on at its offset, so the note's injection goes into the new field and survives the
+    // reseed at the next tick; a seed applied after the note would discard that injection.
+    let mut tie = BlockInput::default();
+    tie.events.push(note_on_event(100, 0, 72, 2, 1.0)); // listed first
+    tie.points.push((P::Seed.id(), 100, n(P::Seed, 31.0)));
+    let third = |module: &Module| -> Stereo {
+        let p = instantiate(module);
+        assert_eq!(set_component_state(&p, &quick().with(P::Anchor, 0.0)), kResultOk);
+        assert_eq!(activate(&p, FS, 1024), kResultOk);
+        let mut out = Stereo::silence(3 * 1024);
+        let (a, rest) = out.l.split_at_mut(1024);
+        let (ar, rest_r) = out.r.split_at_mut(1024);
+        assert_eq!(process_block(&p.processor, &tie, a, ar).0, kResultOk);
+        assert_eq!(process_block(&p.processor, &BlockInput::default(), rest, rest_r).0, kResultOk);
+        deactivate(&p);
+        out
+    };
+    let engine_three = |events: &[(u64, EventKind)]| -> Stereo {
+        let mut t = Timeline::new();
+        for (at, kind) in events {
+            t.at(*at, *kind);
+        }
+        render(&quick().with(P::Anchor, 0.0), FS, &mut t, 3 * 1024, &[1024]).0
+    };
+    let seed_first = engine_three(&[(100, param(P::Seed, 31.0)), (100, native_on(0, 72, 2, 1.0))]);
+    let note_first = engine_three(&[(100, native_on(0, 72, 2, 1.0)), (100, param(P::Seed, 31.0))]);
+    assert!(!seed_first.bit_equal(&note_first), "the two orders must differ for this to be a test");
+    assert!(third(&module).bit_equal(&seed_first), "a Seed change and a note at one sample: the seed first, then the note's injection");
 
     // 5. Unsorted entries of the event list are put in time order too.
     let mut scrambled = BlockInput::default();
@@ -1003,6 +1357,96 @@ fn the_tie_order_between_queues_and_the_event_list_is_the_documented_one() {
     let got = two_blocks(&module, &BlockInput::default(), &scrambled);
     let want = engine_second_block(&[(1124, native_on(0, 62, 5, 1.0)), (1924, native_off(0, 62, 5))]);
     assert!(got.bit_equal(&want) && got.peak() > 0.0, "an out-of-order event list must still be applied in time order");
+}
+
+/// A named patch.
+struct Named<'a> {
+    name: &'a str,
+    values: ParamValues,
+}
+
+impl Named<'_> {
+    fn values(&self) -> ParamValues {
+        self.values
+    }
+}
+
+/// Patches for the state tests: every factory patch, the defaults, every
+/// parameter at its lowest and at its highest value, and two patches with
+/// every parameter away from its default (values that need all the digits a
+/// double has, and whole numbers where the parameter is stepped).
+fn patches() -> Vec<(String, ParamValues)> {
+    let mut all: Vec<(String, ParamValues)> = FACTORY.iter().map(|f| (format!("factory patch {}", f.name), f.values())).collect();
+    all.push(("defaults".into(), ParamValues::default()));
+    all.push(("every minimum".into(), ParamValues(std::array::from_fn(|i| DESCRIPTORS[i].min))));
+    all.push(("every maximum".into(), ParamValues(std::array::from_fn(|i| DESCRIPTORS[i].max))));
+    for (name, seed) in [("scattered A", 11u64), ("scattered B", 12)] {
+        let mut rng = Rng(seed);
+        let values = ParamValues(std::array::from_fn(|i| DESCRIPTORS[i].sanitize_normalized(rng.unit()).unwrap()));
+        all.push((name.into(), values));
+    }
+    for (_, values) in all.iter() {
+        assert!(values.is_valid());
+    }
+    all
+}
+
+/// A patch that differs from the defaults in every kind of parameter:
+/// another engine, another seed, a frozen-off field with other chemistry,
+/// another scan path, other envelope times and levels.
+fn other_patch() -> ParamValues {
+    ParamValues::default()
+        .with(P::Mode, 2.0)
+        .with(P::Feed, 0.03)
+        .with(P::Kill, 0.057)
+        .with(P::Evolution, 300.0)
+        .with(P::Seed, 4_242.0)
+        .with(P::InjectRadius, 6.0)
+        .with(P::ScanPath, 2.0)
+        .with(P::Width, 1.0)
+        .with(P::Anchor, 0.0)
+        .with(P::ColonyDecay, 1.25)
+        .with(P::Attack, 5.0)
+        .with(P::Release, 250.0)
+        .with(P::OutputDb, 0.0)
+}
+
+#[test]
+fn an_offset_equal_to_the_block_length_is_the_next_calls_first_sample() {
+    // The engine admits an event stamped with the block's length: it is
+    // applied after the call's last frame, exactly where it would be as
+    // offset 0 of the next call. One past that is outside the block.
+    let module = load_module();
+    let p = instantiate(&module);
+    assert_eq!(set_component_state(&p, &quick()), kResultOk);
+    assert_eq!(activate(&p, FS, 512), kResultOk);
+    let attack = P::Attack.desc().to_normalized(300.0);
+    let stored_attack = P::Attack.desc().sanitize_normalized(attack).unwrap();
+    let mut end = BlockInput::default();
+    end.events.push(note_on_event(512, 0, 60, 1, 1.0));
+    end.points.push((midi_param_id(0, MidiKind::PitchBend), 512, 1.0));
+    end.points.push((P::Attack.id(), 512, attack));
+    let mut out = Stereo::silence(1024);
+    let (first_l, second_l) = out.l.split_at_mut(512);
+    let (first_r, second_r) = out.r.split_at_mut(512);
+    assert_eq!(process_block(&p.processor, &end, first_l, first_r), (kResultOk, 0b11), "nothing sounds before the call's end");
+    assert_eq!(saved(&p).get(P::Attack), stored_attack, "the point at the block's length was admitted and applied");
+    // SAFETY: plain query.
+    assert_eq!(unsafe { p.processor.getTailSamples() }, kInfiniteTail, "and so was the note-on: a key is held");
+    assert_eq!(process_block(&p.processor, &BlockInput::default(), second_l, second_r), (kResultOk, 0));
+    deactivate(&p);
+    let mut t = Timeline::new();
+    t.at(512, EventKind::Param { id: P::Attack, plain: stored_attack });
+    t.at(512, EventKind::PitchBend { channel: 0, value: 1.0 });
+    t.at(512, native_on(0, 60, 1, 1.0));
+    let (want, _) = render(&quick(), FS, &mut t, 1_024, &[512]);
+    assert!(out.bit_equal(&want) && out.peak() > 0.0, "{:?}", out.difference(&want));
+    // The tie order holds there too: the note read the attack set at its own sample.
+    let mut late_attack = Timeline::new();
+    late_attack.at(512, native_on(0, 60, 1, 1.0));
+    late_attack.at(512, EventKind::PitchBend { channel: 0, value: 1.0 });
+    late_attack.at(512, EventKind::Param { id: P::Attack, plain: stored_attack });
+    assert!(!render(&quick(), FS, &mut late_attack, 1_024, &[512]).0.bit_equal(&want));
 }
 
 fn component_state(p: &Plugin) -> Vec<u8> {
@@ -1032,7 +1476,8 @@ fn state_is_the_core_document_in_both_streams_and_rejections_change_nothing() {
     assert_eq!(component_state(&p), PluginState::default().to_bytes(), "component state bytes are the core state document");
     assert!(String::from_utf8(component_state(&p)).unwrap().contains("\"kind\": \"morphogenesis-state\""));
     // The same bytes a CLAP instance saves: one format for both plugin formats.
-    for preset in FACTORY.iter() {
+    for (name, values) in patches() {
+        let preset = Named { name: &name, values };
         let doc = PluginState::new(preset.values()).to_bytes();
         assert_eq!(set_component_state(&p, &preset.values()), kResultOk, "{}", preset.name);
         assert_eq!(component_state(&p), doc, "{}: component state does not round-trip bit for bit", preset.name);
@@ -1075,15 +1520,26 @@ fn state_is_the_core_document_in_both_streams_and_rejections_change_nothing() {
         good[..good.len() - 9].to_vec(),
         oversized,
         replaced("\"version\": 1", "\"version\": 3"),
+        replaced("\"version\": 1", "\"version\": 0"),
+        replaced("\"version\": 1", "\"version\": \"1\""),
+        replaced("morphogenesis-state", "attractor-state"),
         replaced("morphogenesis-state", "mandelbrot-state"),
         replaced("morphogenesis-state", "morphogenesis-preset"),
         replaced("\"width\"", "\"spread\""),
         replaced("\"params\": {", "\"params\": {\n    \"extra\": 1,"),
         replaced("\"output_db\": ", "\"output_db\": 1e9, \"output_db\": "),
         replaced("\"output_db\": ", "\"output_db\": 60"),
-        replaced("\"model\": ", "\"model\": 0.5, \"was\": "),
+        replaced("\"mode\": ", "\"mode\": 0.5, \"was\": "),
+        replaced("\"mode\": ", "\"mode\": 3, \"was\": "),
+        replaced("\"freeze\": ", "\"freeze\": true, \"was\": "),
         replaced("\"seed\": ", "\"seed\": 65536, \"was\": "),
-        replaced("\"rate\": ", "\"rate\": null, \"was\": "),
+        replaced("\"seed\": ", "\"seed\": -1, \"was\": "),
+        replaced("\"inject_radius\": ", "\"inject_radius\": 4.5, \"was\": "),
+        replaced("\"scan_path\": ", "\"scan_path\": 1.25, \"was\": "),
+        replaced("\"evolution\": ", "\"evolution\": null, \"was\": "),
+        replaced("\"evolution\": ", "\"evolution\": 480.5, \"was\": "),
+        replaced("\"feed\": ", "\"feed\": 1e999, \"was\": "),
+        text.lines().filter(|l| !l.contains("\"kill\"")).collect::<Vec<_>>().join("\n").into_bytes(),
         [good.as_slice(), b"{}"].concat(),
     ];
     for (i, doc) in bad.iter().enumerate() {
@@ -1117,7 +1573,7 @@ fn state_is_the_core_document_in_both_streams_and_rejections_change_nothing() {
 fn a_controller_without_a_processor_is_a_complete_parameter_store() {
     let module = load_module();
     let controller = create::<IEditController>(&module.factory, &CONTROLLER_CID).expect("a controller on its own");
-    let patch = FACTORY[3].values();
+    let patch = other_patch();
     // SAFETY: plain controller calls with valid arguments; no component exists.
     unsafe {
         assert_eq!(controller.initialize(std::ptr::null_mut()), kResultOk);
@@ -1131,10 +1587,13 @@ fn a_controller_without_a_processor_is_a_complete_parameter_store() {
         let (w, s) = stream(&[]);
         assert_eq!(controller.getState(s.as_ptr()), kResultOk);
         assert_eq!(*w.data.borrow(), PluginState::new(patch).to_bytes());
-        assert_eq!(controller.setParamNormalized(P::Width.id(), 1.0), kResultOk);
-        assert_eq!(controller.getParamNormalized(P::Width.id()), 1.0);
+        assert_eq!(controller.setParamNormalized(P::Width.id(), 0.0), kResultOk);
+        assert_eq!(controller.getParamNormalized(P::Width.id()), 0.0);
         assert!(controller.cast::<IMidiMapping>().is_some() && controller.cast::<IConnectionPoint>().is_some());
         assert!(controller.cast::<IAudioProcessor>().is_none() && controller.cast::<IComponent>().is_none());
+        // No note expression and no MPE mapping is advertised (TDD §6).
+        assert!(controller.cast::<INoteExpressionController>().is_none());
+        assert!(controller.cast::<INoteExpressionPhysicalUIMapping>().is_none());
         assert_eq!(controller.setComponentHandler(std::ptr::null_mut()), kResultOk);
         assert_eq!(controller.terminate(), kResultOk);
     }
@@ -1143,7 +1602,8 @@ fn a_controller_without_a_processor_is_a_complete_parameter_store() {
     let port = morphogenesis_vst3::editor_port(alone.shared());
     assert!(port.meter().is_none() && port.telemetry().is_none());
     port.panic(); // nothing to reach; must not fail
-    assert_eq!(port.param(P::Rate), 1.0);
+    assert_eq!(port.param(P::Evolution), 180.0);
+    assert_eq!(port.param(P::Seed), 2_026.0);
 }
 
 #[test]
@@ -1155,9 +1615,9 @@ fn a_state_set_while_playing_replaces_the_patch_at_the_next_call_without_cutting
     held.at(0, native_on(0, 60, 7, 1.0));
     let (playing, _) = run(&p.processor, &mut held, 4_096, &[256]);
     assert!(playing.peak() > 0.01);
-    // A Lorenz Orbit patch, louder, with other continuous controls.
-    let restored = FACTORY[0].values().with(P::OutputDb, 0.0).with(P::Width, 1.0);
-    assert!(restored.model() != ParamValues::default().model() && restored.mode() != ParamValues::default().mode());
+    // A Colony patch from another seed, louder, with other continuous controls.
+    let restored = other_patch();
+    assert!(restored.mode() != ParamValues::default().mode() && restored.seed() != ParamValues::default().seed());
     assert_eq!(set_component_state(&p, &restored), kResultOk);
     assert_eq!(component_state(&p), PluginState::new(restored).to_bytes(), "a saved state is the restored patch at once");
     let mut none = Timeline::new();
@@ -1166,18 +1626,21 @@ fn a_state_set_while_playing_replaces_the_patch_at_the_next_call_without_cutting
     next.at(0, native_on(0, 69, 9, 1.0));
     let (new_note, _) = run(&p.processor, &mut next, 2_048, &[256]);
 
-    // The engine doing the same: the held note keeps its model and mode, the
-    // continuous controls glide, the next note is a Lorenz system in Orbit.
+    // The engine doing the same: the held note keeps its engine (Scan), its
+    // phase and its envelope, the continuous controls glide, the field is
+    // written anew from the restored seed on the next tick, and the next
+    // note is a Colony voice.
     let mut e = engine(FS, &ParamValues::default());
     let (want_playing, _) = render_into(&mut e, &mut held, 4_096, &[256]);
     e.restore(&restored);
+    assert!(e.reseed_pending());
     let (want_after, _) = render_into(&mut e, &mut none, 2_048, &[256]);
+    assert!(!e.reseed_pending() && e.field().seed() == 4_242, "the restore re-created the field from the restored seed");
     let (want_new, log) = render_into(&mut e, &mut next, 2_048, &[256]);
     assert!(playing.bit_equal(&want_playing));
-    assert!(after.bit_equal(&want_after), "the restore is the engine's restore at the call boundary");
+    assert!(after.bit_equal(&want_after), "the restore is the engine's restore at the call boundary: {:?}", after.difference(&want_after));
     assert!(new_note.bit_equal(&want_new));
-    assert_eq!(log.last.voices, 2, "the held note was not cut by the restore");
-    assert!(after.peak() > playing.peak(), "the held note is still sounding, now at the restored output level");
+    assert_eq!((log.last.voices, log.last.scan_voices, log.last.colony_voices), (2, 1, 1), "the held note was not cut and kept its engine");
     assert!(flags.iter().all(|f| *f == 0), "no silent block: nothing was cut");
     // Without the restore the audio is different (the restore is audible).
     let mut plain = engine(FS, &ParamValues::default());
@@ -1185,6 +1648,45 @@ fn a_state_set_while_playing_replaces_the_patch_at_the_next_call_without_cutting
     assert!(!render_into(&mut plain, &mut none, 2_048, &[256]).0.bit_equal(&after));
     deactivate(&p);
     assert_eq!(component_state(&p), PluginState::new(restored).to_bytes());
+}
+
+#[test]
+fn loading_the_patch_it_already_has_still_starts_the_field_over() {
+    // A state is a recipe, not a snapshot (TDD §9): a load re-creates the
+    // field from the seed on the next tick even when no value changes. One
+    // second in, with a note held and its injection grown into the field, the
+    // same document is set again.
+    let module = load_module();
+    let patch = ParamValues::default().with(P::Anchor, 0.0);
+    let p = instantiate(&module);
+    assert_eq!(set_component_state(&p, &patch), kResultOk);
+    assert_eq!(activate(&p, FS, 512), kResultOk);
+    let mut held = Timeline::new();
+    held.at(0, native_on(0, 57, 1, 1.0));
+    let (before, _) = run(&p.processor, &mut held, 48_000, &[512]);
+    assert_eq!(set_component_state(&p, &patch), kResultOk);
+    assert_eq!(saved(&p), patch);
+    let (after, flags) = run(&p.processor, &mut Timeline::new(), 24_000, &[512]);
+    deactivate(&p);
+
+    let mut e = engine(FS, &patch);
+    let (want_before, _) = render_into(&mut e, &mut held, 48_000, &[512]);
+    let model_time = e.field().model_time();
+    e.restore(&patch);
+    let (want_after, log) = render_into(&mut e, &mut Timeline::new(), 24_000, &[512]);
+    assert!(before.bit_equal(&want_before) && after.bit_equal(&want_after), "{:?}", after.difference(&want_after));
+    assert!(
+        model_time > 100.0 && e.field().model_time() < model_time,
+        "the field's own time started over: {model_time} then {}",
+        e.field().model_time()
+    );
+    assert_eq!(log.last.voices, 1, "the held note plays on");
+    assert!(flags.iter().all(|f| *f == 0) && after.peak() > 0.005);
+    // An engine that was not handed the state goes on with the grown field, and sounds different.
+    let mut carried = engine(FS, &patch);
+    render_into(&mut carried, &mut held, 48_000, &[512]);
+    let (carried_on, _) = render_into(&mut carried, &mut Timeline::new(), 24_000, &[512]);
+    assert!(!carried_on.bit_equal(&after), "the load did not start the field over");
 }
 
 /// A core engine driven call for call like the processor under test: a
@@ -1220,8 +1722,8 @@ impl Mirror {
 fn state_and_automation_are_ordered_by_arrival() {
     let module = load_module();
     let n = |id: P, plain: f64| id.desc().to_normalized(plain);
-    let a = ParamValues::default().with(P::Rate, 2.0).with(P::Width, 0.9).with(P::Model, 0.0);
-    let b = ParamValues::default().with(P::Rate, 0.5).with(P::Width, 0.1).with(P::Seed, 9.0);
+    let a = ParamValues::default().with(P::Evolution, 300.0).with(P::Width, 0.9).with(P::Mode, 2.0);
+    let b = ParamValues::default().with(P::Evolution, 60.0).with(P::Width, 0.1).with(P::Seed, 9.0);
 
     // Active: every call is mirrored on a core engine, so what the engine
     // inside the processor holds is checked as well as what the store says.
@@ -1251,10 +1753,10 @@ fn state_and_automation_are_ordered_by_arrival() {
     call(&mut mirror, &[], Some((57, 1)));
     // A state, then automation: the automation is the newer value of what it touches.
     set_state(&mut mirror, &a);
-    call(&mut mirror, &[(P::Rate, 3.0)], None);
-    assert_eq!(saved(&p), a.with(P::Rate, wire(P::Rate, 3.0)), "automation after a state wins, the rest is the state");
+    call(&mut mirror, &[(P::Evolution, 420.0)], None);
+    assert_eq!(saved(&p), a.with(P::Evolution, wire(P::Evolution, 420.0)), "automation after a state wins, the rest is the state");
     // Automation, then a state: the state replaces everything, at once and after the next call.
-    call(&mut mirror, &[(P::Width, 0.5), (P::Rate, 1.5)], None);
+    call(&mut mirror, &[(P::Width, 0.5), (P::Evolution, 120.0)], None);
     assert_eq!(saved(&p).get(P::Width), 0.5);
     set_state(&mut mirror, &b);
     call(&mut mirror, &[], None);
@@ -1268,9 +1770,16 @@ fn state_and_automation_are_ordered_by_arrival() {
     set_state(&mut mirror, &a);
     call(&mut mirror, &[], Some((69, 3)));
     assert_eq!(saved(&p), a);
-    for _ in 0..8 {
+    // A state and a Seed point in the same call: the state first (the call's start), then the seed.
+    set_state(&mut mirror, &b);
+    call(&mut mirror, &[(P::Seed, 1_234.0)], None);
+    assert_eq!(saved(&p), b.with(P::Seed, 1_234.0));
+    set_state(&mut mirror, &a);
+    // Enough calls for the field to tick several times after the last restore (a tick every 800 frames).
+    for _ in 0..16 {
         call(&mut mirror, &[], None);
     }
+    assert!(!mirror.engine.reseed_pending() && mirror.engine.ticks() >= 5);
     assert_eq!(mirror.engine.values(), &a, "and the engine holds the same patch as the store");
     assert_eq!(mirror.engine.active_voices(), 3, "none of the restores cut a note");
     deactivate(&p);
@@ -1307,12 +1816,12 @@ fn a_normalized_value_too_small_to_mean_anything_is_stored_as_zero() {
     let p = instantiate(&module);
     assert_eq!(activate(&p, FS, 256), kResultOk);
     let mut input = BlockInput::default();
-    input.points.push((P::Projection.id(), 0, 1.0e-33));
+    input.points.push((P::ScanX.id(), 0, 1.0e-33));
     input.points.push((P::Width.id(), 0, 1.0e-40));
     let (mut l, mut r) = (vec![0.0f32; 256], vec![0.0f32; 256]);
     assert_eq!(process_block(&p.processor, &input, &mut l, &mut r).0, kResultOk);
     let stored = saved(&p);
-    assert_eq!(stored.get(P::Projection).to_bits(), 0f64.to_bits(), "processor: projection");
+    assert_eq!(stored.get(P::ScanX).to_bits(), 0f64.to_bits(), "processor: scan centre");
     assert_eq!(stored.get(P::Width).to_bits(), 0f64.to_bits(), "processor: width");
     // SAFETY: plain controller calls.
     unsafe {
@@ -1322,12 +1831,17 @@ fn a_normalized_value_too_small_to_mean_anything_is_stored_as_zero() {
     assert_eq!(controller_values(&p).get(P::Width).to_bits(), 0f64.to_bits());
     // A stepped parameter stores the whole number the engine plays.
     let mut input = BlockInput::default();
-    input.points.push((P::Model.id(), 0, 0.8));
+    input.points.push((P::Mode.id(), 0, 0.8));
     input.points.push((P::Seed.id(), 0, 0.123_456));
+    input.points.push((P::Freeze.id(), 0, 0.7));
+    input.points.push((P::InjectRadius.id(), 0, 0.6));
+    input.points.push((P::ScanPath.id(), 0, 0.2));
     assert_eq!(process_block(&p.processor, &input, &mut l, &mut r).0, kResultOk);
     let stored = saved(&p);
-    assert_eq!(stored.get(P::Model), 2.0);
+    assert_eq!(stored.get(P::Mode), 2.0);
     assert_eq!(stored.get(P::Seed), (0.123_456f64 * 65_535.0).round());
+    assert_eq!((stored.get(P::Freeze), stored.get(P::InjectRadius), stored.get(P::ScanPath)), (1.0, 4.0, 0.0));
+    assert!(stored.is_valid(), "what automation stored is a patch a state document accepts");
     deactivate(&p);
 }
 
@@ -1368,9 +1882,50 @@ fn lifecycle_tail_latency_and_sample_rate_changes() {
         // SAFETY: valid pointer to a local.
         unsafe { p.processor.setupProcessing(&mut setup) }
     };
-    // Unsupported setups are refused; the plugin stays usable.
-    for (rate, max) in [(8_000.0, 256), (31_999.0, 256), (384_000.0, 256), (f64::NAN, 256), (f64::INFINITY, 256), (FS, 0), (FS, -4)] {
+    // Unsupported setups are refused: rates outside 32…192 kHz, rates that
+    // are not a whole number of hertz (the field clock counts whole samples
+    // against a whole rate; nothing is rounded), non-finite rates, no block.
+    // After a refusal the processor cannot be activated (it would otherwise
+    // run at an older rate the host no longer means), and it stays usable.
+    for (rate, max) in [
+        (8_000.0, 256),
+        (31_999.0, 256),
+        (192_001.0, 256),
+        (384_000.0, 256),
+        (44_100.5, 256),
+        (47_999.999_999, 256),
+        (48_000.000_001, 256),
+        (44_055.944_055_944, 256),
+        (0.0, 256),
+        (-48_000.0, 256),
+        (f64::NAN, 256),
+        (f64::INFINITY, 256),
+        (f64::NEG_INFINITY, 256),
+        (FS, 0),
+        (FS, -4),
+    ] {
+        assert_eq!(setup(FS, 256), kResultOk);
         assert_ne!(setup(rate, max), kResultOk, "setup {rate} Hz / {max} frames must be refused");
+        // SAFETY: plain lifecycle calls; the plugin must fail cleanly, not prepare anything.
+        unsafe {
+            assert_ne!(p.component.setActive(1), kResultOk, "activated after the refused setup {rate} Hz / {max} frames");
+            assert_eq!(p.processor.setProcessing(1), kResultOk);
+        }
+        let mut out = Stereo { l: vec![0.25; 64], r: vec![0.25; 64] };
+        let mut input = BlockInput::default();
+        input.events.push(note_on_event(0, 0, 60, 1, 1.0));
+        assert_eq!(process_block(&p.processor, &input, &mut out.l, &mut out.r), (kResultOk, 0b11), "{rate} Hz / {max}: not active, silent");
+        assert!(out.l.iter().chain(out.r.iter()).all(|v| v.to_bits() == 0));
+        deactivate(&p);
+    }
+    // Every whole rate inside the range is admitted, the ends included, not only the common ones.
+    for rate in [32_000.0, 37_800.0, 47_952.0, 50_000.0, 191_999.0, 192_000.0] {
+        assert_eq!(activate(&p, rate, 256), kResultOk, "{rate} Hz");
+        let mut t = Timeline::new();
+        t.at(0, native_on(0, 69, 1, 1.0));
+        let (out, _) = run(&p.processor, &mut t, 1_024, &[256]);
+        assert!(out.bit_equal(&render(&ParamValues::default(), rate, &mut t, 1_024, &[256]).0) && out.peak() > 0.0, "{rate} Hz");
+        deactivate(&p);
     }
     // The engine keeps no per-block scratch: any positive maximum block is fine.
     assert_eq!(setup(FS, 1 << 20), kResultOk);
@@ -1384,11 +1939,11 @@ fn lifecycle_tail_latency_and_sample_rate_changes() {
 
     // SAFETY: plain queries.
     let tail = || unsafe { p.processor.getTailSamples() };
-    assert_eq!(release_tail_frames(48_000.0), 960_513, "ceil(20.01 s) plus the 33 frames the decimator drains");
+    assert_eq!(release_tail_frames(48_000.0), 960_033, "20 s, the sample the release ends on, and a 32-sample residual fade");
     for rate in [32_000.0, 44_100.0, 48_000.0, 88_200.0, 96_000.0, 176_400.0, 192_000.0] {
         assert_eq!(activate(&p, rate, 512), kResultOk, "{rate}");
         let finite = release_tail_frames(rate) as u32;
-        assert_eq!(finite, (20.01 * rate).round() as u32 + 33);
+        assert_eq!(finite, (20.0 * rate).ceil() as u32 + 1 + 32);
         assert_eq!(tail(), finite, "nothing held: the longest release at {rate} Hz");
         // A held note: not a finite tail.
         let mut t = Timeline::new();
@@ -1410,44 +1965,61 @@ fn lifecycle_tail_latency_and_sample_rate_changes() {
         process_block(&p.processor, &input, &mut scratch.l, &mut scratch.r);
         assert_eq!(tail(), finite);
         // SAFETY: plain query.
-        assert_eq!(unsafe { p.processor.getLatencySamples() }, 16, "the latency is the same at every rate");
+        assert_eq!(unsafe { p.processor.getLatencySamples() }, 0, "no latency at any rate");
         // Deactivate before the rate changes (the VST3 lifecycle); the next activation starts clean.
         deactivate(&p);
         assert_eq!(tail(), finite, "deactivated: nothing is held");
     }
 
-    // A zero-sample call without buses applies parameter changes and nothing else (how rawDAWg flushes).
+    // A zero-sample call without buses applies parameter changes and nothing else (how a host flushes parameters while it is not processing).
     assert_eq!(activate(&p, FS, 64), kResultOk);
-    let rate = P::Rate.desc().to_normalized(2.5);
-    let changes = one_queue(P::Rate.id(), vec![(0, 0.1), (0, rate)]);
+    let (attack, evolution) = (P::Attack.desc().to_normalized(400.0), P::Evolution.desc().to_normalized(480.0));
+    let queue =
+        |id: P, points: Vec<(i32, f64)>| ComWrapper::new(Queue { id: id.id(), points, claim: 0 }).to_com_ptr::<IParamValueQueue>().unwrap();
+    let changes =
+        ComWrapper::new(Changes { queues: vec![queue(P::Evolution, vec![(0, evolution)]), queue(P::Attack, vec![(0, 0.1), (0, attack)])] })
+            .to_com_ptr::<IParameterChanges>()
+            .unwrap();
     let notes = ComWrapper::new(Events { events: vec![note_on_event(0, 0, 60, 1, 1.0)] }).to_com_ptr::<IEventList>().unwrap();
     let mut data = bare(0, changes.as_ptr(), notes.as_ptr());
     // SAFETY: valid `ProcessData` with null buses and zero samples.
     assert_eq!(unsafe { p.processor.process(&mut data) }, kResultOk);
-    assert_eq!(saved(&p).get(P::Rate), wire(P::Rate, 2.5), "the flushed value (the last of its queue) is in the saved state at once");
+    // What is stored is the schema's plain value of the normalized point (one conversion, not the
+    // 400 the host started from: the mapping is logarithmic).
+    let flushed_attack = P::Attack.desc().sanitize_normalized(attack).unwrap();
+    assert!((flushed_attack - 400.0).abs() < 1e-9);
+    assert_eq!(saved(&p).get(P::Attack), flushed_attack, "the flushed value (the last of its queue) is in the saved state at once");
+    assert_eq!(saved(&p).get(P::Evolution), 480.0);
     // No note changed and no time passed: the next call is silent, and a note
     // after it is the engine that was flushed the same way before its first frame.
     let mut silent = Stereo::silence(64);
     assert_eq!(process_block(&p.processor, &BlockInput::default(), &mut silent.l, &mut silent.r), (kResultOk, 0b11));
     let mut note = Timeline::new();
     note.at(0, native_on(0, 64, 2, 1.0));
-    let (got, _) = run(&p.processor, &mut note, 1_024, &[64]);
+    let (got, _) = run(&p.processor, &mut note, 4_096, &[64]);
     let mut e = engine(FS, &ParamValues::default());
     let mut flush = EventBuffer::new();
-    flush.push(0, EventKind::Param { id: P::Rate, plain: wire(P::Rate, 0.1 * 0.0 + P::Rate.desc().to_plain(0.1)) });
-    flush.push(0, EventKind::Param { id: P::Rate, plain: wire(P::Rate, 2.5) });
+    // Ascending parameter ID: Evolution (105), then the two Attack points (121) in queue order.
+    flush.push(0, EventKind::Param { id: P::Evolution, plain: 480.0 });
+    flush.push(0, EventKind::Param { id: P::Attack, plain: P::Attack.desc().sanitize_normalized(0.1).unwrap() });
+    flush.push(0, EventKind::Param { id: P::Attack, plain: flushed_attack });
     flush.push(0, native_on(0, 60, 1, 1.0));
     let status = e.process(&flush, &mut [], &mut []);
     assert!(!status.rejected && status.silent);
+    assert_eq!((e.samples(), e.ticks(), e.active_voices()), (0, 0, 0), "a flush: no time passes, no note starts");
     render_into(&mut e, &mut Timeline::new(), 64, &[64]);
-    let (want, _) = render_into(&mut e, &mut note, 1_024, &[64]);
-    assert!(got.bit_equal(&want) && got.peak() > 0.0, "the flushed value is in effect for the next rendered frame");
+    let (want, _) = render_into(&mut e, &mut note, 4_096, &[64]);
+    assert!(got.bit_equal(&want) && got.peak() > 0.0, "the flushed values are in effect for the next rendered frame");
+    // The flush is audible: the engine that was not flushed plays the note with the 25 ms attack.
+    let mut unflushed = engine(FS, &ParamValues::default());
+    render_into(&mut unflushed, &mut Timeline::new(), 64, &[64]);
+    assert!(!render_into(&mut unflushed, &mut note, 4_096, &[64]).0.bit_equal(&got));
     deactivate(&p);
 
     // Samples asked for with nowhere to put them: the call fails and takes nothing.
     assert_eq!(activate(&p, FS, 64), kResultOk);
     let before = component_state(&p);
-    let changes = one_queue(P::Rate.id(), vec![(0, 0.0)]);
+    let changes = one_queue(P::Evolution.id(), vec![(0, 0.0)]);
     let mut data = bare(64, changes.as_ptr(), std::ptr::null_mut());
     // SAFETY: a `ProcessData` whose bus pointers are null; the plugin must not dereference them.
     assert_ne!(unsafe { p.processor.process(&mut data) }, kResultOk, "64 samples and no output bus");
@@ -1478,11 +2050,12 @@ fn lifecycle_tail_latency_and_sample_rate_changes() {
     assert_ne!(unsafe { p.processor.process(std::ptr::null_mut()) }, kResultOk);
 
     // setProcessing(true) after a pause lets go of every key and pedal: held notes fade with their
-    // release, nothing is cut, the patch stays. (A fresh engine comes only with setActive.)
+    // release, nothing is cut, the patch stays, and the field goes on from where it was (a fresh
+    // engine and a fresh field come only with setActive).
     let mut t = Timeline::new();
     t.at(0, native_on(0, 69, 1, 1.0));
     t.at(0, EventKind::Sustain { channel: 0, down: true });
-    let (sounding, _) = run(&p.processor, &mut t, 512, &[64]);
+    let (sounding, _) = run(&p.processor, &mut t, 4_800, &[64]);
     assert!(sounding.peak() > 0.0 && tail() == kInfiniteTail);
     let patch = component_state(&p);
     // SAFETY: plain lifecycle calls.
@@ -1494,15 +2067,37 @@ fn lifecycle_tail_latency_and_sample_rate_changes() {
     assert!(after.peak() > 0.5 * sounding.peak(), "the note is releasing, not cut");
     assert!(tail() != kInfiniteTail, "nothing is held any more: key and pedal were let go");
     assert_eq!(component_state(&p), patch);
-    // The default release is 0.8 s: two seconds later the output is exact silence and flagged so.
+    // The default release is one second: two seconds later the output is exact silence and flagged so.
     let (later, flags) = run(&p.processor, &mut Timeline::new(), 2 * FS as usize, &[512]);
     assert!(later.l[later.len() - 512..].iter().all(|v| v.to_bits() == 0) && flags.last() == Some(&0b11), "the released note ended");
+    // The same on the engine: `release_all` at that call boundary, and the field never restarted.
+    // (The patch is the one the flush above left: a 400 ms attack, the fastest evolution.)
+    let current = saved(&p);
+    assert_eq!((current.get(P::Attack), current.get(P::Evolution)), (flushed_attack, 480.0));
+    let mut e = engine(FS, &current);
+    let (want_sounding, _) = render_into(&mut e, &mut t, 4_800, &[64]);
+    e.release_all();
+    let (want_after, _) = render_into(&mut e, &mut Timeline::new(), 256, &[64]);
+    let (want_later, log) = render_into(&mut e, &mut Timeline::new(), 2 * FS as usize, &[512]);
+    assert!(sounding.bit_equal(&want_sounding) && after.bit_equal(&want_after) && later.bit_equal(&want_later));
+    assert!(log.last.ticks >= 120 && log.last.model_time > 300.0, "the field kept evolving through the restart: {:?}", log.last);
+    // And it goes on evolving in the silence that follows: the next note meets the grown field.
+    let mut note = Timeline::new();
+    note.at(0, native_on(0, 57, 2, 1.0));
+    let (got, _) = run(&p.processor, &mut note, 2_048, &[512]);
+    assert!(got.bit_equal(&render_into(&mut e, &mut note, 2_048, &[512]).0) && got.peak() > 0.0);
+    assert!(!got.bit_equal(&render(&current, FS, &mut note, 2_048, &[512]).0), "the field did not evolve in silence");
     deactivate(&p);
 
     // Activation, deactivation and termination in any number and order.
     for _ in 0..3 {
         assert_eq!(activate(&p, FS, 64), kResultOk);
         assert_eq!(activate(&p, 96_000.0, 64), kResultOk, "activating twice re-prepares");
+        let mut t = Timeline::new();
+        t.at(0, native_on(0, 69, 1, 1.0));
+        let (out, _) = run(&p.processor, &mut t, 512, &[64]);
+        let (want, _) = render(&saved(&p), 96_000.0, &mut t, 512, &[64]);
+        assert!(out.bit_equal(&want) && out.peak() > 0.0, "the second activation's rate, a fresh engine and a fresh field");
         deactivate(&p);
         deactivate(&p);
     }
@@ -1535,8 +2130,11 @@ fn malformed_events_are_dropped_and_over_budget_calls_are_rejected_whole() {
     let mut unknown_type = note_on_event(0, 0, 60, 1, 1.0);
     unknown_type.r#type = Event_::EventTypes_::kDataEvent as u16;
     input.events.push(unknown_type);
-    input.points.push((P::Rate.id(), 0, f64::NAN));
+    input.points.push((P::Evolution.id(), 0, f64::NAN));
+    input.points.push((P::Seed.id(), 0, f64::INFINITY));
     input.points.push((4242, 0, 0.5));
+    input.points.push((99, 0, 0.5));
+    input.points.push((127, 0, 0.5));
     input.points.push((midi_param_id(0, MidiKind::PitchBend), 0, f64::INFINITY));
     let before = component_state(&p);
     assert_eq!(process_block(&p.processor, &input, &mut out.l, &mut out.r), (kResultOk, 0b11));
@@ -1544,11 +2142,11 @@ fn malformed_events_are_dropped_and_over_budget_calls_are_rejected_whole() {
     assert_eq!(component_state(&p), before);
     // Normalized values outside 0..1 clamp to the range ends.
     let mut input = BlockInput::default();
-    input.points.push((P::Rate.id(), 0, 7.0));
+    input.points.push((P::Evolution.id(), 0, 7.0));
     input.points.push((P::OutputDb.id(), 0, -3.0));
     process_block(&p.processor, &input, &mut out.l, &mut out.r);
     let v = saved(&p);
-    assert_eq!((v.get(P::Rate), v.get(P::OutputDb)), (4.0, -60.0));
+    assert_eq!((v.get(P::Evolution), v.get(P::OutputDb)), (480.0, -60.0));
     // A well-formed event of a type the instrument does not implement is ignored; the note beside it plays.
     let mut input = BlockInput::default();
     input.points.push((P::OutputDb.id(), 0, P::OutputDb.desc().to_normalized(0.0)));
@@ -1562,13 +2160,13 @@ fn malformed_events_are_dropped_and_over_budget_calls_are_rejected_whole() {
     let ramp = |count: usize| -> BlockInput {
         let mut input = BlockInput::default();
         for i in 0..count {
-            input.points.push((P::Projection.id(), (i * 512 / count) as i32, i as f64 / (count - 1) as f64));
+            input.points.push((P::ScanX.id(), (i * 512 / count) as i32, i as f64 / (count - 1) as f64));
         }
         input
     };
     assert_eq!(MAX_EVENTS, 4096);
     assert_eq!(process_block(&p.processor, &ramp(4096), &mut out.l, &mut out.r), (kResultOk, 0));
-    assert_eq!(saved(&p), good.with(P::Projection, 1.0), "4096 points are all applied");
+    assert_eq!(saved(&p), good.with(P::ScanX, 1.0), "4096 points are all applied");
     assert!(out.peak() > 0.0, "and the note is still sounding");
     let good = saved(&p);
 
@@ -1627,17 +2225,21 @@ fn malformed_events_are_dropped_and_over_budget_calls_are_rejected_whole() {
     let queue = |points: Vec<(i32, f64)>, claim: i32| {
         ComWrapper::new(Queue { id: P::Width.id(), points, claim }).to_com_ptr::<IParamValueQueue>().unwrap()
     };
-    let many =
-        ComWrapper::new(Changes { queues: (0..95).map(|_| queue(vec![(0, 0.9)], 0)).collect() }).to_com_ptr::<IParameterChanges>().unwrap();
+    // One queue per parameter the plugin has: 27 patch parameters and 80 controller parameters.
+    assert_eq!(PARAM_COUNT + MIDI_PARAM_COUNT as usize, 107);
+    let many = ComWrapper::new(Changes { queues: (0..108).map(|_| queue(vec![(0, 0.9)], 0)).collect() })
+        .to_com_ptr::<IParameterChanges>()
+        .unwrap();
     let mut note = BlockInput::default();
     note.events.push(note_on_event(0, 1, 62, 5, 1.0));
     assert_eq!(process_block(&p.processor, &note, &mut out.l, &mut out.r), (kResultOk, 0));
-    assert_eq!(call(&many, &mut out), (kResultOk, 0b11), "95 queues");
+    assert_eq!(call(&many, &mut out), (kResultOk, 0b11), "108 queues");
     assert_eq!(saved(&p), good);
-    let exactly =
-        ComWrapper::new(Changes { queues: (0..94).map(|_| queue(vec![(0, 0.9)], 0)).collect() }).to_com_ptr::<IParameterChanges>().unwrap();
+    let exactly = ComWrapper::new(Changes { queues: (0..107).map(|_| queue(vec![(0, 0.9)], 0)).collect() })
+        .to_com_ptr::<IParameterChanges>()
+        .unwrap();
     assert_eq!(process_block(&p.processor, &note, &mut out.l, &mut out.r), (kResultOk, 0));
-    assert_eq!(call(&exactly, &mut out), (kResultOk, 0), "94 queues are within the bound");
+    assert_eq!(call(&exactly, &mut out), (kResultOk, 0), "107 queues are within the bound");
     assert_eq!(saved(&p), good.with(P::Width, 0.9));
     let good = saved(&p);
     // A host that declares two billion points and delivers three: the
@@ -1691,54 +2293,126 @@ fn linked() -> Linked {
     Linked { plugin, port, connections: (a, b) }
 }
 
+/// One call on a core engine, as the processor makes it: the call, the note
+/// ends drained, a frame of the field if one is due and telemetry is on, the
+/// meter taken.
+fn mirror_call(e: &mut Engine, events: &[(u32, EventKind)], frames: usize, telemetry: bool) -> (Stereo, Option<FieldFrame>, Meter) {
+    let mut buffer = EventBuffer::new();
+    for (at, kind) in events {
+        buffer.push(*at, *kind);
+    }
+    let mut out = Stereo::silence(frames);
+    e.process(&buffer, &mut out.l, &mut out.r);
+    e.drain_note_ends(|_| true);
+    let frame = (telemetry && e.take_frame_due()).then(|| {
+        let mut frame = FieldFrame::new();
+        e.capture_frame(&mut frame);
+        frame
+    });
+    (out, frame, e.take_meter())
+}
+
+/// A meter without its peaks (which accumulate over the calls between two readings).
+fn counters(m: &Meter) -> Meter {
+    Meter { peak_l: 0.0, peak_r: 0.0, pre_peak: 0.0, ..*m }
+}
+
 #[test]
 fn telemetry_meter_and_panic_cross_the_processor_controller_link() {
     let Linked { plugin: p, port, connections } = linked();
     assert_eq!(activate(&p, FS, 256), kResultOk);
     let telemetry = port.telemetry().unwrap();
+    let mut mirror = engine(FS, &ParamValues::default());
+    let note = [(0u32, native_on(0, 57, 1, 1.0))];
     // Editor closed: nothing is published.
-    let mut note = Timeline::new();
-    note.at(0, native_on(0, 57, 1, 1.0));
-    run(&p.processor, &mut note, 256, &[256]);
+    let mut first = BlockInput::default();
+    first.events.push(note_on_event(0, 0, 57, 1, 1.0));
+    let mut out = Stereo::silence(256);
+    assert_eq!(process_block(&p.processor, &first, &mut out.l, &mut out.r), (kResultOk, 0));
+    let (want, _, _) = mirror_call(&mut mirror, &note, 256, false);
+    assert!(out.bit_equal(&want));
+    let mut frame = FieldFrame::new();
     let mut count = 0;
-    telemetry.drain_trajectory(|_| count += 1);
     telemetry.drain_scope(|_, _| count += 1);
-    assert_eq!(count, 0, "telemetry is off until an editor turns it on");
-    // Editor open: the trajectory of the sounding voice at a fixed cadence, and the output itself.
+    assert!(!telemetry.take_frame(&mut frame) && count == 0, "telemetry is off until an editor turns it on");
+
+    // Editor open: pictures of the real field (one for every second tick, 30 a second) with what
+    // its readouts measured, and the output itself. Each one is the core engine's picture at the
+    // same call boundary, word for word: the field the host's audio was read from.
     telemetry.set_enabled(true);
-    let (out, _) = run(&p.processor, &mut Timeline::new(), 2_048, &[256]);
-    let mut points = Vec::new();
-    telemetry.drain_trajectory(|point| points.push(point));
-    assert_eq!(points.len(), 2_048 / 16, "one record every 16 frames while a voice sounds");
-    assert!(points.iter().all(|q| q.model == 1 && q.x.is_finite() && q.y.is_finite() && q.z.is_finite()), "the Rössler voice");
-    assert!(points.windows(2).any(|w| w[0].x != w[1].x), "the trajectory moves");
-    assert!(points.iter().all(|q| q.serial == points[0].serial), "one voice");
-    let (mut l, mut r) = (Vec::new(), Vec::new());
-    telemetry.drain_scope(|a, b| {
-        l.push(a);
-        r.push(b);
-    });
-    assert!(l == out.l && r == out.r, "the scope is the samples the host received");
+    let (mut all, mut frames, mut last_meter) = (Stereo::default(), Vec::new(), Meter::default());
+    let (mut scope_l, mut scope_r) = (Vec::new(), Vec::new());
+    for call in 0..75 {
+        let mut out = Stereo::silence(256);
+        assert_eq!(process_block(&p.processor, &BlockInput::default(), &mut out.l, &mut out.r), (kResultOk, 0), "call {call}");
+        let (want, want_frame, meter) = mirror_call(&mut mirror, &[], 256, true);
+        assert!(out.bit_equal(&want), "call {call}");
+        let got_frame = telemetry.take_frame(&mut frame).then(|| frame.clone());
+        assert_eq!(got_frame.is_some(), want_frame.is_some(), "call {call}: a frame is published exactly when one is due");
+        if let (Some(got), Some(want)) = (got_frame, want_frame) {
+            assert!(got.words() == want.words(), "call {call}: the published field is not the engine's field");
+            frames.push(got);
+        }
+        assert!(!telemetry.take_frame(&mut frame), "at most one frame per call");
+        telemetry.drain_scope(|a, b| {
+            scope_l.push(a);
+            scope_r.push(b);
+        });
+        all.l.extend_from_slice(&out.l);
+        all.r.extend_from_slice(&out.r);
+        last_meter = meter;
+    }
+    assert!(scope_l == all.l && scope_r == all.r, "the scope is the samples the host received");
+    // 19 456 frames at 48 kHz: 24 ticks, a picture for every second one and the one that was due at activation.
+    assert_eq!(frames.len(), 13, "{:?}", frames.iter().map(|f| f.tick()).collect::<Vec<_>>());
+    assert_eq!(frames.iter().map(|f| f.tick()).collect::<Vec<_>>(), (0..13).map(|k| 2 * k).collect::<Vec<u64>>());
+    assert!(frames.windows(2).all(|w| w[1].model_time() > w[0].model_time() && w[1].sample() > w[0].sample()), "the field's time advances");
+    assert_eq!(frames[12].model_time(), 24.0 * 6.0 * 0.5, "24 ticks of 6 substeps of 0.5 at the default rate");
+    for f in frames.iter() {
+        assert_eq!((f.word(at::SEED), f.word(at::STEPS)), (2_026, if f.tick() == 0 { 0 } else { 6 }));
+        assert_eq!(f.flags() & (field_flags::FAULT | field_flags::FROZEN | field_flags::PREVIEW | field_flags::AFTER_GAP), 0);
+        assert!(f.words()[at::U..at::END].iter().all(|w| f32::from_bits(*w).is_finite()));
+    }
+    let cells = |f: &FieldFrame| f.words()[at::U..at::END].to_vec();
+    assert!(cells(&frames[0]) != cells(&frames[1]) && cells(&frames[1]) != cells(&frames[12]), "the field in the pictures evolves");
+    assert_eq!(frames[0].word(at::INJECTIONS), 1, "the note's injection is marked in the first picture");
     let (meter, seq) = port.meter().unwrap().expect("a complete reading");
-    assert!(meter.voices == 1 && seq >= 9 && meter.peak_l > 0.0 && meter.sample_rate == 48_000.0);
-    assert_eq!((meter.solver_faults, meter.rejected_calls, meter.malformed_events), (0, 0, 0));
+    assert_eq!(counters(&meter), counters(&last_meter), "the meter is the engine's meter");
+    assert_eq!(seq, 76, "one publication per call");
+    assert!(meter.voices == 1 && meter.scan_voices == 1 && meter.sample_rate == 48_000.0);
+    assert_eq!((meter.ticks, meter.steps_last_tick, meter.model_time), (24, 6, 72.0));
+    let peak = |s: &[f32]| s.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    assert_eq!(
+        (meter.peak_l, meter.peak_r),
+        (peak(&all.l).max(peak(&out.l)), peak(&all.r).max(peak(&out.r))),
+        "peaks accumulate until they are read"
+    );
+    assert!(meter.peak_l > 0.0 && meter.contrast > 0.0);
+    assert_eq!((meter.solver_faults, meter.readout_faults, meter.rejected_calls, meter.malformed_events), (0, 0, 0, 0));
     assert_eq!(telemetry.dropped(), (0, 0));
 
-    // The panic button: only a flag from the editor's side; the next call silences everything.
+    // The panic button: only a flag from the editor's side; the next call silences everything,
+    // at once (there is nothing to drain), and leaves the field alone.
     // SAFETY: plain query.
     assert_eq!(unsafe { p.processor.getTailSamples() }, kInfiniteTail);
     port.panic();
     let (after, flags) = run(&p.processor, &mut Timeline::new(), 512, &[256]);
-    assert!(after.l[33..].iter().chain(after.r[33..].iter()).all(|v| v.to_bits() == 0), "silent once the decimator has drained");
-    assert_eq!(flags[1], 0b11);
+    assert!(after.l.iter().chain(after.r.iter()).all(|v| v.to_bits() == 0), "silent from the first frame");
+    assert_eq!(flags, vec![0b11, 0b11]);
     // SAFETY: plain query.
     assert_ne!(unsafe { p.processor.getTailSamples() }, kInfiniteTail);
     let (meter, _) = port.meter().unwrap().expect("a complete reading");
     assert_eq!(meter.voices, 0);
-    // One press is one panic: the next note plays.
-    let mut next = Timeline::new();
-    next.at(0, native_on(0, 60, 2, 1.0));
-    assert!(run(&p.processor, &mut next, 512, &[256]).0.peak() > 0.0);
+    assert!(meter.ticks >= 24 && meter.model_time >= 72.0, "the panic did not restart the field");
+    mirror.panic();
+    mirror_call(&mut mirror, &[], 256, true);
+    mirror_call(&mut mirror, &[], 256, true);
+    // One press is one panic: the next note plays, on the field as it has grown.
+    let mut next = BlockInput::default();
+    next.events.push(note_on_event(0, 0, 60, 2, 1.0));
+    let mut out = Stereo::silence(256);
+    assert_eq!(process_block(&p.processor, &next, &mut out.l, &mut out.r), (kResultOk, 0));
+    assert!(out.bit_equal(&mirror_call(&mut mirror, &[(0, native_on(0, 60, 2, 1.0))], 256, true).0) && out.peak() > 0.0);
 
     // A rejected call counts in the meter the editor shows.
     let mut late = BlockInput::default();
@@ -1759,8 +2433,256 @@ fn telemetry_meter_and_panic_cross_the_processor_controller_link() {
 }
 
 #[test]
+fn opening_the_editors_telemetry_does_not_change_the_audio() {
+    // The same performance with telemetry off, on and drained, and on and never drained (the rings
+    // fill and drop): the same samples (TDD §10).
+    let mut t = canonical(&mut performance());
+    let mut renders = Vec::new();
+    for mode in 0..3 {
+        let Linked { plugin: p, port, .. } = linked();
+        assert_eq!(set_component_state(&p, &quick()), kResultOk);
+        assert_eq!(activate(&p, FS, 512), kResultOk);
+        let telemetry = port.telemetry().unwrap();
+        telemetry.set_enabled(mode > 0);
+        let mut out = Stereo::default();
+        let mut frame = FieldFrame::new();
+        for chunk in 0..24 {
+            let mut part = Timeline::new();
+            for (at, kind) in t.events().iter().filter(|(at, _)| (*at as usize) / 1_000 == chunk) {
+                part.at(*at - chunk as u64 * 1_000, *kind);
+            }
+            let (piece, _) = run(&p.processor, &mut part, 1_000, &[500]);
+            out.l.extend_from_slice(&piece.l);
+            out.r.extend_from_slice(&piece.r);
+            if mode == 1 {
+                while telemetry.take_frame(&mut frame) {}
+                telemetry.drain_scope(|_, _| {});
+            }
+        }
+        let dropped = telemetry.dropped();
+        match mode {
+            0 => assert!(!telemetry.take_frame(&mut frame) && dropped == (0, 0)),
+            1 => assert_eq!(dropped, (0, 0), "a drained ring drops nothing"),
+            _ => assert!(dropped.0 > 0 && dropped.1 > 0, "an undrained ring drops and counts: {dropped:?}"),
+        }
+        deactivate(&p);
+        renders.push(out);
+    }
+    let (want, _) = render(&quick(), FS, &mut t, 24_000, &[500]);
+    assert!(renders.iter().all(|r| r.bit_equal(&want)) && want.peak() > 0.03);
+}
+
+#[test]
+fn a_rejected_call_keeps_the_field_on_its_timeline() {
+    // A call the engine refuses is silent and applies nothing, but its frames
+    // still pass for the field: the clock and the chemistry go on (TDD §8).
+    let module = load_module();
+    let patch = ParamValues::default().with(P::Anchor, 0.0).with(P::Release, 50.0);
+    let mut held = Timeline::new();
+    held.at(0, native_on(0, 57, 1, 1.0));
+    let mut next = Timeline::new();
+    next.at(0, native_on(0, 64, 3, 1.0));
+    for over_budget in [false, true] {
+        let p = instantiate(&module);
+        assert_eq!(set_component_state(&p, &patch), kResultOk);
+        assert_eq!(activate(&p, FS, 512), kResultOk);
+        let (before, _) = run(&p.processor, &mut held, 10_240, &[512]);
+        // Refused: a note far outside the block, or more points than a call may carry. Both come
+        // with automation (a seed, a stopped field) that must not be applied.
+        let mut bad = BlockInput::default();
+        bad.points.push((P::Seed.id(), 0, 0.5));
+        bad.points.push((P::Evolution.id(), 3, 0.0));
+        if over_budget {
+            for i in 0..4_200 {
+                bad.points.push((P::ScanX.id(), i % 512, (i % 7) as f64 / 7.0));
+            }
+        } else {
+            bad.events.push(note_on_event(9_999, 0, 60, 2, 1.0));
+        }
+        let mut refused = Stereo { l: vec![0.5; 512], r: vec![0.5; 512] };
+        assert_eq!(process_block(&p.processor, &bad, &mut refused.l, &mut refused.r), (kResultOk, 0b11));
+        assert!(refused.l.iter().chain(refused.r.iter()).all(|v| v.to_bits() == 0));
+        assert_eq!(saved(&p), patch, "none of the refused call's automation was stored");
+        let (after, _) = run(&p.processor, &mut next, 8_192, &[512]);
+        deactivate(&p);
+
+        let mut e = engine(FS, &patch);
+        let (want_before, _) = render_into(&mut e, &mut held, 10_240, &[512]);
+        let mut call = EventBuffer::new();
+        if over_budget {
+            call.mark_overflowed();
+        } else {
+            call.push(0, EventKind::Param { id: P::Seed, plain: 32_768.0 });
+            call.push(3, EventKind::Param { id: P::Evolution, plain: 0.0 });
+            call.push(9_999, native_on(0, 60, 2, 1.0));
+        }
+        let mut scratch = Stereo::silence(512);
+        let status = e.process(&call, &mut scratch.l, &mut scratch.r);
+        assert!(status.rejected && status.silent);
+        assert_eq!(e.samples(), 10_240 + 512, "the refused call's frames passed for the field");
+        let (want_after, log) = render_into(&mut e, &mut next, 8_192, &[512]);
+        assert!(before.bit_equal(&want_before) && after.bit_equal(&want_after), "{over_budget}: {:?}", after.difference(&want_after));
+        assert_eq!((log.last.rejected_calls, log.last.voices), (1, 1));
+        assert!(after.peak() > 0.005);
+        // An engine for which those 512 frames never happened (notes dropped the same way) is
+        // 512 samples behind on the field's clock, and the note that follows sounds different.
+        let mut skipped = engine(FS, &patch);
+        render_into(&mut skipped, &mut held, 10_240, &[512]);
+        skipped.panic();
+        let (behind, _) = render_into(&mut skipped, &mut next, 8_192, &[512]);
+        assert!(!behind.bit_equal(&after), "{over_budget}: the test would not notice a field clock that stopped for the refused call");
+    }
+}
+
+#[test]
+fn note_ids_the_legacy_key_fallback_and_the_mapped_controllers() {
+    let module = load_module();
+    let p = instantiate(&module);
+    assert_eq!(set_component_state(&p, &quick()), kResultOk);
+    assert_eq!(activate(&p, FS, 256), kResultOk);
+    // SAFETY: plain query.
+    let held = || unsafe { p.processor.getTailSamples() } == kInfiniteTail;
+    let mut mirror = engine(FS, &quick());
+    // One 256-frame call with note events at offset 0, on the plugin and on the engine.
+    let mut call = |events: Vec<Event>, points: Vec<(u32, f64)>, canonical: Vec<EventKind>| {
+        let input = BlockInput { events, points: points.into_iter().map(|(id, v)| (id, 0, v)).collect() };
+        let mut got = Stereo::silence(256);
+        assert_eq!(process_block(&p.processor, &input, &mut got.l, &mut got.r).0, kResultOk);
+        let events: Vec<(u32, EventKind)> = canonical.into_iter().map(|k| (0, k)).collect();
+        let (want, _, meter) = mirror_call(&mut mirror, &events, 256, false);
+        assert!(got.bit_equal(&want), "the plugin and the engine disagree: {:?}", got.difference(&want));
+        meter
+    };
+    // Two notes on one key, told apart by their IDs: each note-off ends its own note.
+    let m = call(
+        vec![note_on_event(0, 0, 60, 10, 1.0), note_on_event(0, 0, 60, 11, 0.5)],
+        vec![],
+        vec![native_on(0, 60, 10, 1.0), native_on(0, 60, 11, 0.5)],
+    );
+    assert_eq!(m.voices, 2);
+    call(vec![note_off_event(0, 0, 60, 11)], vec![], vec![native_off(0, 60, 11)]);
+    assert!(held(), "the note with the other ID is still held");
+    // An ID that names no note releases nothing; neither does the same key on another channel.
+    call(vec![note_off_event(0, 0, 60, 99), note_off_event(0, 1, 60, 10)], vec![], vec![native_off(0, 60, 99), native_off(1, 60, 10)]);
+    assert!(held());
+    call(vec![note_off_event(0, 0, 60, 10)], vec![], vec![native_off(0, 60, 10)]);
+    assert!(!held(), "both notes were released by their own IDs");
+    // The legacy form: no IDs at all (-1). Keys match by channel and key, oldest first.
+    call(
+        vec![note_on_event(0, 2, 64, -1, 1.0), note_on_event(0, 2, 64, -1, 1.0)],
+        vec![],
+        vec![native_on(2, 64, -1, 1.0), native_on(2, 64, -1, 1.0)],
+    );
+    call(vec![note_off_event(0, 2, 64, -1)], vec![], vec![native_off(2, 64, -1)]);
+    assert!(held(), "one key-up ends one of the two note-ons");
+    call(vec![note_off_event(0, 2, 64, -1)], vec![], vec![native_off(2, 64, -1)]);
+    assert!(!held());
+    // A host that numbers only one side: an ID-less key-up ends the note that has an ID, and a
+    // key-up with an ID ends the ID-less note of that key (never a note with another ID).
+    call(vec![note_on_event(0, 3, 67, 21, 1.0)], vec![], vec![native_on(3, 67, 21, 1.0)]);
+    call(vec![note_off_event(0, 3, 67, -1)], vec![], vec![native_off(3, 67, -1)]);
+    assert!(!held());
+    call(vec![note_on_event(0, 3, 67, -1, 1.0)], vec![], vec![native_on(3, 67, -1, 1.0)]);
+    call(vec![note_off_event(0, 3, 67, 33)], vec![], vec![native_off(3, 67, 33)]);
+    assert!(!held());
+    // IDs below -1 are "no ID" as well.
+    call(vec![note_on_event(0, 3, 70, -5, 1.0)], vec![], vec![native_on(3, 70, -1, 1.0)]);
+    call(vec![note_off_event(0, 3, 70, i32::MIN)], vec![], vec![native_off(3, 70, -1)]);
+    assert!(!held());
+
+    // The mapped controllers, as the host sends them after `IMidiMapping`: normalized points.
+    // Sustain: 0.5 and above is down (CC64 value 64 of 127 and above).
+    for value in 0..=127u8 {
+        let down = matches!(
+            morphogenesis_vst3::midi_event(5, MidiKind::Sustain, value as f64 / 127.0),
+            Some(EventKind::Sustain { channel: 5, down: true })
+        );
+        assert_eq!(Some(EventKind::Sustain { channel: 5, down }), mor_core::midi::decode_midi1([0xB5, 64, value]), "CC64 = {value}");
+    }
+    assert_eq!(
+        morphogenesis_vst3::midi_event(5, MidiKind::Sustain, 0.5),
+        Some(EventKind::Sustain { channel: 5, down: true }),
+        "0.5 is down"
+    );
+    assert_eq!(morphogenesis_vst3::midi_event(5, MidiKind::Sustain, f64::INFINITY), None);
+    let pedal = |ch: u8| midi_param_id(ch, MidiKind::Sustain);
+    call(
+        vec![note_on_event(0, 4, 72, 40, 1.0)],
+        vec![(pedal(4), 1.0)],
+        vec![EventKind::Sustain { channel: 4, down: true }, native_on(4, 72, 40, 1.0)],
+    );
+    call(vec![note_off_event(0, 4, 72, 40)], vec![], vec![native_off(4, 72, 40)]);
+    assert!(held(), "the pedal holds the released key");
+    call(vec![], vec![(pedal(5), 0.0)], vec![EventKind::Sustain { channel: 5, down: false }]);
+    assert!(held(), "another channel's pedal is another pedal");
+    call(vec![], vec![(pedal(4), 0.49)], vec![EventKind::Sustain { channel: 4, down: false }]);
+    assert!(!held());
+    // Pitch bend: normalized 0…1 is −1…+1 of ±2 semitones, 0.5 the centre. A 14-bit MIDI bend a
+    // host normalizes as raw / 16383 lands within one 14-bit step of the value the MIDI decoder
+    // gives the same message (the two scales differ by construction; that step is the tolerance).
+    assert_eq!(morphogenesis_vst3::midi_event(0, MidiKind::PitchBend, 0.5), Some(EventKind::PitchBend { channel: 0, value: 0.0 }));
+    assert_eq!(morphogenesis_vst3::midi_event(0, MidiKind::PitchBend, 0.0), Some(EventKind::PitchBend { channel: 0, value: -1.0 }));
+    assert_eq!(morphogenesis_vst3::midi_event(0, MidiKind::PitchBend, 1.0), Some(EventKind::PitchBend { channel: 0, value: 1.0 }));
+    assert_eq!(
+        morphogenesis_vst3::midi_event(0, MidiKind::PitchBend, 7.0),
+        Some(EventKind::PitchBend { channel: 0, value: 1.0 }),
+        "clamped"
+    );
+    assert_eq!(morphogenesis_vst3::midi_event(0, MidiKind::PitchBend, f64::NAN), None);
+    for raw in (0..16_384u32).step_by(7).chain([8_191, 8_192, 16_383]) {
+        let Some(EventKind::PitchBend { value: mapped, .. }) =
+            morphogenesis_vst3::midi_event(0, MidiKind::PitchBend, raw as f64 / 16_383.0)
+        else {
+            panic!("no bend for {raw}")
+        };
+        assert_eq!(mapped, (raw as f64 / 16_383.0 * 2.0 - 1.0) as f32);
+        let Some(EventKind::PitchBend { value: midi, .. }) = mor_core::midi::decode_midi1([0xE0, (raw & 0x7F) as u8, (raw >> 7) as u8])
+        else {
+            panic!("no MIDI bend for {raw}")
+        };
+        assert!((mapped - midi).abs() <= 1.0 / 8_191.0, "bend {raw}: {mapped} through the mapping, {midi} from MIDI");
+    }
+    let bend = |ch: u8| midi_param_id(ch, MidiKind::PitchBend);
+    call(
+        vec![note_on_event(0, 6, 57, 50, 1.0)],
+        vec![(bend(6), 1.0)],
+        vec![EventKind::PitchBend { channel: 6, value: 1.0 }, native_on(6, 57, 50, 1.0)],
+    );
+    for _ in 0..8 {
+        call(vec![], vec![], vec![]);
+    }
+    // CC121 centres the bend and lifts the pedal; CC123 releases the channel's notes; CC120 cuts them.
+    call(vec![], vec![(midi_param_id(6, MidiKind::ResetControllers), 1.0)], vec![EventKind::ResetControllers { channel: 6 }]);
+    assert!(held());
+    call(vec![], vec![(midi_param_id(7, MidiKind::AllNotesOff), 1.0)], vec![EventKind::AllNotesOff { channel: 7 }]);
+    assert!(held(), "CC123 on another channel");
+    call(vec![], vec![(midi_param_id(6, MidiKind::AllNotesOff), 0.0)], vec![EventKind::AllNotesOff { channel: 6 }]);
+    assert!(!held(), "CC123 released the note (any value of the controller is the message)");
+    let m = call(vec![], vec![], vec![]);
+    assert_eq!(m.voices, 1, "released, still sounding");
+    let m = call(vec![], vec![(midi_param_id(6, MidiKind::AllSoundOff), 1.0)], vec![EventKind::AllSoundOff { channel: 6 }]);
+    assert_eq!(m.voices, 0, "CC120 cut it");
+    drop(call);
+    let mut silent = Stereo::silence(256);
+    assert_eq!(process_block(&p.processor, &BlockInput::default(), &mut silent.l, &mut silent.r), (kResultOk, 0b11));
+    deactivate(&p);
+    // The bend is heard, and only on its own channel.
+    let bent_note = |bend: Option<u8>| {
+        let mut t = Timeline::new();
+        t.at(0, native_on(6, 57, 50, 1.0));
+        if let Some(channel) = bend {
+            t.at(0, EventKind::PitchBend { channel, value: 1.0 });
+        }
+        through_the_module(&module, &quick(), &mut canonical(&mut t), 4_096, &[256]).0
+    };
+    let (straight, bent, other_channel) = (bent_note(None), bent_note(Some(6)), bent_note(Some(7)));
+    assert!(straight.peak() > 0.0 && !bent.bit_equal(&straight), "a bend of the note's channel is heard");
+    assert!(other_channel.bit_equal(&straight), "a bend on another channel is not");
+}
+
+#[test]
 fn the_allocation_guard_observes_the_statically_linked_adapter() {
-    // Positive control: activation allocates (engine, tables) and the guard sees it.
+    // Positive control: activation allocates (the field, the plans, the tables) and the guard sees it.
     let module = static_module();
     let p = instantiate(&module);
     let (r, heap) = alloc_guard::guarded(|| activate(&p, FS, 256));
@@ -1790,26 +2712,141 @@ fn the_allocation_guard_observes_the_statically_linked_adapter() {
 }
 
 #[test]
-fn process_does_not_allocate_or_free_under_worst_case_load() {
-    // Eight Thomas voices in Orbit at the rate cap (the costliest admitted
-    // setting), the editor's telemetry on and never drained (so its rings
-    // fill and drop), dense notes (steals on almost every call), automation
-    // of every parameter, controller queues, flushes, rejected calls,
-    // restores, resets and panics.
+fn process_does_not_allocate_or_free_at_the_largest_field_tick() {
+    // The costliest field work the instrument admits: Evolution 480, so every
+    // 60 Hz tick runs the full 16 substeps over the 64×64 field and measures
+    // all three readouts; eight voices on each engine in turn; dense chemistry
+    // and geometry automation; the editor's telemetry on and read (so a whole
+    // picture of the field is written on every second tick); a state restore
+    // and a new seed (the field is written anew inside a call); Freeze.
     let Linked { plugin: p, port, .. } = linked();
     let worst = ParamValues::default()
-        .with(P::Model, 2.0)
-        .with(P::Mode, 0.0)
-        .with(P::Rate, 4.0)
+        .with(P::Evolution, 480.0)
         .with(P::Width, 1.0)
-        .with(P::Release, 50.0)
-        .with(P::Attack, 2.0);
+        .with(P::Anchor, 0.0)
+        .with(P::Attack, 2.0)
+        .with(P::Release, 50.0);
+    assert_eq!(set_component_state(&p, &worst), kResultOk);
+    assert_eq!(activate(&p, FS, 1024), kResultOk);
+    let telemetry = port.telemetry().unwrap();
+    telemetry.set_enabled(true);
+    let mut frame = FieldFrame::new();
+    let mut out = Stereo::silence(1024);
+    let swept = [
+        P::Feed,
+        P::Kill,
+        P::DiffusionU,
+        P::DiffusionRatio,
+        P::FieldBlend,
+        P::ScanX,
+        P::ScanY,
+        P::ScanRadius,
+        P::SpectralTilt,
+        P::ColonyDecay,
+        P::ColonyInharm,
+        P::ColonyExcite,
+    ];
+    let (mut ticks, mut full_ticks, mut pictures, mut reseeds) = (0u32, 0, 0, 0);
+    let mut by_engine = [0u32; 3];
+    for round in 0..120usize {
+        let mode = round / 40;
+        let step = round % 40;
+        // Host objects are built outside the guarded call.
+        let mut queues: Vec<ComPtr<IParamValueQueue>> = Vec::new();
+        let queue =
+            |id: u32, points: Vec<(i32, f64)>| ComWrapper::new(Queue { id, points, claim: 0 }).to_com_ptr::<IParamValueQueue>().unwrap();
+        let mut events = Vec::new();
+        if step == 0 {
+            // The engine's eight voices: the previous engine's are cut by CC120 (controllers come
+            // before notes at one offset), then eight keys go down.
+            queues.push(queue(P::Mode.id(), vec![(0, mode as f64 / 2.0)]));
+            queues.push(queue(midi_param_id(0, MidiKind::AllSoundOff), vec![(0, 1.0)]));
+            for k in 0..8 {
+                events.push(note_on_event(0, 0, 36 + 7 * k, (round * 10 + k as usize) as i32, 1.0));
+            }
+        }
+        for (i, id) in swept.iter().enumerate() {
+            let points =
+                (0..16).map(|k| (k * 64, 0.5 + 0.4 * (((round * 16 + k as usize) as f64) * (0.01 + i as f64 * 0.003)).sin())).collect();
+            queues.push(queue(id.id(), points));
+        }
+        match step {
+            10 => queues.push(queue(P::Seed.id(), vec![(100, (round as f64 + 1.0) / 500.0)])),
+            20 => queues.push(queue(P::Freeze.id(), vec![(0, 1.0)])),
+            22 => queues.push(queue(P::Freeze.id(), vec![(0, 0.0)])),
+            // The main thread loads a state between two calls (it may allocate; the call that takes it may not).
+            30 => assert_eq!(set_component_state(&p, &worst.with(P::Mode, mode as f64).with(P::Seed, 9_000.0 + round as f64)), kResultOk),
+            _ => {}
+        }
+        let changes = ComWrapper::new(Changes { queues }).to_com_ptr::<IParameterChanges>().unwrap();
+        let list = ComWrapper::new(Events { events }).to_com_ptr::<IEventList>().unwrap();
+        let mut out_ptrs = [out.l.as_mut_ptr(), out.r.as_mut_ptr()];
+        let mut output = AudioBusBuffers {
+            numChannels: 2,
+            silenceFlags: 0,
+            __field0: AudioBusBuffers__type0 { channelBuffers32: out_ptrs.as_mut_ptr() },
+        };
+        let mut data = bare(1024, changes.as_ptr(), list.as_ptr());
+        data.processMode = ProcessModes_::kRealtime as i32;
+        data.numOutputs = 1;
+        data.outputs = &mut output;
+        // SAFETY: every pointer in `data` refers to a live local for the duration of the call.
+        let (r, heap) = alloc_guard::guarded(|| unsafe { p.processor.process(&mut data) });
+        assert_eq!(r, kResultOk);
+        assert_eq!(heap, alloc_guard::HeapUse::NONE, "round {round}: heap activity inside IAudioProcessor::process");
+        assert!(out.l.iter().chain(out.r.iter()).all(|v| v.is_finite() && v.abs() <= 0.99));
+        // What the call did, read like the editor reads it (outside the guard).
+        let (meter, _) = port.meter().unwrap().expect("a complete reading");
+        assert!(meter.ticks > ticks, "round {round}: every 1024-frame call at 48 kHz holds at least one field tick");
+        let frozen = meter.field_flags & field_flags::FROZEN != 0;
+        assert_eq!(frozen, (20..22).contains(&step), "round {round}");
+        if !frozen {
+            assert_eq!(meter.steps_last_tick, 16, "round {round}: the tick ran the full 16 substeps");
+            full_ticks += meter.ticks - ticks;
+        }
+        ticks = meter.ticks;
+        assert_eq!(meter.voices, 8, "round {round}: eight voices");
+        assert_eq!([meter.scan_voices, meter.spectrum_voices, meter.colony_voices][mode], 8, "round {round}: all on engine {mode}");
+        by_engine[mode] += 1;
+        assert_eq!((meter.solver_faults, meter.readout_faults, meter.voice_faults, meter.output_faults), (0, 0, 0, 0), "round {round}");
+        assert_eq!((meter.rejected_calls, meter.malformed_events), (0, 0), "round {round}");
+        while telemetry.take_frame(&mut frame) {
+            pictures += 1;
+            assert_eq!(frame.flags() & field_flags::AFTER_GAP, 0);
+            reseeds += u32::from(frame.model_time() < 16.0 * 0.5 * 3.0 && frame.tick() > 4);
+        }
+        telemetry.drain_scope(|_, _| {});
+    }
+    assert_eq!(by_engine, [40, 40, 40]);
+    assert_eq!(ticks, 120 * 1024 * 60 / 48_000, "153 ticks in 122 880 frames");
+    assert!(full_ticks >= 140, "{full_ticks} of {ticks} ticks ran 16 substeps inside a guarded call");
+    assert!(pictures >= 70, "{pictures} pictures of the field were written inside guarded calls");
+    println!(
+        "MOR-10 VST3 largest tick: {ticks} ticks, {full_ticks} of 16 substeps, {pictures} pictures, {reseeds} of them just after a reseed"
+    );
+    assert_eq!(reseeds, 6, "a new seed and a state load per engine: the field was written anew inside guarded calls");
+    assert_eq!(telemetry.dropped().0, 0);
+    deactivate(&p);
+}
+
+#[test]
+fn process_does_not_allocate_or_free_under_a_storm_of_events() {
+    // Evolution at its maximum, the editor's telemetry on and never drained
+    // (so its rings fill and drop), dense notes (steals on almost every
+    // call), automation of every parameter (the engine, the seed and Freeze
+    // among them, so notes of all three engines sound and the field is
+    // reseeded and frozen at random), controller queues, flushes, rejected
+    // calls, restores, processing restarts and panics.
+    let Linked { plugin: p, port, .. } = linked();
+    let worst = ParamValues::default().with(P::Evolution, 480.0).with(P::Width, 1.0).with(P::Release, 50.0).with(P::Attack, 2.0);
     assert_eq!(set_component_state(&p, &worst), kResultOk);
     assert_eq!(activate(&p, FS, 1024), kResultOk);
     port.telemetry().unwrap().set_enabled(true);
     let mut rng = Rng(5);
     let mut out = Stereo::silence(4096);
     let (mut sounding, mut rejected_rounds, mut flushes) = (0, 0, 0);
+    let mut engines_heard = [false; 3];
+    let (mut frozen_rounds, mut last_ticks) = (0, 0u32);
     for round in 0..96 {
         // Oversized-but-valid buffers too: 4096 frames with a declared maximum of 1024.
         let frames = [1usize, 7, 64, 127, 256, 1024, 0, 4096][round % 8];
@@ -1856,7 +2893,10 @@ fn process_does_not_allocate_or_free_under_worst_case_load() {
         let list = ComWrapper::new(Events { events }).to_com_ptr::<IEventList>().unwrap();
         // Things the other threads do between calls (they may allocate; the call that answers them may not).
         if round % 16 == 3 {
-            assert_eq!(set_component_state(&p, &worst.with(P::Dynamics, rng.unit())), kResultOk);
+            assert_eq!(
+                set_component_state(&p, &worst.with(P::Feed, 0.01 + 0.07 * rng.unit()).with(P::Mode, (round / 16 % 3) as f64)),
+                kResultOk
+            );
         }
         if round % 16 == 9 {
             port.panic();
@@ -1875,13 +2915,14 @@ fn process_does_not_allocate_or_free_under_worst_case_load() {
         // SAFETY: every pointer in `data` refers to a live local for the duration of the call.
         let (r, heap) = alloc_guard::guarded(|| unsafe {
             if restart {
-                // The reset point, on the audio thread as some hosts call it.
+                // Processing restarts, on the audio thread as some hosts call it.
                 p.processor.setProcessing(1);
             }
             let r = p.processor.process(&mut data);
             (r, p.processor.getTailSamples(), p.processor.getLatencySamples())
         });
         assert_eq!(r.0, kResultOk);
+        assert_eq!(r.2, 0);
         assert_eq!(
             heap,
             alloc_guard::HeapUse::NONE,
@@ -1891,14 +2932,29 @@ fn process_does_not_allocate_or_free_under_worst_case_load() {
         sounding += usize::from(frames > 0 && output.silenceFlags == 0);
         rejected_rounds += usize::from(count > 4096);
         flushes += usize::from(frames == 0);
+        let (meter, _) = port.meter().unwrap().expect("a complete reading");
+        for (heard, voices) in engines_heard.iter_mut().zip([meter.scan_voices, meter.spectrum_voices, meter.colony_voices]) {
+            *heard |= voices > 0;
+        }
+        frozen_rounds += usize::from(meter.field_flags & field_flags::FROZEN != 0);
+        assert!(meter.ticks >= last_ticks);
+        last_ticks = meter.ticks;
     }
     assert!(sounding > 40 && rejected_rounds == 8 && flushes == 12, "{sounding} {rejected_rounds} {flushes}: the load was real");
+    assert!(engines_heard.iter().all(|h| *h), "voices of all three engines sounded: {engines_heard:?}");
+    assert!(frozen_rounds > 0 && frozen_rounds < 90, "the field was frozen in some calls and not in others: {frozen_rounds}");
+    // 66 900 frames were asked for, the rejected calls' among them: the field clock counted them all.
+    assert_eq!(last_ticks, 66_900 * 60 / 48_000, "the field ticked through every call, rejected ones included");
     let (meter, _) = port.meter().unwrap().expect("a complete reading");
     assert!(meter.steals > 100, "voices were stolen: {}", meter.steals);
     assert_eq!(meter.rejected_calls, 8, "the over-budget calls were rejected, and only those");
-    assert_eq!((meter.solver_faults, meter.output_faults, meter.ledger_overflows), (0, 0, 0));
-    let (lost_trajectory, lost_scope) = port.telemetry().unwrap().dropped();
-    assert!(lost_scope > 0, "the scope ring filled and dropped ({lost_trajectory}, {lost_scope}): telemetry pressure was real");
+    assert_eq!(
+        (meter.solver_faults, meter.readout_faults, meter.voice_faults, meter.output_faults, meter.ledger_overflows),
+        (0, 0, 0, 0, 0)
+    );
+    assert_eq!(meter.note_ends_dropped, 0, "VST3 has no note-end event: the adapter empties the engine's queue in every call");
+    let (lost_frames, lost_scope) = port.telemetry().unwrap().dropped();
+    assert!(lost_frames > 0 && lost_scope > 0, "the rings filled and dropped ({lost_frames}, {lost_scope}): telemetry pressure was real");
     deactivate(&p);
 }
 
@@ -1913,22 +2969,28 @@ fn instances_are_independent_and_release_cleanly() {
     t.at(0, native_on(0, 60, 1, 1.0));
     t.at(0, EventKind::Sustain { channel: 0, down: true });
     t.at(0, EventKind::PitchBend { channel: 0, value: 1.0 });
-    t.at(0, EventKind::Param { id: P::Rate, plain: 2.9 });
-    let (out_a, _) = run(&a.processor, &mut t, 2_048, &[256]);
+    t.at(0, EventKind::Param { id: P::Evolution, plain: 300.0 });
+    t.at(0, EventKind::Param { id: P::Seed, plain: 5.0 });
+    let (out_a, _) = run(&a.processor, &mut t, 24_000, &[256]);
     let mut none = Timeline::new();
-    let (out_b, flags) = run(&b.processor, &mut none, 2_048, &[256]);
+    let (out_b, flags) = run(&b.processor, &mut none, 24_000, &[256]);
     assert!(out_a.peak() > 0.01);
     assert_eq!(out_b.peak(), 0.0, "the second instance heard nothing of the first");
-    assert!(flags.iter().all(|f| *f == 0b11));
+    assert!(flags.iter().all(|f| *f == 0b11), "silent, and flagged so, while its field evolves");
     assert_eq!(component_state(&b), PluginState::default().to_bytes());
     assert_ne!(component_state(&a), PluginState::default().to_bytes());
-    // The same note in both now: `b` plays the default patch from its own start.
+    // The same note in both now: `b` plays the default patch on its own field, which has
+    // evolved for half a second of silence, untouched by `a`'s note, seed and rate.
     let mut note = Timeline::new();
     note.at(0, native_on(0, 64, 2, 1.0));
-    let (got, _) = run(&b.processor, &mut note, 1_024, &[256]);
+    let (got, _) = run(&b.processor, &mut note, 4_096, &[256]);
     let mut e = engine(FS, &ParamValues::default());
-    render_into(&mut e, &mut Timeline::new(), 2_048, &[256]);
-    assert!(got.bit_equal(&render_into(&mut e, &mut note, 1_024, &[256]).0));
+    render_into(&mut e, &mut Timeline::new(), 24_000, &[256]);
+    assert!(got.bit_equal(&render_into(&mut e, &mut note, 4_096, &[256]).0), "the second instance's field is its own");
+    assert!(
+        !got.bit_equal(&render(&ParamValues::default(), FS, &mut note, 4_096, &[256]).0),
+        "and it evolved while the instance was silent"
+    );
     deactivate(&a);
     deactivate(&b);
     // Many create/destroy cycles, connected and released in every order:
@@ -1971,6 +3033,187 @@ fn instances_are_independent_and_release_cleanly() {
             drop((pc, processor, component, cc, controller));
         }
     }
+}
+
+/// References held on a COM object right now: one is added and given back,
+/// and the release reports what is left.
+fn refs<I: Interface>(object: &ComPtr<I>) -> u32 {
+    let raw = object.as_ptr() as *mut FUnknown;
+    // SAFETY: every COM interface begins with `FUnknown`'s three methods; the object is alive (`object` holds a reference).
+    unsafe {
+        ((*(*raw).vtbl).addRef)(raw);
+        ((*(*raw).vtbl).release)(raw)
+    }
+}
+
+/// Gives up `object`'s reference and returns what the release reports is left.
+fn release<I: Interface>(object: ComPtr<I>) -> u32 {
+    let raw = object.into_raw() as *mut FUnknown;
+    // SAFETY: as in `refs`; the reference released here is the one `object` owned.
+    unsafe { ((*(*raw).vtbl).release)(raw) }
+}
+
+/// A host frame without a run loop.
+struct PlainFrame;
+
+impl Class for PlainFrame {
+    type Interfaces = (IPlugFrame,);
+}
+
+impl IPlugFrameTrait for PlainFrame {
+    unsafe fn resizeView(&self, _view: *mut IPlugView, _newSize: *mut ViewRect) -> tresult {
+        kResultOk
+    }
+}
+
+#[test]
+fn com_reference_counts_are_balanced_at_teardown() {
+    // Through the loaded module: every reference the plugin takes on a host
+    // object is given back, every reference the host holds on a plugin
+    // object is the only thing that keeps it alive, and the last release of
+    // each object reports zero.
+    let Module { factory, _lib: lib } = load_module();
+    assert_eq!(refs(&factory), 1);
+    let component = create::<IComponent>(&factory, &PROCESSOR_CID).expect("processor");
+    let controller = create::<IEditController>(&factory, &CONTROLLER_CID).expect("controller");
+    assert_eq!(
+        (refs(&component), refs(&controller), refs(&factory)),
+        (1, 1, 1),
+        "createInstance hands out one reference; instances do not hold the factory"
+    );
+    let processor = component.cast::<IAudioProcessor>().expect("IAudioProcessor");
+    let (pc, cc) = (component.cast::<IConnectionPoint>().unwrap(), controller.cast::<IConnectionPoint>().unwrap());
+    assert_eq!((refs(&component), refs(&controller)), (3, 2), "queryInterface adds one reference per interface handed out");
+    // A refused query adds none.
+    assert!(component.cast::<IEditController>().is_none() && controller.cast::<IAudioProcessor>().is_none());
+    assert_eq!((refs(&component), refs(&controller)), (3, 2));
+    let p = Plugin { component, processor, controller };
+    // SAFETY: the lifecycle a host runs, with valid objects throughout.
+    unsafe {
+        assert_eq!(p.component.initialize(std::ptr::null_mut()), kResultOk);
+        assert_eq!(p.controller.initialize(std::ptr::null_mut()), kResultOk);
+        assert_eq!(pc.connect(cc.as_ptr()), kResultOk);
+        assert_eq!(cc.connect(pc.as_ptr()), kResultOk);
+        assert_eq!(
+            (refs(&p.component), refs(&p.controller)),
+            (3, 2),
+            "connecting keeps no reference on the peer (and the link message was released)"
+        );
+
+        // The component handler: held while set, given back when replaced, cleared or at terminate.
+        let new_handler = || {
+            let object = ComWrapper::new(Handler { log: Arc::new(Mutex::new(Vec::new())), reenter: RefCell::new(None) });
+            object.to_com_ptr::<IComponentHandler>().unwrap()
+        };
+        let (handler, other) = (new_handler(), new_handler());
+        assert_eq!((refs(&handler), refs(&other)), (1, 1));
+        assert_eq!(p.controller.setComponentHandler(handler.as_ptr()), kResultOk);
+        assert_eq!(refs(&handler), 2);
+        assert_eq!(p.controller.setComponentHandler(handler.as_ptr()), kResultOk);
+        assert_eq!(refs(&handler), 2, "setting the same handler again does not leak a reference");
+        assert_eq!(p.controller.setComponentHandler(other.as_ptr()), kResultOk);
+        assert_eq!((refs(&handler), refs(&other)), (1, 2));
+        assert_eq!(p.controller.setComponentHandler(std::ptr::null_mut()), kResultOk);
+        assert_eq!((refs(&handler), refs(&other)), (1, 1));
+        assert_eq!(p.controller.setComponentHandler(handler.as_ptr()), kResultOk);
+
+        // Streams are used during the call and not kept.
+        let (_keep, bytes) = stream(&PluginState::new(other_patch()).to_bytes());
+        let before = refs(&bytes);
+        assert_eq!(p.component.setState(bytes.as_ptr()), kResultOk);
+        let (_keep2, again) = stream(&PluginState::new(other_patch()).to_bytes());
+        assert_eq!(p.controller.setComponentState(again.as_ptr()), kResultOk);
+        let (_keep3, sink) = stream(&[]);
+        assert_eq!(p.component.getState(sink.as_ptr()), kResultOk);
+        assert_eq!(p.controller.getState(sink.as_ptr()), kResultOk);
+        assert_eq!((refs(&bytes), refs(&again), refs(&sink)), (before, before, before));
+
+        // The objects of a processing call are used during the call and not kept.
+        assert_eq!(activate(&p, FS, 256), kResultOk);
+        let queue = ComWrapper::new(Queue { id: P::Width.id(), points: vec![(0, 0.9), (100, 0.1)], claim: 0 })
+            .to_com_ptr::<IParamValueQueue>()
+            .unwrap();
+        let changes = ComWrapper::new(Changes { queues: vec![queue.clone()] }).to_com_ptr::<IParameterChanges>().unwrap();
+        let events = ComWrapper::new(Events { events: vec![note_on_event(0, 0, 60, 1, 1.0)] }).to_com_ptr::<IEventList>().unwrap();
+        let counts = (refs(&queue), refs(&changes), refs(&events));
+        assert_eq!(counts, (2, 1, 1));
+        let (mut l, mut r) = ([0.0f32; 256], [0.0f32; 256]);
+        for frames in [256, 0, 256] {
+            let mut ptrs = [l.as_mut_ptr(), r.as_mut_ptr()];
+            let mut bus = AudioBusBuffers {
+                numChannels: 2,
+                silenceFlags: 0,
+                __field0: AudioBusBuffers__type0 { channelBuffers32: ptrs.as_mut_ptr() },
+            };
+            let mut data = bare(frames, changes.as_ptr(), events.as_ptr());
+            data.numOutputs = 1;
+            data.outputs = &mut bus;
+            assert_eq!(p.processor.process(&mut data), kResultOk);
+            assert_eq!((refs(&queue), refs(&changes), refs(&events)), counts, "a {frames}-frame call kept a host object");
+        }
+        assert!(l.iter().any(|v| *v != 0.0));
+
+        // A view: one reference out of `createView`; the frame is held while set and given back.
+        let view = ComPtr::from_raw(p.controller.createView(c"editor".as_ptr())).expect("the editor view");
+        assert_eq!((refs(&view), refs(&p.controller)), (1, 2), "the view is its own object and holds no COM reference on the controller");
+        let scale = view.cast::<IPlugViewContentScaleSupport>().expect("IPlugViewContentScaleSupport");
+        assert_eq!(refs(&view), 2);
+        assert_eq!(scale.setContentScaleFactor(1.5), kResultOk);
+        assert_ne!(scale.setContentScaleFactor(f32::NAN), kResultOk);
+        assert_ne!(scale.setContentScaleFactor(0.0), kResultOk);
+        let mut rect = ViewRect { left: 0, top: 0, right: 0, bottom: 0 };
+        assert_eq!(view.getSize(&mut rect), kResultOk);
+        assert_eq!(
+            (rect.right, rect.bottom),
+            ((mor_editor::INITIAL_SIZE.0 as f64 * 1.5) as i32, (mor_editor::INITIAL_SIZE.1 as f64 * 1.5) as i32)
+        );
+        drop(scale);
+        let frame = ComWrapper::new(PlainFrame).to_com_ptr::<IPlugFrame>().unwrap();
+        assert_eq!(refs(&frame), 1);
+        assert_eq!(view.setFrame(frame.as_ptr()), kResultOk);
+        assert_eq!(refs(&frame), 2);
+        assert_eq!(view.setFrame(frame.as_ptr()), kResultOk);
+        assert_eq!(refs(&frame), 2);
+        assert_eq!(view.setFrame(std::ptr::null_mut()), kResultOk);
+        assert_eq!(refs(&frame), 1);
+        assert_eq!(view.setFrame(frame.as_ptr()), kResultOk);
+        assert_eq!(view.removed(), kResultOk, "removing a view that was never attached is harmless");
+        assert_eq!(release(view), 0, "the view is gone with its last reference");
+        assert_eq!(refs(&frame), 1, "and it gave the frame back");
+        assert!(p.controller.createView(c"something else".as_ptr()).is_null());
+
+        // Teardown, in the order a host uses.
+        deactivate(&p);
+        assert_eq!(pc.disconnect(cc.as_ptr()), kResultOk);
+        assert_eq!(cc.disconnect(pc.as_ptr()), kResultOk);
+        assert_eq!(p.controller.terminate(), kResultOk);
+        assert_eq!(p.component.terminate(), kResultOk);
+        assert_eq!((refs(&handler), refs(&other)), (1, 1), "terminate gave the handler back");
+        assert_eq!((refs(&p.component), refs(&p.controller)), (3, 2), "nothing inside the plugin holds its own objects");
+    }
+    let Plugin { component, processor, controller } = p;
+    assert_eq!(release(pc), 2);
+    assert_eq!(release(processor), 1);
+    assert_eq!(release(component), 0, "the processor is destroyed by its last release");
+    assert_eq!(release(cc), 1);
+    assert_eq!(release(controller), 0, "the controller is destroyed by its last release");
+    // A second factory object is a second object; each is destroyed by its own last release.
+    // SAFETY: the module's documented entry point, called with its documented signature.
+    let second = unsafe {
+        let get: libloading::Symbol<unsafe extern "system" fn() -> *mut IPluginFactory> =
+            lib.as_ref().expect("a loaded library").get(b"GetPluginFactory\0").unwrap();
+        ComPtr::from_raw(get()).expect("factory")
+    };
+    assert_eq!((refs(&second), refs(&factory)), (1, 1));
+    assert_eq!(release(second), 0);
+    assert_eq!(release(factory), 0);
+    let exit_name: &[u8] = if cfg!(windows) { b"ExitDll\0" } else { b"ModuleExit\0" };
+    // SAFETY: the module's documented exit point; no object of the module is alive.
+    unsafe {
+        let exit: libloading::Symbol<unsafe extern "system" fn() -> bool> = lib.as_ref().unwrap().get(exit_name).unwrap();
+        assert!(exit());
+    }
+    drop(lib);
 }
 
 // ---- The controller's editor path, in process -----------------------------
@@ -2032,23 +3275,40 @@ fn editor_edits_reach_the_host_as_gestures_and_a_restore_supersedes_queued_ones(
     let take = || std::mem::take(&mut *log.lock().unwrap());
 
     // A gesture: nothing reaches the host from inside begin/set/end, everything at frame_done, each exactly once.
-    assert!(port.begin(P::Rate));
-    port.set(P::Rate, 2.5);
-    port.end(P::Rate);
+    assert!(port.begin(P::Evolution));
+    port.set(P::Evolution, 300.0);
+    port.end(P::Evolution);
     assert!(take().is_empty(), "the port only queues: the host is never called while the editor is mid-frame");
-    assert_eq!(port.param(P::Rate), 2.5, "the editor sees its own value at once");
+    assert_eq!(port.param(P::Evolution), 300.0, "the editor sees its own value at once");
     port.frame_done();
-    let n = P::Rate.desc().to_normalized(2.5);
-    assert_eq!(take(), vec!["begin 103".to_owned(), format!("perform 103 {n:.6}"), "end 103".to_owned()]);
+    let n = P::Evolution.desc().to_normalized(300.0);
+    assert_eq!(n, 0.625);
+    assert_eq!(take(), vec!["begin 105".to_owned(), format!("perform 105 {n:.6}"), "end 105".to_owned()]);
     port.frame_done();
     assert!(take().is_empty(), "delivered once");
     // A discrete parameter travels as the normalized value of its whole number.
-    assert!(port.begin(P::Model));
-    port.set(P::Model, 1.7);
-    port.end(P::Model);
+    assert!(port.begin(P::Mode));
+    port.set(P::Mode, 1.7);
+    port.end(P::Mode);
     port.frame_done();
     assert_eq!(take(), vec!["begin 100".to_owned(), "perform 100 1.000000".to_owned(), "end 100".to_owned()]);
-    assert_eq!(port.param(P::Model), 2.0);
+    assert_eq!(port.param(P::Mode), 2.0);
+    // The editor's Reseed button: the seed plus one, as an ordinary gesture of the Seed parameter.
+    let seed = port.param(P::Seed);
+    assert!(port.begin(P::Seed));
+    port.set(P::Seed, seed + 1.0);
+    port.end(P::Seed);
+    port.frame_done();
+    let n = P::Seed.desc().to_normalized(2_027.0);
+    assert_eq!(take(), vec!["begin 107".to_owned(), format!("perform 107 {n:.6}"), "end 107".to_owned()]);
+    assert_eq!(P::Seed.desc().sanitize_normalized(n), Some(2_027.0), "and the host's normalized value is that seed again");
+    // A non-finite value from the editor is not an edit.
+    assert!(port.begin(P::Width));
+    port.set(P::Width, f64::NAN);
+    port.end(P::Width);
+    port.frame_done();
+    assert_eq!(take(), vec!["begin 115".to_owned(), "end 115".to_owned()]);
+    assert_eq!(port.param(P::Width), 0.3);
 
     // An edit queued before a component state arrives must not override it.
     assert!(port.begin(P::Width));
@@ -2059,25 +3319,25 @@ fn editor_edits_reach_the_host_as_gestures_and_a_restore_supersedes_queued_ones(
     assert_eq!(port.restore_generation(), 1);
     port.end(P::Width);
     port.frame_done();
-    assert_eq!(take(), vec!["begin 106".to_owned(), "end 106".to_owned()], "the stale value is dropped, the gesture still closes");
+    assert_eq!(take(), vec!["begin 115".to_owned(), "end 115".to_owned()], "the stale value is dropped, the gesture still closes");
     assert_eq!(port.param(P::Width), 0.1, "the restored value stands");
     // SAFETY: plain query.
     assert!((unsafe { controller.getParamNormalized(P::Width.id()) } - P::Width.desc().to_normalized(0.1)).abs() < 1e-12);
 
     // Host automation (setParamNormalized) is shown by the editor and never echoed.
     // SAFETY: plain call.
-    assert_eq!(unsafe { controller.setParamNormalized(P::Projection.id(), 1.0) }, kResultOk);
-    assert_eq!(port.param(P::Projection), 1.0);
+    assert_eq!(unsafe { controller.setParamNormalized(P::ScanX.id(), 1.0) }, kResultOk);
+    assert_eq!(port.param(P::ScanX), 1.0);
     port.frame_done();
     assert!(take().is_empty());
 
     // A flood with no delivery: bounded, counted, gestures whole.
     let mut accepted = 0;
     for i in 0..20_000 {
-        if port.begin(P::Dynamics) {
+        if port.begin(P::Feed) {
             accepted += 1;
-            port.set(P::Dynamics, (i % 50) as f64 / 50.0);
-            port.end(P::Dynamics);
+            port.set(P::Feed, 0.01 + 0.07 * (i % 50) as f64 / 50.0);
+            port.end(P::Feed);
         }
     }
     assert!(accepted > 500 && accepted < 20_000 && port.rejected_edits() > 0);

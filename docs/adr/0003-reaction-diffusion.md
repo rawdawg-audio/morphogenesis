@@ -129,6 +129,11 @@ excess dropped, never queued. Reseed, load and reset zero the credit; Freeze kee
    the pending transfer is applied and this tick's substeps run with the chemistry as smoothed at this sample.
 3. The readouts are measured (ADR 0004).
 
+A solver fault on a tick that also had an injection pending: the transfer of step 2 is applied first and is itself
+valid (it only moves reactant to product), so it is part of the committed field the refused substep leaves behind.
+Nothing remains pending afterwards. Faults do not occur with admitted settings; the order is stated so that it is
+not left to interpretation.
+
 Consequences, each tested in `mor02`: Seed then note injects into the new field; note then Seed loses the injection;
 several Seed changes leave the last seed; setting the seed it already has is not a reseed; a state load reseeds even
 with the same seed; turning Freeze on forgets what was pending, and nothing is caught up when it is released; Rate 0

@@ -5,10 +5,6 @@
 #![allow(dead_code)]
 #![allow(clippy::unnecessary_mut_passed)] // host extension wrappers differ in which calls take `&mut`
 
-use mor_core::analysis::{render, Stereo, Timeline};
-use mor_core::midi::{EventKind, Origin};
-use mor_core::params::{ParamId as P, ParamValues, DESCRIPTORS};
-use mor_core::state::PluginState as AtState;
 use clack_extensions::params::{
     HostParams, HostParamsImplMainThread, HostParamsImplShared, ParamClearFlags, ParamRescanFlags, PluginParams,
 };
@@ -20,6 +16,10 @@ use clack_host::events::spaces::CoreEventSpace;
 use clack_host::events::Pckn;
 use clack_host::prelude::*;
 use clack_host::utils::ClapId;
+use mor_core::analysis::{render, Stereo, Timeline};
+use mor_core::midi::{EventKind, Origin};
+use mor_core::params::{ParamId as P, ParamValues, DESCRIPTORS};
+use mor_core::state::PluginState as MorState;
 use std::ffi::CString;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -123,7 +123,8 @@ pub fn load_entry() -> PluginEntry {
 /// descriptor and C function table.
 pub fn static_entry() -> PluginEntry {
     // SAFETY: the descriptor is this crate's own exported entry, compiled into this executable.
-    unsafe { PluginEntry::load_from_raw(&morphogenesis_clap::clap_entry, c"/in-process/Morphogenesis.clap") }.expect("in-process clap_entry")
+    unsafe { PluginEntry::load_from_raw(&morphogenesis_clap::clap_entry, c"/in-process/Morphogenesis.clap") }
+        .expect("in-process clap_entry")
 }
 
 pub struct Instance {
@@ -133,7 +134,7 @@ pub struct Instance {
 
 pub fn instantiate(entry: &PluginEntry) -> Instance {
     let counters = Arc::new(Counters::default());
-    let info = HostInfo::new("at-test-host", "morphogenesis", "https://example.invalid", "0.0.0").unwrap();
+    let info = HostInfo::new("mor-test-host", "morphogenesis", "https://example.invalid", "0.0.0").unwrap();
     let id = CString::new(mor_core::CLAP_ID).unwrap();
     let (c1, c2) = (counters.clone(), counters.clone());
     let plugin = PluginInstance::<TestHost>::new(move |_| HostShared(c1), move |_| HostMain(c2), entry, &id, &info).expect("create plugin");
@@ -162,9 +163,16 @@ pub fn config(rate: f64, max: u32) -> PluginAudioConfiguration {
 }
 
 /// The patch the render tests use: the default with a short release, so
-/// notes end (and are reported) inside the rendered stretch.
+/// notes end (and are reported) inside the rendered stretch. Its field
+/// evolves (Evolution Rate 180), so the instrument never rests.
 pub fn quick() -> ParamValues {
     ParamValues::default().with(P::Release, 20.0)
+}
+
+/// [`quick`] with Freeze Field on: the field is at rest, so the instrument
+/// is idle whenever nothing sounds and no control glides.
+pub fn still() -> ParamValues {
+    quick().with(P::Freeze, 1.0)
 }
 
 pub fn save_state(inst: &mut Instance) -> Vec<u8> {
@@ -190,7 +198,7 @@ pub fn values_of(inst: &mut Instance) -> ParamValues {
 
 /// Loads `values` through the state extension.
 pub fn set_patch(inst: &mut Instance, values: &ParamValues) {
-    assert!(load_state(inst, &AtState::new(*values).to_bytes()), "state.load");
+    assert!(load_state(inst, &MorState::new(*values).to_bytes()), "state.load");
 }
 
 pub fn start_at(inst: &mut Instance, rate: f64, max: u32) -> StartedPluginAudioProcessor<TestHost> {
@@ -267,10 +275,29 @@ pub struct Returned {
     pub gestures: Vec<(bool, P)>,
     /// The status of every call and the frame it started at.
     pub statuses: Vec<(usize, ProcessStatus)>,
+    /// Calls whose output port came back flagged constant on both channels.
+    pub constant_calls: usize,
+}
+
+/// The output port's constant mask after a call, checked against the samples
+/// of that call: both channels are flagged constant exactly when every sample
+/// is exactly zero, and no other bit is ever set. Returns whether they were.
+pub fn check_constant_mask(mask: u64, left: &[f32], right: &[f32], pos: usize) -> bool {
+    let zero = left.iter().chain(right.iter()).all(|v| v.to_bits() == 0);
+    assert_eq!(
+        mask,
+        if zero { 0b11 } else { 0 },
+        "the call at frame {pos} ({} frames, all samples exactly zero: {zero}) came back with constant mask {mask:#b}",
+        left.len()
+    );
+    zero
 }
 
 /// Sorts what one call returned into `back`; `pos` is the call's first frame.
 pub fn collect(out_buf: &EventBuffer, pos: usize, back: &mut Returned) {
+    // `clap/events.h`: "The plugin must insert events in sample sorted order when inserting events".
+    let times: Vec<u32> = out_buf.iter().map(|e| e.header().time()).collect();
+    assert!(times.windows(2).all(|w| w[0] <= w[1]), "the plugin's output events are not in sample order: {times:?}");
     for e in out_buf.iter() {
         let at = pos as u64 + e.header().time() as u64;
         match e.as_core_event() {
@@ -291,12 +318,12 @@ pub fn collect(out_buf: &EventBuffer, pos: usize, back: &mut Returned) {
 pub fn call(proc_: &mut StartedPluginAudioProcessor<TestHost>, ev: &EventBuffer, out: &mut Stereo, pos: usize, back: &mut Returned) {
     let mut ports = AudioPorts::with_capacity(2, 1);
     let mut out_buf = EventBuffer::new();
-    let status = {
+    let (status, mask) = {
         let mut audio = ports.with_output_buffers([AudioPortBuffer {
             latency: 0,
             channels: AudioPortBufferType::f32_output_only([&mut out.l[..], &mut out.r[..]]),
         }]);
-        proc_
+        let status = proc_
             .process(
                 &InputAudioBuffers::empty(),
                 &mut audio,
@@ -305,9 +332,11 @@ pub fn call(proc_: &mut StartedPluginAudioProcessor<TestHost>, ev: &EventBuffer,
                 None,
                 None,
             )
-            .expect("process must succeed")
+            .expect("process must succeed");
+        (status, audio.port_info(0).expect("the output port").constant_mask().to_bits())
     };
     back.statuses.push((pos, status));
+    back.constant_calls += check_constant_mask(mask, &out.l, &out.r, pos) as usize;
     collect(&out_buf, pos, back);
 }
 
@@ -334,12 +363,12 @@ pub fn run(
             next += 1;
         }
         let mut out_buf = EventBuffer::new();
-        let status = {
+        let (status, mask) = {
             let mut out_audio = out_ports.with_output_buffers([AudioPortBuffer {
                 latency: 0,
                 channels: AudioPortBufferType::f32_output_only([&mut out.l[pos..pos + len], &mut out.r[pos..pos + len]]),
             }]);
-            proc_
+            let status = proc_
                 .process(
                     &InputAudioBuffers::empty(),
                     &mut out_audio,
@@ -348,9 +377,11 @@ pub fn run(
                     None,
                     None,
                 )
-                .expect("process must succeed")
+                .expect("process must succeed");
+            (status, out_audio.port_info(0).expect("the output port").constant_mask().to_bits())
         };
         back.statuses.push((pos, status));
+        back.constant_calls += check_constant_mask(mask, &out.l[pos..pos + len], &out.r[pos..pos + len], pos) as usize;
         collect(&out_buf, pos, &mut back);
         pos += len;
     }

@@ -12,10 +12,10 @@
 //! host's message pump; on X11 `baseview` services the child window's own
 //! connection.
 
+pub mod field_view;
 pub mod library;
 pub mod port;
 pub mod theme;
-pub mod trajectory;
 pub mod ui;
 pub mod views;
 pub mod window;
@@ -24,12 +24,12 @@ pub use port::{HostPort, LoopbackPort, PortEvent};
 pub use ui::EditorUi;
 pub use window::{EditorWindow, HostHooks, ParentWindow};
 
-/// Initial logical size of the editor (TDD §8).
-pub const INITIAL_SIZE: (u32, u32) = (1040, 660);
+/// Initial logical size of the editor (TDD §10).
+pub const INITIAL_SIZE: (u32, u32) = (1100, 700);
 /// Smallest logical size the layout is designed for.
-pub const MIN_SIZE: (u32, u32) = (760, 500);
+pub const MIN_SIZE: (u32, u32) = (780, 520);
 /// Largest logical size offered to hosts.
-pub const MAX_SIZE: (u32, u32) = (2080, 1320);
+pub const MAX_SIZE: (u32, u32) = (2200, 1400);
 
 /// Clamps a requested logical size to the supported range.
 pub fn clamp_size(width: u32, height: u32) -> (u32, u32) {

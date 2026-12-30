@@ -136,7 +136,7 @@ mod tests {
     use mor_core::state::PluginState;
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("mb-library-{tag}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("mor-library-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         d
     }
@@ -165,11 +165,15 @@ mod tests {
         let dir = temp_dir("overwrite");
         let mut p = preset("Same");
         save(&dir, &p, false).unwrap();
-        p.params.set(ParamId::Rate, 2.5);
+        p.params.set(ParamId::Evolution, 240.0);
         assert!(matches!(save(&dir, &p, false), Err(LibraryError::Exists(_))));
-        assert_eq!(load(&dir.join("Same.morphogenesispreset")).unwrap().params.get(ParamId::Rate), 1.0, "the existing file is untouched");
+        assert_eq!(
+            load(&dir.join("Same.morphogenesispreset")).unwrap().params.get(ParamId::Evolution),
+            180.0,
+            "the existing file is untouched"
+        );
         save(&dir, &p, true).unwrap();
-        assert_eq!(load(&dir.join("Same.morphogenesispreset")).unwrap().params.get(ParamId::Rate), 2.5);
+        assert_eq!(load(&dir.join("Same.morphogenesispreset")).unwrap().params.get(ParamId::Evolution), 240.0);
         fs::remove_dir_all(&dir).unwrap();
     }
 

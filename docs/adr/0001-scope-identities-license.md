@@ -57,7 +57,9 @@ Attractor's own ADR 0001 records what it had adapted from Mandelbrot, and Mandel
 Horizon; that provenance carries over. **Fixes made in Attractor after that commit** are ported, not inherited as
 bugs: `9a332ca` (a factory preset is recognised after the VST3 round trip), `eba8936` (a pending Overwrite question
 is withdrawn when the sound is replaced), `0d52b8d` (a failed forced install keeps the installed plugins), `c320d8b`
-(release-action pin), and the preset-arrow and button-press fixes of its unmerged `fix/preset-arrows` work.
+(release-action pin), and `e3cc681` (preset arrows always step to the neighbour; buttons act on press and release),
+which the owner committed on `fix/preset-arrows` while this work was in progress. The core acceptance suites
+`mor05`…`mor07` and `mor12` are adapted from Attractor's `at04`…`at07` and `at12` as they stood at `e3cc681`.
 
 The field, its solver, seed, injection and clock, the three readouts, the table oscillator, the trig kernel, the
 parameter schema, the presets and every acceptance test are new.

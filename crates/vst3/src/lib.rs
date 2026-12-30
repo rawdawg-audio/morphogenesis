@@ -11,26 +11,47 @@
 //!   controller parameters that the host learns from `IMidiMapping`;
 //! * the component state and the controller state are the same canonical
 //!   document (`mor_core::state`); the processor is authoritative;
-//! * real telemetry (meter, trajectory, scope) and the editor's panic
-//!   request travel over a link the two halves set up through
+//! * real telemetry (meter, pictures of the field, scope) and the editor's
+//!   panic request travel over a link the two halves set up through
 //!   `IConnectionPoint`. If the host does not connect them, the editor says
 //!   the meters are unavailable; it never shows invented data.
 //!
 //! Like the CLAP adapter this is glue: every event is translated into
 //! `mor_core::midi::EventKind` and whole calls go to `Engine::process`.
+//! The structure, the COM ownership rules and the editor view are adapted
+//! from Attractor's VST3 adapter (same owner, same licence; ADR 0001 records
+//! the commit).
 //!
-//! **Order of one call's input** (TDD §6.2, ADR 0005). VST3 delivers one
-//! queue per parameter and a separate event list, with no order between
-//! them. They are merged by sample offset; at one offset the order is patch
-//! parameters in ascending parameter ID (the points of one queue in queue
-//! order), then controller points in ascending controller-parameter ID,
-//! then note events in list order.
+//! **Order of one call's input** (TDD §8). VST3 delivers one queue per
+//! parameter (`IParameterChanges` / `IParamValueQueue`, each point with its
+//! own sample offset) and a separate event list (`IEventList`), with no
+//! order between them. They are merged by sample offset; at one offset the
+//! order is patch parameters in ascending parameter ID (the points of one
+//! queue in queue order), then controller points in ascending
+//! controller-parameter ID, then note events in list order.
 //!
 //! **Admission.** At most 4096 points and events are examined per call and
 //! at most one queue per known parameter; a call with more, or with a point
 //! or event outside the block, is rejected by the engine as a whole: none
 //! of it is applied, every note is dropped, the output is silence, and the
-//! values the host reads back do not change.
+//! values the host reads back do not change. The rejected call still goes
+//! through `Engine::process`, so the field's clock advances by the call's
+//! frames and the committed field keeps its place on the timeline.
+//!
+//! **The field and the host's clock** (TDD §3.4). The chemical field
+//! advances only on samples the host asks for, sounding or silent. A VST3
+//! host may stop calling `process` (a stopped transport, a suspended track,
+//! silence flags it acts on): the field then stops where it is and goes on
+//! from there when processing resumes. Nothing here runs a clock of its own
+//! and nothing catches up afterwards. Deactivating drops the engine;
+//! activating prepares a new one, with the field written anew from the
+//! patch's seed.
+//!
+//! **Latency and tail.** No latency. The tail is infinite while a key or a
+//! pedal holds a note, otherwise the longest release plus a residual fade
+//! (`mor_core::engine::release_tail_frames`). Silence flags are set only
+//! for a call whose samples are all exactly zero; the field's activity is
+//! not a tail and is never reported as one.
 
 #![allow(non_snake_case)]
 // The generated VST3 bindings use different integer types for the same
@@ -42,7 +63,7 @@ mod util;
 
 use mor_core::engine::{release_tail_frames, Engine, Meter, PrepareSpec, Tail};
 use mor_core::midi::{EventBuffer, EventKind, CHANNELS, MAX_EVENTS, RANK_NOTE};
-use mor_core::params::{ParamId, ParamValues, DESCRIPTORS, PARAM_COUNT};
+use mor_core::params::{ParamDesc, ParamId, ParamValues, Unit, DESCRIPTORS, PARAM_COUNT};
 use mor_core::rt::{
     edit_epoch, settle_untaken_restore, EditBacklog, EditEvent, EditKind, Pushed, RestoreMailbox, SharedMeter, SharedParams, Telemetry,
 };
@@ -58,18 +79,18 @@ use vst3::Steinberg::Vst::*;
 use vst3::Steinberg::*;
 use vst3::{uid, Class, ComPtr, ComRef, ComWrapper};
 
-/// Processor class ID, canonical form `1CD9111E93BB470FB82722B8B3ABC044`
-/// (ADR 0001). Never change, never reuse.
-pub const PROCESSOR_CID: TUID = uid(0x1CD9111E, 0x93BB470F, 0xB82722B8, 0xB3ABC044);
-/// Controller class ID, canonical form `2697D44AE54047DB9B1E3E6BE6DAB6FA`.
+/// Processor class ID, canonical form `29DADC96D6A74DADAFBB299077E6F839`
+/// (ADR 0001). Generated once for this product. Never change, never reuse.
+pub const PROCESSOR_CID: TUID = uid(0x29DADC96, 0xD6A74DAD, 0xAFBB2990, 0x77E6F839);
+/// Controller class ID, canonical form `9A3AD32F71CC4D95A2309DB152DEE1E7`.
 /// Same rules as [`PROCESSOR_CID`].
-pub const CONTROLLER_CID: TUID = uid(0x2697D44A, 0xE54047DB, 0x9B1E3E6B, 0xE6DAB6FA);
+pub const CONTROLLER_CID: TUID = uid(0x9A3AD32F, 0x71CC4D95, 0xA2309DB1, 0x52DEE1E7);
 
 /// Sub-categories shown to hosts.
 pub const SUBCATEGORIES: &str = "Instrument|Synth";
 /// Period of the UI-thread service timer on Linux, in milliseconds.
 const TIMER_MS: u64 = 30;
-/// Capacity of the controller's backlog of editor edits (ADR 0002).
+/// Capacity of the controller's backlog of editor edits (bounded and counted, TDD §8).
 const BACKLOG_CAPACITY: usize = 4096;
 const LINK_MESSAGE: &str = "Morphogenesis.Link";
 /// Queues examined per call: one per patch parameter and one per hidden
@@ -173,6 +194,12 @@ fn param_from_vst(id: ParamID) -> Option<ParamId> {
     ParamId::from_id(id)
 }
 
+/// `true` for a stepped parameter whose values are names (Engine, Scan
+/// Path): hosts show those as a list.
+pub fn is_named_list(d: &ParamDesc) -> bool {
+    d.is_stepped() && matches!(d.unit, Unit::ModeName | Unit::PathName)
+}
+
 // ---------------------------------------------------------------------------
 // Processor <-> controller telemetry link
 // ---------------------------------------------------------------------------
@@ -181,7 +208,7 @@ fn param_from_vst(id: ParamID) -> Option<ParamId> {
 #[derive(Default)]
 pub struct ProcLink {
     pub meter: SharedMeter,
-    /// The traced voice's trajectory and the output scope, for the editor.
+    /// Pictures of the field and the output scope, for the editor.
     pub telemetry: Telemetry,
     /// The editor's panic button was pressed; the audio thread answers at
     /// the start of its next call.
@@ -293,6 +320,11 @@ struct Audio {
 struct Setup {
     sample_rate: f64,
     max_block: usize,
+    /// The host's last `setupProcessing` was refused (a sample rate the
+    /// field clock cannot count against, 64-bit samples, no block size).
+    /// Activation then fails too, instead of preparing an engine for an
+    /// older setup the host no longer means.
+    refused: bool,
 }
 
 /// The audio component.
@@ -327,7 +359,7 @@ impl Processor {
             mailbox: RestoreMailbox::default(),
             restores: AtomicU32::new(0),
             audio: TryCell::new(Audio { engine: None, events: EventBuffer::new(), restore_seen: 0 }),
-            setup: Mutex::new(Setup { sample_rate: 48_000.0, max_block: 1024 }),
+            setup: Mutex::new(Setup { sample_rate: 48_000.0, max_block: 1024, refused: false }),
             link,
             token,
             held: AtomicBool::new(false),
@@ -435,9 +467,19 @@ impl IComponentTrait for Processor {
         self.held.store(false, Ordering::Release);
         self.link.panic.store(false, Ordering::Release);
         if state != 0 {
+            if setup.refused {
+                // The host activates after a setup it was told is not
+                // supported: nothing is prepared, `process` renders silence.
+                audio.engine = None;
+                return kResultFalse;
+            }
             let spec = PrepareSpec { sample_rate: setup.sample_rate, max_block: setup.max_block };
-            // Everything is allocated here, off the audio thread (the
-            // engine, its warm-state tables, the decimator).
+            // Everything is allocated here, off the audio thread: the
+            // field, the transform plans, the readout tables, the voices.
+            // The field is written from the patch's seed, so activation is
+            // also the host's reset: a state is a recipe, not a snapshot of
+            // the field (TDD §9). `Engine::new` checks the setup once more;
+            // a failure leaves the processor inactive.
             match Engine::new(spec, &self.params.snapshot()) {
                 Ok(engine) => {
                     // Anything restored before activation is already in the snapshot.
@@ -667,7 +709,7 @@ impl IAudioProcessorTrait for Processor {
     }
 
     unsafe fn getLatencySamples(&self) -> uint32 {
-        // The group delay of the 2x decimator: fixed, for every rate, patch and mode.
+        // None: nothing in the instrument delays its output (TDD §6).
         mor_core::LATENCY_FRAMES
     }
 
@@ -677,16 +719,18 @@ impl IAudioProcessorTrait for Processor {
         }
         // SAFETY: checked for null; the host passes a valid `ProcessSetup`.
         let s = unsafe { &*setup };
-        if s.symbolicSampleSize as SymbolicSampleSizes != SymbolicSampleSizes_::kSample32 || s.maxSamplesPerBlock < 1 {
-            return kResultFalse;
-        }
-        let spec = PrepareSpec { sample_rate: s.sampleRate, max_block: s.maxSamplesPerBlock as usize };
-        if spec.validate().is_err() {
-            return kResultFalse;
-        }
         let mut mine = lock(&self.setup);
-        mine.sample_rate = spec.sample_rate;
-        mine.max_block = spec.max_block;
+        // 32-bit samples only. The field's clock counts whole samples
+        // against a whole rate: a fractional, non-finite or out-of-range
+        // rate (outside 32…192 kHz) is refused, never rounded. After a
+        // refusal the processor cannot be activated until a supported setup
+        // arrives.
+        let spec = PrepareSpec { sample_rate: s.sampleRate, max_block: s.maxSamplesPerBlock.max(0) as usize };
+        if s.symbolicSampleSize as SymbolicSampleSizes != SymbolicSampleSizes_::kSample32 || spec.validate().is_err() {
+            mine.refused = true;
+            return kResultFalse;
+        }
+        *mine = Setup { sample_rate: spec.sample_rate, max_block: spec.max_block, refused: false };
         self.rate_bits.store(spec.sample_rate.to_bits(), Ordering::Release);
         kResultOk
     }
@@ -695,9 +739,11 @@ impl IAudioProcessorTrait for Processor {
         // Processing starts again after a pause. Keys and pedals the host
         // held before the pause are let go at the next call (a release, not
         // a cut: hosts toggle processing around transport changes, and a
-        // hard reset there would chop sustained notes). A fresh engine comes
-        // only with `setActive`. Only a flag is set here: this may be the
-        // audio thread.
+        // hard reset there would chop sustained notes and throw away the
+        // field the performance has grown). The field stays as it is and
+        // goes on from where the pause left it. A fresh engine, with the
+        // field written anew from the seed, comes only with `setActive`.
+        // Only a flag is set here: this may be the audio thread.
         if state != 0 {
             self.release_pending.store(true, Ordering::Release);
         }
@@ -760,8 +806,10 @@ impl IAudioProcessorTrait for Processor {
             engine.panic();
         }
         if let Some((values, _)) = self.mailbox.take(&mut audio.restore_seen) {
-            // Held notes keep sounding; continuous controls glide to the
-            // restored values; Model, Mode and Seed apply from the next note.
+            // Held notes keep sounding with the engine they started with;
+            // continuous controls glide to the restored values; the field
+            // is written anew from the restored seed on the next 60 Hz
+            // tick, whether or not the seed changed (a state is a recipe).
             engine.restore(&values);
             // Automation of the previous patch may have been published
             // after `setState` published the restored one (the two threads
@@ -805,8 +853,8 @@ impl IAudioProcessorTrait for Processor {
             // A held key or pedal is not a finite tail.
             kInfiniteTail
         } else {
-            // Conservative: the longest release (20 s) plus the residual
-            // fades and the decimator's drain.
+            // Conservative: the longest release (20 s) plus one residual
+            // fade. The field's own activity is not a tail.
             let rate = f64::from_bits(self.rate_bits.load(Ordering::Acquire));
             release_tail_frames(rate).min(kInfiniteTail as u64 - 1) as u32
         }
@@ -1130,16 +1178,22 @@ impl IEditControllerTrait for Controller {
         info.unitId = kRootUnitId;
         if let Some(d) = DESCRIPTORS.get(index) {
             info.id = d.id.id();
-            // Morphogenesis, Mode and Seed are whole numbers.
+            // Engine, Freeze, Seed, Injection Radius and Scan Path are whole
+            // numbers: the schema's step count (2, 1, 65535, 4, 2).
             info.stepCount = d.step_count() as int32;
             copy_wstring(d.label, &mut info.title);
             copy_wstring(d.label, &mut info.shortTitle);
-            // The text of a value carries its unit ("20.0 ms", "1.50 s"),
-            // which depends on the value; a separate unit would be shown
-            // twice or contradict it.
+            // The text of a value carries its unit ("25.0 ms", "1.50 s",
+            // "4 cells"), which for the times depends on the value; a
+            // separate unit would be shown twice or contradict it.
             copy_wstring("", &mut info.units);
             info.defaultNormalizedValue = d.default_normalized();
-            info.flags = if d.automatable { ParameterInfo_::ParameterFlags_::kCanAutomate as int32 } else { 0 };
+            let mut flags = if d.automatable { ParameterInfo_::ParameterFlags_::kCanAutomate } else { 0 };
+            // A short list of named values (Engine, Scan Path) is shown as a list.
+            if is_named_list(d) {
+                flags |= ParameterInfo_::ParameterFlags_::kIsList;
+            }
+            info.flags = flags as int32;
         } else {
             // A hidden MIDI-controller parameter: not a patch setting.
             let id = MIDI_PARAM_BASE + (index - PARAM_COUNT) as u32;
@@ -1709,6 +1763,151 @@ pub fn controller_values(shared: &ControllerShared) -> ParamValues {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A host's parameter queue.
+    struct TestQueue {
+        id: u32,
+        points: Vec<(i32, f64)>,
+    }
+
+    impl Class for TestQueue {
+        type Interfaces = (IParamValueQueue,);
+    }
+
+    impl IParamValueQueueTrait for TestQueue {
+        unsafe fn getParameterId(&self) -> ParamID {
+            self.id
+        }
+        unsafe fn getPointCount(&self) -> int32 {
+            self.points.len() as int32
+        }
+        unsafe fn getPoint(&self, index: int32, sampleOffset: *mut int32, value: *mut ParamValue) -> tresult {
+            let Some((offset, v)) = usize::try_from(index).ok().and_then(|i| self.points.get(i)) else { return kResultFalse };
+            // SAFETY: the adapter passes valid out-pointers.
+            unsafe {
+                *sampleOffset = *offset;
+                *value = *v;
+            }
+            kResultOk
+        }
+        unsafe fn addPoint(&self, _sampleOffset: int32, _value: ParamValue, _index: *mut int32) -> tresult {
+            kNotImplemented
+        }
+    }
+
+    /// A host's set of parameter queues, in the order the host chose.
+    struct TestChanges {
+        queues: Vec<ComPtr<IParamValueQueue>>,
+    }
+
+    impl Class for TestChanges {
+        type Interfaces = (IParameterChanges,);
+    }
+
+    impl IParameterChangesTrait for TestChanges {
+        unsafe fn getParameterCount(&self) -> int32 {
+            self.queues.len() as int32
+        }
+        unsafe fn getParameterData(&self, index: int32) -> *mut IParamValueQueue {
+            usize::try_from(index).ok().and_then(|i| self.queues.get(i)).map(|q| q.as_ptr()).unwrap_or(std::ptr::null_mut())
+        }
+        unsafe fn addParameterData(&self, _id: *const ParamID, _index: *mut int32) -> *mut IParamValueQueue {
+            std::ptr::null_mut()
+        }
+    }
+
+    /// A host's event list.
+    struct TestEvents {
+        events: Vec<Event>,
+    }
+
+    impl Class for TestEvents {
+        type Interfaces = (IEventList,);
+    }
+
+    impl IEventListTrait for TestEvents {
+        unsafe fn getEventCount(&self) -> int32 {
+            self.events.len() as int32
+        }
+        unsafe fn getEvent(&self, index: int32, e: *mut Event) -> tresult {
+            let Some(event) = usize::try_from(index).ok().and_then(|i| self.events.get(i)) else { return kResultFalse };
+            // SAFETY: the adapter passes a valid out-pointer.
+            unsafe { *e = *event };
+            kResultOk
+        }
+        unsafe fn addEvent(&self, _e: *mut Event) -> tresult {
+            kNotImplemented
+        }
+    }
+
+    fn note(on: bool, offset: i32, key: i16, id: i32) -> Event {
+        let __field0 = if on {
+            Event__type0 { noteOn: NoteOnEvent { channel: 0, pitch: key, tuning: 0.0, velocity: 1.0, length: 0, noteId: id } }
+        } else {
+            Event__type0 { noteOff: NoteOffEvent { channel: 0, pitch: key, velocity: 0.0, noteId: id, tuning: 0.0 } }
+        };
+        let kind = if on { Event_::EventTypes_::kNoteOnEvent } else { Event_::EventTypes_::kNoteOffEvent };
+        Event { busIndex: 0, sampleOffset: offset, ppqPosition: 0.0, flags: 0, r#type: kind as u16, __field0 }
+    }
+
+    /// The merge itself (TDD §8), on the list the engine is handed: by
+    /// sample offset; at one offset the patch parameters in ascending ID
+    /// (the points of one queue in queue order), then the controller
+    /// parameters in ascending ID, then the notes in list order. The host
+    /// delivers everything the other way round.
+    #[test]
+    fn one_calls_input_is_merged_in_the_documented_order() {
+        use mor_core::midi::{NoteAddr, Origin};
+        let queue = |id: u32, points: &[(i32, f64)]| {
+            ComWrapper::new(TestQueue { id, points: points.to_vec() }).to_com_ptr::<IParamValueQueue>().expect("a queue")
+        };
+        let queues = vec![
+            queue(midi_param_id(1, MidiKind::Sustain), &[(5, 1.0)]),
+            queue(midi_param_id(0, MidiKind::AllNotesOff), &[(5, 0.0)]),
+            queue(midi_param_id(0, MidiKind::PitchBend), &[(5, 0.75)]),
+            queue(ParamId::OutputDb.id(), &[(5, 1.0)]),
+            // Two points of one queue at one offset keep their order; an earlier offset comes first.
+            queue(ParamId::Width.id(), &[(2, 0.5), (5, 1.0), (5, 0.0)]),
+            queue(ParamId::Seed.id(), &[(0, 0.0), (5, 1.0)]),
+            queue(ParamId::Mode.id(), &[(5, 1.0)]),
+            // Not a parameter of this plugin: skipped whole.
+            queue(4242, &[(0, 0.5), (5, 0.5)]),
+        ];
+        let changes = ComWrapper::new(TestChanges { queues }).to_com_ptr::<IParameterChanges>().expect("the changes");
+        let list = ComWrapper::new(TestEvents {
+            events: vec![note(true, 5, 60, 7), note(false, 5, 60, 7), note(true, 0, 61, 8), note(true, 5, 62, -1)],
+        })
+        .to_com_ptr::<IEventList>()
+        .expect("the event list");
+        let mut events = EventBuffer::new();
+        // SAFETY: both pointers are valid COM objects that outlive the call.
+        unsafe { Processor::collect(changes.as_ptr(), list.as_ptr(), &mut events) };
+        let param = |id: ParamId, plain: f64| EventKind::Param { id, plain };
+        let on = |key: u8, note_id: i32| EventKind::NoteOn { origin: Origin::Native, channel: 0, key, note_id, velocity: 1.0 };
+        let expected = vec![
+            (0, param(ParamId::Seed, 0.0)),
+            (0, on(61, 8)),
+            (2, param(ParamId::Width, 0.5)),
+            (5, param(ParamId::Mode, 2.0)),
+            (5, param(ParamId::Seed, 65_535.0)),
+            (5, param(ParamId::Width, 1.0)),
+            (5, param(ParamId::Width, 0.0)),
+            (5, param(ParamId::OutputDb, 6.0)),
+            (5, EventKind::PitchBend { channel: 0, value: 0.5 }),
+            (5, EventKind::AllNotesOff { channel: 0 }),
+            (5, EventKind::Sustain { channel: 1, down: true }),
+            (5, on(60, 7)),
+            (5, EventKind::NoteOff { origin: Origin::Native, addr: NoteAddr { channel: 0, key: 60, note_id: 7 } }),
+            (5, on(62, -1)),
+        ];
+        let got: Vec<(u32, EventKind)> = events.events().iter().map(|e| (e.offset, e.kind)).collect();
+        assert_eq!(got, expected);
+        assert!(!events.overflowed() && events.malformed() == 0);
+        // Nothing of the host's survives the call inside the adapter: a second call starts empty.
+        // SAFETY: null pointers are "no changes" and "no events".
+        unsafe { Processor::collect(std::ptr::null_mut(), std::ptr::null_mut(), &mut events) };
+        assert!(events.is_empty());
+    }
 
     /// A host that touches the engine cell during `process` (forbidden by
     /// VST3) gets silence for that call and a count, never a wait and never
