@@ -499,9 +499,220 @@ pub fn spectral_distance(a: &Stereo, b: &Stereo, window: usize) -> f64 {
     sa.iter().zip(sb.iter()).map(|(x, y)| (x / na - y / nb) * (x / na - y / nb)).sum::<f64>().sqrt()
 }
 
+/// Third-octave bands of [`evolution`], from 50 Hz up (the last is centred on 16 kHz).
+pub const EVOLUTION_BANDS: usize = 26;
+/// Harmonics of the held note [`evolution`] follows.
+pub const EVOLUTION_HARMONICS: usize = 64;
+/// Nominal length of one frame of [`evolution`] in seconds (a whole number of analysis hops near it).
+pub const EVOLUTION_FRAME: f64 = 0.5;
+
+/// How the tone of one sustained note changes over time (ADR 0006: the
+/// acceptance measure the owner asked for). Every shape below is scaled to
+/// unit energy first, so loudness never counts as a change of tone and two
+/// renders are compared **loudness-matched**. A distance between two shapes
+/// is Euclidean: 0 for the same shape, √2 for shapes with nothing in common.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Evolution {
+    /// Half-second frames analysed.
+    pub frames: usize,
+    /// A-weighted level of the whole stretch, dBFS.
+    pub level_dba: f64,
+    /// A-weighted level of the quietest frame, dBFS.
+    pub quietest_dba: f64,
+    /// Standard deviation of the frame levels, dB.
+    pub level_sd_db: f64,
+    /// **Spectral flux**: mean distance between the band shapes of
+    /// consecutive frames (half a second apart).
+    pub flux: f64,
+    /// The same two and eight seconds apart: slow change that flux alone does not show.
+    pub flux_2s: f64,
+    pub flux_8s: f64,
+    /// **Harmonic distribution**: mean distance between the shapes of the
+    /// amplitudes of harmonics 1…64 of the note, two seconds apart.
+    pub harmonic_change: f64,
+    /// How far the harmonic distribution wanders in all: RMS distance of
+    /// the frames from their average.
+    pub harmonic_spread: f64,
+    /// **Spectral centroid** (A-weighted, geometric mean over the frames), hertz.
+    pub centroid_hz: f64,
+    /// The range the centroid moves over: 5th to 95th percentile of the frames, in semitones.
+    pub centroid_range: f64,
+    /// Distance between the average band shapes of the first and the last ten seconds.
+    pub arc: f64,
+    /// The average band shape (unit energy): what near-duplicates are compared on.
+    pub shape: Vec<f64>,
+    /// The average harmonic distribution (unit energy).
+    pub harmonics: Vec<f64>,
+}
+
+/// Euclidean distance between two shapes.
+pub fn shape_distance(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(x, y)| (x - y) * (x - y)).sum::<f64>().sqrt()
+}
+
+fn unit_energy(powers: &[f64]) -> Vec<f64> {
+    let total: f64 = powers.iter().sum();
+    powers.iter().map(|p| if total > 0.0 { (p / total).sqrt() } else { 0.0 }).collect()
+}
+
+/// Measures the [`Evolution`] of `audio`, a stretch of one sustained note
+/// whose fundamental is `f0` hertz (the caller cuts the attack and the
+/// release off). Blackman–Harris windows of 8192 frames, half overlapped,
+/// A-weighted, grouped into frames of half a second.
+pub fn evolution(audio: &Stereo, sample_rate: f64, f0: f64) -> Evolution {
+    const WINDOW: usize = 8192;
+    let mid = audio.mono();
+    let w = blackman_harris(WINDOW);
+    let hop = WINDOW / 2;
+    // The whole number of hops nearest to half a second: six at 48 kHz (0.512 s).
+    let per_frame = ((sample_rate * EVOLUTION_FRAME / hop as f64).round() as usize).max(1);
+    let hz = |k: usize| k as f64 * sample_rate / WINDOW as f64;
+    let band_of = |f: f64| -> Option<usize> {
+        if f < 50.0 * 2f64.powf(-1.0 / 6.0) {
+            return None;
+        }
+        let b = (3.0 * (f / 50.0).log2() + 0.5).floor() as usize;
+        (b < EVOLUTION_BANDS).then_some(b)
+    };
+    let mut spectra: Vec<Vec<f64>> = Vec::new();
+    let mut start = 0;
+    while start + WINDOW <= mid.len() {
+        spectra.push(spectrum(&mid[start..start + WINDOW], &w));
+        start += hop;
+    }
+    // Per frame: band powers, harmonic powers, total power, log-centroid.
+    let mut bands: Vec<Vec<f64>> = Vec::new();
+    let mut harmonics: Vec<Vec<f64>> = Vec::new();
+    let mut power: Vec<f64> = Vec::new();
+    let mut centroid: Vec<f64> = Vec::new();
+    for chunk in spectra.chunks_exact(per_frame) {
+        let mut b = vec![0.0; EVOLUTION_BANDS];
+        let mut h = vec![0.0; EVOLUTION_HARMONICS];
+        let (mut num, mut total) = (0.0, 0.0);
+        for s in chunk {
+            for (k, a) in s.iter().enumerate().skip(1) {
+                let f = hz(k);
+                let p = (a * a_weight(f)).powi(2);
+                total += p;
+                num += f.log2() * p;
+                if let Some(i) = band_of(f) {
+                    b[i] += p;
+                }
+            }
+            for (n, slot) in h.iter_mut().enumerate() {
+                // The main lobe of the window around harmonic n + 1.
+                let centre = (n + 1) as f64 * f0 * WINDOW as f64 / sample_rate;
+                let k0 = centre.round() as usize;
+                for k in k0.saturating_sub(3)..=k0 + 3 {
+                    if k >= 1 && k < s.len() {
+                        *slot += (s[k] * a_weight(hz(k))).powi(2);
+                    }
+                }
+            }
+        }
+        centroid.push(if total > 0.0 { num / total } else { f64::NAN });
+        power.push(total / chunk.len() as f64);
+        bands.push(b);
+        harmonics.push(h);
+    }
+    let n = bands.len();
+    let mut e = Evolution { frames: n, level_dba: db(0.0), quietest_dba: db(0.0), ..Evolution::default() };
+    e.shape = vec![0.0; EVOLUTION_BANDS];
+    e.harmonics = vec![0.0; EVOLUTION_HARMONICS];
+    if n == 0 {
+        return e;
+    }
+    // A sinusoid of amplitude A has mean square A²/2; the spectrum reads A.
+    let level = |p: f64| 10.0 * (p / 2.0).max(1e-30).log10();
+    e.level_dba = level(power.iter().sum::<f64>() / n as f64);
+    e.quietest_dba = power.iter().map(|p| level(*p)).fold(f64::INFINITY, f64::min);
+    let levels: Vec<f64> = power.iter().map(|p| level(*p)).collect();
+    let mean = levels.iter().sum::<f64>() / n as f64;
+    e.level_sd_db = (levels.iter().map(|l| (l - mean) * (l - mean)).sum::<f64>() / n as f64).sqrt();
+    let band_shapes: Vec<Vec<f64>> = bands.iter().map(|b| unit_energy(b)).collect();
+    let harmonic_shapes: Vec<Vec<f64>> = harmonics.iter().map(|h| unit_energy(h)).collect();
+    let lagged = |shapes: &[Vec<f64>], lag: usize| -> f64 {
+        if shapes.len() <= lag {
+            return 0.0;
+        }
+        (0..shapes.len() - lag).map(|i| shape_distance(&shapes[i], &shapes[i + lag])).sum::<f64>() / (shapes.len() - lag) as f64
+    };
+    e.flux = lagged(&band_shapes, 1);
+    e.flux_2s = lagged(&band_shapes, 4);
+    e.flux_8s = lagged(&band_shapes, 16);
+    e.harmonic_change = lagged(&harmonic_shapes, 4);
+    let sum_of = |rows: &[Vec<f64>]| -> Vec<f64> {
+        let mut acc = vec![0.0; rows[0].len()];
+        for r in rows {
+            for (slot, p) in acc.iter_mut().zip(r) {
+                *slot += p;
+            }
+        }
+        acc
+    };
+    e.shape = unit_energy(&sum_of(&bands));
+    e.harmonics = unit_energy(&sum_of(&harmonics));
+    e.harmonic_spread = (harmonic_shapes.iter().map(|h| shape_distance(h, &e.harmonics).powi(2)).sum::<f64>() / n as f64).sqrt();
+    let mut logs: Vec<f64> = centroid.iter().copied().filter(|c| c.is_finite()).collect();
+    if !logs.is_empty() {
+        e.centroid_hz = 2f64.powf(logs.iter().sum::<f64>() / logs.len() as f64);
+        logs.sort_by(|a, b| a.total_cmp(b));
+        let at = |q: f64| logs[((logs.len() - 1) as f64 * q).round() as usize];
+        e.centroid_range = 12.0 * (at(0.95) - at(0.05));
+    }
+    let ten = ((10.0 / EVOLUTION_FRAME) as usize).min(n / 2).max(1);
+    e.arc = shape_distance(&unit_energy(&sum_of(&bands[..ten])), &unit_energy(&sum_of(&bands[n - ten..])));
+    e
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The evolution measure on signals whose answer is known: a steady
+    /// tone does not evolve, a tone whose harmonics trade places does, and
+    /// loudness is not tone.
+    #[test]
+    fn evolution_measures_change_of_tone_and_ignores_loudness() {
+        let fs = 48_000.0;
+        let f0 = 110.0;
+        let n = (fs * 30.0) as usize;
+        let render = |gain: f64, sweep: f64| -> Stereo {
+            let l: Vec<f32> = (0..n)
+                .map(|i| {
+                    let t = i as f64 / fs;
+                    // Harmonics 2 and 6 trade places once in ten seconds.
+                    let m = 0.5 + 0.5 * sweep * (2.0 * PI * t / 10.0).sin();
+                    (gain
+                        * (0.3 * (2.0 * PI * f0 * t).sin()
+                            + 0.3 * m * (2.0 * PI * 2.0 * f0 * t).sin()
+                            + 0.3 * (1.0 - m) * (2.0 * PI * 6.0 * f0 * t).sin())) as f32
+                })
+                .collect();
+            Stereo { r: l.clone(), l }
+        };
+        let steady = evolution(&render(1.0, 0.0), fs, f0);
+        assert_eq!(steady.frames, 58);
+        assert!(steady.flux < 1e-3 && steady.harmonic_change < 1e-3 && steady.centroid_range < 0.01 && steady.arc < 1e-3, "{steady:?}");
+        // Harmonics 1, 2 and 6 hold the energy, and nothing else does.
+        let top: f64 = [0usize, 1, 5].iter().map(|h| steady.harmonics[*h].powi(2)).sum();
+        assert!(top > 0.9999, "{top}");
+        let moving = evolution(&render(1.0, 1.0), fs, f0);
+        assert!(
+            moving.flux > 0.03 && moving.flux_2s > 0.15 && moving.harmonic_change > 0.15 && moving.harmonic_spread > 0.15,
+            "{moving:?}"
+        );
+        assert!(moving.centroid_range > 6.0, "{}", moving.centroid_range);
+        // The same sound 20 dB quieter is the same tone: only the level differs.
+        let quiet = evolution(&render(0.1, 1.0), fs, f0);
+        assert!((quiet.level_dba - moving.level_dba + 20.0).abs() < 0.01);
+        assert!(shape_distance(&quiet.shape, &moving.shape) < 1e-6 && (quiet.flux - moving.flux).abs() < 1e-6);
+        // And a different tone is far away, whatever its level.
+        assert!(shape_distance(&steady.shape, &evolution(&render(0.1, -1.0), fs, f0).shape) < 0.3);
+        let other: Vec<f32> = (0..n).map(|i| (0.5 * (2.0 * PI * 9.0 * f0 * i as f64 / fs).sin()) as f32).collect();
+        assert!(shape_distance(&steady.shape, &evolution(&Stereo { r: other.clone(), l: other }, fs, f0).shape) > 1.0);
+        assert_eq!(evolution(&Stereo::silence(1000), fs, f0).frames, 0);
+    }
 
     #[test]
     fn tone_measures_amplitude_and_phase_of_a_known_sine() {

@@ -61,7 +61,7 @@ The ratios `ρ_j` are fixed and pairwise incommensurate, so the combination does
 | 5 | Path radius | 0.4301597090019468 | `clamp(r·(1 + 0.5·Path Breathe·sin φ), 0.04, 0.45)` |
 | 6 | Path shape | 0.2360679774997897 | `m = Path Morph·(½ − ½cos φ)`: the path is `(1 − m)·P + m·P′`, `P′` the next of Circle → Figure Eight → Trefoil → Circle |
 | 7 | Path angle | ½ | advances by `Path Spin·Motion Rate·ρ/60` per tick; the Figure Eight and the Trefoil are rotated about the centre by it. A circle is unchanged by turning and is not rotated (rotating it would only shift the phase of the waveform, i.e. detune the note) |
-| 8 | Spectral angle | 0.324717957244746 | advances by `Spectral Spin·Motion Rate·ρ/60` per tick, added to Spectral Angle |
+| 8 | Spectral angle | 1.324717957244746 | advances by `Spectral Spin·Motion Rate·ρ/60` per tick, added to Spectral Angle |
 | 9, 10 | Second probe centre | 0.8774388331233464, 0.6823278038280193 | `x + ½ + 0.25·Path Orbit·sin φ₉`, `y + ½ + 0.25·Path Orbit·sin φ₁₀` |
 
 Modulated chemistry stays inside the parameter ranges, which is the domain the solver was verified on (ADR

@@ -259,3 +259,128 @@ fn the_extinction_diagnostic_fades_to_exact_silence() {
     assert_eq!(log.last.solver_faults, 0, "extinction is not a fault");
     assert!(log.last.field_flags & mor_core::readout::telemetry::flags::LOW_CONTRAST != 0, "and it is shown as low contrast");
 }
+
+// ------------------------------------------------- timbral evolution (ADR 0006)
+
+/// The key and the length of the owner's acceptance measure: one note held
+/// for a minute on a field that is one second old.
+const HELD_KEY: u8 = 45;
+const HELD_SECONDS: f64 = 60.0;
+
+/// The evolution of one held note of `values`: the note starts at second 1
+/// and its first second (the attack) is left out of the measurement.
+fn held_note(values: &ParamValues) -> mor_core::analysis::Evolution {
+    let mut e = Engine::new(PrepareSpec { sample_rate: FS, max_block: 512 }, values).unwrap();
+    let mut t = Timeline::new();
+    let on = FS as u64;
+    let length = (HELD_SECONDS * FS) as u64;
+    t.note(on, length, 0, HELD_KEY, 0.8);
+    let (audio, log) = render_into(&mut e, &mut t, (on + length) as usize, &[512]);
+    let m = log.last;
+    assert_eq!((m.solver_faults, m.readout_faults, m.voice_faults, m.output_faults, m.protection), (0, 0, 0, 0, 0));
+    let from = 2 * FS as usize;
+    let part = Stereo { l: audio.l[from..].to_vec(), r: audio.r[from..].to_vec() };
+    mor_core::analysis::evolution(&part, FS, mor_core::engine::key_hz(HELD_KEY as f64))
+}
+
+/// Every factory preset on one held note, measured once.
+fn held() -> &'static Vec<mor_core::analysis::Evolution> {
+    static CACHE: std::sync::OnceLock<Vec<mor_core::analysis::Evolution>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| {
+        std::thread::scope(|scope| {
+            let jobs: Vec<_> = FACTORY.iter().map(|p| scope.spawn(move || held_note(&p.values()))).collect();
+            jobs.into_iter().map(|j| j.join().unwrap()).collect()
+        })
+    })
+}
+
+fn evolution_row(name: &str, m: &mor_core::analysis::Evolution) -> String {
+    format!(
+        "{name:18} {:6.1} dB(A) (quietest {:6.1})  flux {:.3}  2 s {:.3}  8 s {:.3}  harmonics {:.3} (spread {:.3})  centroid {:5.0} Hz over {:4.1} st\n",
+        m.level_dba, m.quietest_dba, m.flux, m.flux_2s, m.flux_8s, m.harmonic_change, m.harmonic_spread, m.centroid_hz, m.centroid_range
+    )
+}
+
+/// The acceptance measure the owner asked for after the first listening
+/// (ADR 0006): a note held for 60 seconds changes its harmonic
+/// distribution, moves its spectral centroid and shows spectral flux, in
+/// every Scan and Spectrum preset, and does not die away. The floors are
+/// what separates this set from the first one, which the owner heard as
+/// static: eight of its twelve Scan and Spectrum presets were below 0.10 at
+/// two seconds (four of them below 0.03).
+#[test]
+fn a_held_note_keeps_evolving_in_every_scan_and_spectrum_preset() {
+    let mut report = String::new();
+    for (p, m) in FACTORY.iter().zip(held().iter()) {
+        report += &evolution_row(p.name, m);
+    }
+    println!("{report}");
+    for (p, m) in FACTORY.iter().zip(held().iter()).filter(|(p, _)| p.mode() != Mode::Colony) {
+        assert!(m.frames >= 110, "{}: {} frames", p.name, m.frames);
+        // Spectral flux: half a second, two seconds and eight seconds apart.
+        assert!(m.flux > 0.02 && m.flux_2s > 0.10 && m.flux_8s > 0.20, "{}: spectral flux\n{report}", p.name);
+        // The harmonic distribution changes within two seconds and wanders in all.
+        assert!(m.harmonic_change > 0.10 && m.harmonic_spread > 0.15, "{}: harmonic distribution\n{report}", p.name);
+        // The centroid moves over at least two semitones.
+        assert!(m.centroid_range > 2.0, "{}: spectral centroid\n{report}", p.name);
+        // Audible throughout: no frame more than 12 dB under the average, none inaudible.
+        assert!(m.level_dba > -42.0 && m.quietest_dba > m.level_dba - 12.0, "{}: level\n{report}", p.name);
+    }
+}
+
+/// Recorded, not hidden: Colony on a held note. The disturbances and the
+/// drifting chemistry move its tone as far as its re-excitation law lets
+/// them, but with the TDD's constants the field part stays far below the
+/// other engines (ADR 0004, amendment 1, the owner's decision). The three
+/// presets with a pitch anchor are mostly the anchor's sine. This pins the
+/// measured state so that a change of it is noticed.
+#[test]
+fn colony_on_a_held_note_is_measured_and_is_still_faint() {
+    let mut report = String::new();
+    let mut field_only = 0;
+    for (p, m) in FACTORY.iter().zip(held().iter()).filter(|(p, _)| p.mode() == Mode::Colony) {
+        report += &evolution_row(p.name, m);
+        if p.values().get(P::Anchor) == 0.0 {
+            field_only += 1;
+            // The field-only ones: moving, and below −60 dB(A).
+            assert!(m.flux_2s > 0.3 && m.level_dba < -60.0, "{}\n{report}", p.name);
+        } else {
+            // The anchored ones: the sine at the note, about −45 dB(A), hardly moving.
+            assert!(m.level_dba > -50.0 && m.level_dba < -40.0 && m.centroid_hz < 200.0, "{}\n{report}", p.name);
+        }
+    }
+    assert_eq!(field_only, 3);
+    println!("{report}");
+}
+
+/// No two presets are near-duplicates. The average band shape of the held
+/// note is scaled to unit energy, so the comparison is loudness-matched: 0
+/// would be the same average tone, 1.41 nothing in common. A pair closer
+/// than 0.2 would be the same tone at a different level.
+#[test]
+fn no_two_presets_are_near_duplicates_after_loudness_matching() {
+    let m = held();
+    let mut report = String::new();
+    let mut closest = (f64::MAX, 0, 0);
+    for i in 0..FACTORY_COUNT {
+        let (mut best, mut at) = (f64::MAX, i);
+        for j in 0..FACTORY_COUNT {
+            let d = mor_core::analysis::shape_distance(&m[i].shape, &m[j].shape);
+            if j != i && d < best {
+                best = d;
+                at = j;
+            }
+        }
+        report += &format!("{:18} nearest {:18} {best:.3}\n", FACTORY[i].name, FACTORY[at].name);
+        if best < closest.0 {
+            closest = (best, i, at);
+        }
+    }
+    println!("{report}");
+    assert!(closest.0 > 0.2, "{} and {} are {:.3} apart\n{report}", FACTORY[closest.1].name, FACTORY[closest.2].name, closest.0);
+    // The measure finds a duplicate when there is one: the same preset 12 dB quieter.
+    let quieter = held_note(&FACTORY[0].values().with(P::OutputDb, -12.0));
+    assert!(
+        mor_core::analysis::shape_distance(&m[0].shape, &quieter.shape) < 0.01 && (m[0].level_dba - quieter.level_dba - 12.0).abs() < 0.2
+    );
+}

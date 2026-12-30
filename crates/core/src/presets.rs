@@ -8,9 +8,15 @@
 //! levels were balanced by measurement (`cargo xtask listen`): the
 //! A-weighted level of single notes at velocity 0.8.
 //!
+//! The owner's first listening found the presets of the first version
+//! static and alike (ADR 0006). Every one now moves by one or more of the
+//! motion controls, chosen with `mor_core::analysis::evolution` on one note
+//! held for a minute (`cargo run --release -p morphogenesis-core --example
+//! motion`); `mor11_factory` holds the result.
+//!
 //! `docs/USER_GUIDE.md` describes how to play them and
 //! `docs/verification/listening-manifest.md` records what was measured.
-//! **Nobody has listened to them yet**: the names are directions, not
+//! **Nobody has listened to this set yet**: the names are directions, not
 //! promises (TDD §9, MOR-15).
 
 use crate::params::{Mode, ParamId, ParamValues, DESCRIPTORS, PARAM_COUNT};
@@ -67,7 +73,7 @@ pub static FACTORY: [FactoryPreset; FACTORY_COUNT] = [
     // ---- Scan: a path through the field is the waveform ----
     FactoryPreset {
         name: "Bioluminescence",
-        description: "Scan. A wide-diffusion field read on a small circle through the depletion of U: few, low harmonics that drift as the spots grow. Slow attack; play chords in the middle of the keyboard. A4 and D4 sit on the path: striking them changes the waveform.",
+        description: "Scan. A wide-diffusion field read on a small circle that wanders and breathes through the depletion of U: few, low harmonics that keep regrouping, a warm pad that brightens and darkens over about a quarter of a minute. Slow attack; play chords in the middle of the keyboard.",
         changes: &[
             (P::Mode, SCAN),
             (P::DiffusionU, 0.24),
@@ -79,11 +85,15 @@ pub static FACTORY: [FactoryPreset; FACTORY_COUNT] = [
             (P::Attack, 300.0),
             (P::Release, 2000.0),
             (P::OutputDb, 0.0),
+            (P::MotionRate, 0.06),
+            (P::DriftKill, 0.3),
+            (P::ScanOrbit, 0.5),
+            (P::ScanBreathe, 0.5),
         ],
     },
     FactoryPreset {
         name: "Living Reed",
-        description: "Scan. A figure eight through slowly settling stripes: a steady, nasal tone with a quick attack and a little of the pitch anchor. A lead for the lower half of the keyboard; the tone creeps for the first quarter of a minute, then holds until notes disturb it.",
+        description: "Scan. A small figure eight that turns slowly over settling stripes and bends towards the three-lobed trace and back: a nasal lead whose vowel keeps moving, with a quick attack and a little of the pitch anchor. For the lower half of the keyboard.",
         changes: &[
             (P::Mode, SCAN),
             (P::Feed, 0.030),
@@ -95,29 +105,38 @@ pub static FACTORY: [FactoryPreset; FACTORY_COUNT] = [
             (P::Anchor, 0.15),
             (P::Attack, 15.0),
             (P::OutputDb, 0.0),
+            (P::MotionRate, 0.08),
+            (P::ScanOrbit, 0.2),
+            (P::ScanSpin, 0.6),
+            (P::ScanMorph, 0.3),
         ],
     },
     FactoryPreset {
         name: "Labyrinth Choir",
-        description: "Scan, field only (no anchor). The three-lobed path crosses a labyrinth of wide stripes, left and right far apart: a dense, bright, slowly shifting sustained sound whose left and right differ. Slow attack and release; hold notes. Its pitch is carried by upper harmonics.",
+        description: "Scan, field only (no anchor). The three-lobed path drifts across a labyrinth of wide stripes while a second probe half the field away bends what it reads; left and right are far apart. A dense, bright, slowly shifting sustained sound; its pitch is carried by upper harmonics. Slow attack and release; hold notes.",
         changes: &[
             (P::Mode, SCAN),
             (P::Feed, 0.042),
             (P::Kill, 0.059),
             (P::DiffusionU, 0.24),
-            (P::FieldBlend, 0.35),
+            (P::FieldBlend, 0.2),
             (P::ScanPath, TREFOIL),
-            (P::ScanRadius, 0.30),
+            (P::ScanRadius, 0.22),
             (P::Width, 0.8),
             (P::Anchor, 0.0),
             (P::Attack, 600.0),
             (P::Release, 2500.0),
             (P::OutputDb, 3.0),
+            (P::MotionRate, 0.04),
+            (P::ScanOrbit, 0.4),
+            (P::ScanSpin, 0.3),
+            (P::ScanMorph, 0.5),
+            (P::ProbeCross, 0.25),
         ],
     },
     FactoryPreset {
         name: "Blooming Glass",
-        description: "Scan. A field of sparse, sharp spots read on a large circle through the product V: a waveform of narrow spikes, struck and decaying to a quiet sustain. Notes inject strongly here and a spot can stay where a key put it: the instrument remembers what was played.",
+        description: "Scan. Sparse, sharp spots read on a large wandering circle through the product V: a waveform of narrow spikes, struck and decaying to a quiet sustain. Notes inject strongly, and a held note keeps planting spots around its key: the instrument remembers what was played, and the tone follows.",
         changes: &[
             (P::Mode, SCAN),
             (P::Feed, 0.038),
@@ -131,27 +150,33 @@ pub static FACTORY: [FactoryPreset; FACTORY_COUNT] = [
             (P::Sustain, 0.4),
             (P::Release, 3000.0),
             (P::OutputDb, 1.0),
+            (P::MotionRate, 0.1),
+            (P::ScanOrbit, 0.3),
+            (P::ScanBreathe, 0.3),
+            (P::DisturbRate, 1.5),
         ],
     },
     FactoryPreset {
         name: "Pulsing Coral",
-        description: "Scan. A field that never settles (low Feed and Kill), read on a very small circle: a round bass whose tone keeps turning over by itself, with a quarter of the pitch anchor to hold the note. Play below middle C.",
+        description: "Scan. A field that swells and collapses by itself (low Feed and Kill), read on a very small breathing circle: a round bass whose tone and level pulse irregularly every few seconds, with a quarter of the pitch anchor to hold the note through the quiet moments. Play below middle C.",
         changes: &[
             (P::Mode, SCAN),
-            (P::Feed, 0.018),
-            (P::Kill, 0.047),
+            (P::Feed, 0.020),
+            (P::Kill, 0.0465),
             (P::Evolution, 240.0),
             (P::FieldBlend, 0.5),
-            (P::ScanRadius, 0.1),
+            (P::ScanRadius, 0.12),
             (P::Width, 0.15),
             (P::Anchor, 0.25),
             (P::Attack, 8.0),
             (P::OutputDb, 3.0),
+            (P::MotionRate, 0.11),
+            (P::ScanBreathe, 0.5),
         ],
     },
     FactoryPreset {
         name: "Rupture",
-        description: "Scan, field only. The fastest chemistry in its most restless region, the three-lobed path at nearly full size, full width: a harsh, unstable drone that does not repeat. Long attack and release; hold one or two low notes and let it run.",
+        description: "Scan, field only. The fastest chemistry in its most restless region; the three-lobed path at nearly full size spins, bends, roams and is cross-read by the second probe at full depth, full width. A harsh, unstable drone that does not repeat. Long attack and release; hold one or two low notes and let it run.",
         changes: &[
             (P::Mode, SCAN),
             (P::Feed, 0.014),
@@ -165,47 +190,71 @@ pub static FACTORY: [FactoryPreset; FACTORY_COUNT] = [
             (P::Attack, 800.0),
             (P::Release, 4000.0),
             (P::OutputDb, 2.0),
+            (P::MotionRate, 0.3),
+            (P::ScanOrbit, 0.7),
+            (P::ScanSpin, 1.0),
+            (P::ScanMorph, 1.0),
+            (P::ProbeCross, 1.0),
         ],
     },
     // ---- Spectrum: the field's spatial spectrum is the harmonic spectrum ----
     FactoryPreset {
         name: "Harmonic Garden",
-        description: "Spectrum. The default field's spatial spectrum as an organ stop, tilted towards the low harmonics, with some pitch anchor. The registration changes for the first ten seconds as the pattern forms, and again whenever notes disturb it.",
-        changes: &[(P::Mode, SPECTRUM), (P::SpectralTilt, 0.6), (P::Anchor, 0.15), (P::Attack, 60.0), (P::OutputDb, 4.0)],
+        description: "Spectrum. The default field heard along one direction that turns slowly, while its structures swell and shrink: an organ whose registration keeps changing, tilted towards the low harmonics, with some pitch anchor. It also changes as the pattern forms and whenever notes disturb it.",
+        changes: &[
+            (P::Mode, SPECTRUM),
+            (P::SpectralTilt, 0.6),
+            (P::Anchor, 0.15),
+            (P::Attack, 60.0),
+            (P::OutputDb, 4.0),
+            (P::MotionRate, 0.05),
+            (P::DriftDiffusion, 0.6),
+            (P::SpectrumFocus, 1.0),
+            (P::SpectrumSpin, 0.6),
+        ],
     },
     FactoryPreset {
         name: "Ionic Cathedral",
-        description: "Spectrum. Isolated spots have a broad spatial spectrum: many upper partials at similar strength, untilted, wide (left hears horizontal structure, right vertical). Slow attack, very long release. Quiet by nature: the field has little contrast.",
+        description: "Spectrum. Small isolated spots, heard along a turning direction, untilted and wide (left and right listen 36 degrees to either side): many upper partials that fade in and out one by one. A held note plants a new spot every second. Slow attack, very long release.",
         changes: &[
             (P::Mode, SPECTRUM),
             (P::Feed, 0.034),
             (P::Kill, 0.063),
+            (P::DiffusionU, 0.08),
             (P::SpectralTilt, 0.0),
             (P::Width, 0.8),
             (P::Anchor, 0.1),
             (P::Attack, 500.0),
             (P::Release, 4000.0),
             (P::OutputDb, 4.0),
+            (P::MotionRate, 0.05),
+            (P::SpectrumFocus, 1.0),
+            (P::SpectrumSpin, 0.7),
+            (P::DisturbRate, 1.0),
         ],
     },
     FactoryPreset {
         name: "Cellular Mist",
-        description: "Spectrum. Small, still spots and a strong tilt: a soft, hollow pad with almost no movement of its own. The quietest preset; it is at full Output. Notes are what change it.",
+        description: "Spectrum. Small, still spots under a steep tilt, heard along a direction that turns very slowly: a soft, hollow pad that takes half a minute to become something else. The quietest preset; it is at full Output.",
         changes: &[
             (P::Mode, SPECTRUM),
             (P::Feed, 0.042),
             (P::Kill, 0.063),
-            (P::SpectralTilt, 0.8),
+            (P::SpectralTilt, 0.9),
             (P::Width, 0.6),
             (P::Anchor, 0.05),
             (P::Attack, 900.0),
             (P::Release, 3000.0),
             (P::OutputDb, 6.0),
+            (P::MotionRate, 0.03),
+            (P::DriftFeed, 0.2),
+            (P::SpectrumFocus, 0.8),
+            (P::SpectrumSpin, 0.4),
         ],
     },
     FactoryPreset {
         name: "Prismatic Colony",
-        description: "Spectrum, field only. A restless field at full width: the harmonics on the left and on the right rise and fall independently as structures turn. A shimmer for held chords in the upper half of the keyboard.",
+        description: "Spectrum, field only. A restless field at full width, left and right listening at right angles to each other along a quickly turning direction: the harmonics on the two sides rise and fall independently. A shimmer for held chords in the upper half of the keyboard.",
         changes: &[
             (P::Mode, SPECTRUM),
             (P::Feed, 0.018),
@@ -216,41 +265,52 @@ pub static FACTORY: [FactoryPreset; FACTORY_COUNT] = [
             (P::Anchor, 0.0),
             (P::Attack, 200.0),
             (P::OutputDb, 3.0),
+            (P::MotionRate, 0.2),
+            (P::SpectrumFocus, 1.0),
+            (P::SpectrumSpin, 1.0),
         ],
     },
     FactoryPreset {
         name: "Chemical Organ",
-        description: "Spectrum. Firm stripes at a very slow rate: a stable set of partials for playing keys, with a fast attack, a short release and a fifth of pitch anchor. The same every time until notes have worn the field.",
+        description: "Spectrum. Firm stripes at a very slow rate, a fast attack, a short release and a fifth of pitch anchor: a set of partials for playing keys. The stops change gently over ten seconds or so as the listening direction turns and Feed drifts; notes wear the field.",
         changes: &[
             (P::Mode, SPECTRUM),
             (P::Feed, 0.050),
             (P::Kill, 0.059),
             (P::Evolution, 30.0),
-            (P::SpectralTilt, 0.5),
+            (P::SpectralTilt, 0.3),
             (P::Anchor, 0.2),
             (P::Attack, 6.0),
             (P::Release, 250.0),
             (P::OutputDb, 4.0),
+            (P::MotionRate, 0.04),
+            (P::DriftFeed, 0.3),
+            (P::SpectrumFocus, 0.8),
+            (P::SpectrumSpin, 0.4),
         ],
     },
     FactoryPreset {
         name: "Crystal Lattice",
-        description: "Spectrum. Narrow diffusion makes small structures, which puts the power into high shells: a dense band of upper harmonics, untilted. Bright; play in the lower half of the keyboard.",
+        description: "Spectrum. Narrow diffusion makes small structures, which puts the power into high shells; the diffusion drifts, so the band of harmonics slides up and down while the listening direction turns. Bright and untilted; play in the lower half of the keyboard.",
         changes: &[
             (P::Mode, SPECTRUM),
             (P::Feed, 0.026),
             (P::Kill, 0.053),
-            (P::DiffusionU, 0.08),
+            (P::DiffusionU, 0.12),
             (P::SpectralTilt, 0.0),
             (P::Anchor, 0.1),
             (P::Attack, 30.0),
             (P::OutputDb, 1.0),
+            (P::MotionRate, 0.07),
+            (P::DriftDiffusion, 0.5),
+            (P::SpectrumFocus, 1.0),
+            (P::SpectrumSpin, 0.5),
         ],
     },
     // ---- Colony: sixteen regions ring sixteen resonators ----
     FactoryPreset {
         name: "Spore Bells",
-        description: "Colony. The fastest chemistry in a region where product fills the whole field within two seconds: all sixteen resonators are then struck alike, a bright bell. The very first strike on a new field is faint (there is little product yet); notes dent the field and re-strike the bell a little.",
+        description: "Colony. The fastest chemistry in a region where product fills the whole field within two seconds: all sixteen resonators are then struck alike, a bright bell. A held note disturbs the field once a second and re-strikes the bell a little. The first strike on a new field is faint (there is little product yet), and Colony is quiet by its constants.",
         changes: &[
             (P::Mode, COLONY),
             (P::Feed, 0.050),
@@ -264,11 +324,12 @@ pub static FACTORY: [FactoryPreset; FACTORY_COUNT] = [
             (P::Sustain, 1.0),
             (P::Release, 1500.0),
             (P::OutputDb, 6.0),
+            (P::DisturbRate, 1.0),
         ],
     },
     FactoryPreset {
         name: "Metallic Habitat",
-        description: "Colony, field only. Full inharmonicity over a field of stripes, half a second of ring: a clangorous pluck whose partials are detuned by how full each region is. Give the field a second after loading.",
+        description: "Colony, field only. Full inharmonicity over a field of stripes, half a second of ring: a clangorous pluck whose partials are detuned by how full each region is. A held note keeps disturbing the field twice a second. Quiet by Colony's constants; give the field a second after loading.",
         changes: &[
             (P::Mode, COLONY),
             (P::Feed, 0.054),
@@ -282,11 +343,12 @@ pub static FACTORY: [FactoryPreset; FACTORY_COUNT] = [
             (P::Sustain, 1.0),
             (P::Release, 500.0),
             (P::OutputDb, 6.0),
+            (P::DisturbRate, 2.0),
         ],
     },
     FactoryPreset {
         name: "Insectoid Cavern",
-        description: "Colony, field only. A field that never settles, full excitation, full width: after the strike the resonators are struck again whenever their regions change, irregularly, from different sides. Hold a note and listen to it being played by the chemistry.",
+        description: "Colony, field only. A field that never settles, full excitation, full width, and four disturbances a second from every held note: after the strike the resonators are struck again whenever their regions change, irregularly, from different sides. Quiet by Colony's constants.",
         changes: &[
             (P::Mode, COLONY),
             (P::Feed, 0.018),
@@ -300,11 +362,12 @@ pub static FACTORY: [FactoryPreset; FACTORY_COUNT] = [
             (P::Attack, 5.0),
             (P::Sustain, 1.0),
             (P::OutputDb, 6.0),
+            (P::DisturbRate, 4.0),
         ],
     },
     FactoryPreset {
         name: "Glass Germination",
-        description: "Colony. A pattern that grows and then dissolves into an even field over the first quarter of a minute: early strikes have uneven partials, later ones ring evenly. Nearly harmonic, three seconds of ring, a tenth of pitch anchor.",
+        description: "Colony. A pattern that grows while Feed and Kill drift under it, so it never quite dissolves: early strikes have uneven partials, later ones ring differently again. Nearly harmonic, three seconds of ring, a tenth of pitch anchor.",
         changes: &[
             (P::Mode, COLONY),
             (P::Feed, 0.038),
@@ -319,11 +382,13 @@ pub static FACTORY: [FactoryPreset; FACTORY_COUNT] = [
             (P::Sustain, 1.0),
             (P::Release, 3000.0),
             (P::OutputDb, 6.0),
+            (P::DriftFeed, 0.5),
+            (P::DriftKill, 0.5),
         ],
     },
     FactoryPreset {
         name: "Crumbling Shell",
-        description: "Colony, field only. A tenth of a second of ring, strong inharmonicity, and the largest injection: every hit converts a disc of the field, which re-strikes the region it fell in. Percussion; different keys hit different places. Give the field a second after loading.",
+        description: "Colony, field only. A tenth of a second of ring, strong inharmonicity, the largest injection, six disturbances a second while a key is down: every hit converts a disc of the field, which re-strikes the region it fell in. Percussion; different keys hit different places. Quiet by Colony's constants.",
         changes: &[
             (P::Mode, COLONY),
             (P::Feed, 0.058),
@@ -339,15 +404,16 @@ pub static FACTORY: [FactoryPreset; FACTORY_COUNT] = [
             (P::Sustain, 1.0),
             (P::Release, 150.0),
             (P::OutputDb, 6.0),
+            (P::DisturbRate, 6.0),
         ],
     },
     FactoryPreset {
         name: "Symbiotic Pulse",
-        description: "Colony. The restless field at full rate, the longest ring and full excitation: a modal drone that the changing regions keep feeding, over a tenth of pitch anchor. Slow attack; hold low notes for a long time.",
+        description: "Colony. A field that swells and collapses by itself at full rate, the longest ring and full excitation: a modal drone that the changing regions and two disturbances a second keep feeding, over a tenth of pitch anchor (which is most of what is heard, by Colony's constants). Slow attack; hold low notes for a long time.",
         changes: &[
             (P::Mode, COLONY),
-            (P::Feed, 0.018),
-            (P::Kill, 0.047),
+            (P::Feed, 0.022),
+            (P::Kill, 0.0475),
             (P::Evolution, 480.0),
             (P::ColonyDecay, 4.0),
             (P::ColonyInharm, 0.25),
@@ -358,6 +424,7 @@ pub static FACTORY: [FactoryPreset; FACTORY_COUNT] = [
             (P::Sustain, 1.0),
             (P::Release, 3000.0),
             (P::OutputDb, 6.0),
+            (P::DisturbRate, 2.0),
         ],
     },
 ];
