@@ -167,7 +167,7 @@ impl Readouts {
             analyzer: SpectrumAnalyzer::new(),
             banks: [Bank::new(), Bank::new()],
             target: 0,
-            ramp_pos: 0,
+            ramp_pos: 1,
             ramp_len: 1,
             ramp_inv: 1.0,
             excite: [0.0; TILES],
@@ -296,7 +296,8 @@ impl Readouts {
         let (a, b) = self.banks.split_at_mut(1);
         b[0].copy_from(&a[0]);
         self.target = 0;
-        self.ramp_pos = 0;
+        // Settled: there is nothing to ramp between two equal banks.
+        self.ramp_pos = 1;
         self.ramp_len = 1;
         self.ramp_inv = 1.0;
         self.excite = [0.0; TILES];
