@@ -203,6 +203,12 @@ fronts that take seconds). Ten renders were delivered; nearest neighbours are 0.
 render only dies faster, no chopping was measured; a render with a stop for the membrane to knock against came
 out as clicks twice and was left out. Not heard.
 
+The owner on round five (2026-12-31): "this direction is better"; `harp--a-ring-strums-the-strings` was almost
+inaudible. Cause, measured: a slack (low) string moves far more than a tight one under the same push, so one low
+note came out some 24 dB over the high ones and set the file's gain (level by ten seconds: −32 −31 −32 −19 −40
+−24 dBFS). In that render the push now grows with the string's tension; re-rendered, it is −21 −20 −20 −21 −20
+−20. No other render was changed.
+
 ## Accepted limits of this ADR
 
 Nobody has listened to these files. The parameters of each experiment were set once to get a bounded, audible

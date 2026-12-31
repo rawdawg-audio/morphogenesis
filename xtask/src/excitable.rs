@@ -371,6 +371,9 @@ struct Scene {
     choke: f64,
     /// A stop this far above the body, which it knocks against (0: none).
     rattle: f64,
+    /// The medium's push grows with a string's tension, so that slack (low) strings are not moved far more than
+    /// tight ones: without it a low note came out 24 dB over a high one and the rest of the file was inaudible.
+    even_push: bool,
 }
 
 /// A passive bank of resonators at the harmonics of one key: it sounds only when it is struck.
@@ -606,7 +609,8 @@ fn coupled(scene: &Scene, frozen: bool) -> Rendered {
                     _ => c2 * lap(&w, x, y) - stiff * lap(&bend, x, y),
                 } / (1.0 + scene.load * raised);
                 let loss = loss * (1.0 + scene.choke * raised);
-                let force = if stopped { 0.0 } else { per_sample * (change[c] - mean) };
+                let even = if scene.even_push { row / (110.0 * N as f64 / FS).powi(2) } else { 1.0 };
+                let force = if stopped { 0.0 } else { even * per_sample * (change[c] - mean) };
                 // Above the stop the body meets a stiff spring: it knocks, and nothing is lost in the knock.
                 let knock = if scene.rattle > 0.0 && w[c] > scene.rattle { -0.4 * (w[c] - scene.rattle) } else { 0.0 };
                 let next = (2.0 * w[c] - (1.0 - loss) * w_before[c] + restoring + force + knock) / (1.0 + loss);
@@ -673,6 +677,7 @@ fn third_round() -> Vec<Scene> {
         load: 0.0,
         choke: 0.0,
         rattle: 0.0,
+        even_push: false,
     };
     let rooms = |l: Layout| l.wall(0, 8, 14).wall(32, 40, 46).floor(0);
     let three =
@@ -850,6 +855,7 @@ fn fourth_round() -> Vec<Scene> {
         load: 0.0,
         choke: 0.0,
         rattle: 0.0,
+        even_push: false,
     };
     vec![
         Scene { name: "rooms--as-liked", aim: "reference", what: "the second round's `struck-in-rooms`, unchanged: two rooms, gaps of six cells", ..base.clone() },
@@ -951,6 +957,7 @@ fn fifth_round() -> Vec<Scene> {
         load: 0.0,
         choke: 0.0,
         rattle: 0.0,
+        even_push: false,
     };
     vec![
         Scene {
@@ -972,6 +979,7 @@ fn fifth_round() -> Vec<Scene> {
             back: 0.0,
             ring: 3.0,
             body: Body::Harp,
+            even_push: true,
             ..base.clone()
         },
         Scene {
@@ -1101,6 +1109,7 @@ fn scenes() -> Vec<Scene> {
         load: 0.0,
         choke: 0.0,
         rattle: 0.0,
+        even_push: false,
     };
     // Two closed rooms side by side (walls at columns 0 and 32, a floor at row 0), joined by one gap in each wall.
     let rooms = |l: Layout| l.wall(0, 8, 14).wall(32, 40, 46).floor(0);
