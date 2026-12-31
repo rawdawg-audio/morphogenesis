@@ -186,6 +186,23 @@ the signal (the control is 48 dB under the render).
 
 Rounds three and four have not been heard.
 
+## Round five: renders that differ in kind
+
+The owner on rounds three and four: "too similar", "slight variations of the same stuff". Measured afterwards on
+the files (loudness-matched band shape and the modulation spectrum of the envelope; 0 the same, 1.41 nothing in
+common): in the rooms round the nearest neighbour of a render was 0.10 to 0.28 away in tone and 0.02 to 0.09 in
+rhythm. They were copies: one scene with a gap, a wall or a ring time nudged. Two listening rounds of the owner
+were spent on them.
+
+Round five (`cargo xtask excitable --round 5`, `docs/verification/excitable-round5.md`) changes one thing in kind
+per render and keeps only the standout as reference: another body (a stiff plate; sixty-four strings in a scale,
+strummed by whatever crosses them), another action of the medium (as weight that sinks the partials, as a damper),
+another medium (two stable states, so a hit leaves a patch flipped), other time scales (a burst at audio rate;
+fronts that take seconds). Ten renders were delivered; nearest neighbours are 0.5 to 0.8 apart in tone, except
+`memory` and `weight` (0.22: both a plucked membrane that the medium weighs down). Known misses: the damper
+render only dies faster, no chopping was measured; a render with a stop for the membrane to knock against came
+out as clicks twice and was left out. Not heard.
+
 ## Accepted limits of this ADR
 
 Nobody has listened to these files. The parameters of each experiment were set once to get a bounded, audible

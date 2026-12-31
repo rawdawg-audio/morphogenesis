@@ -123,11 +123,21 @@ struct Layout {
     drive: Vec<f64>,
     /// `false`: the cell does not conduct (an obstacle or a wall).
     open: Vec<bool>,
+    /// The slope of the recovery (0.8: one resting state; 2 with a stimulus of 0.35: two states, either of which
+    /// a cell can stay in), and the state a cell starts in.
+    beta: f64,
+    rest: (f64, f64),
 }
 
 impl Layout {
     fn even(eps: f64) -> Layout {
-        Layout { eps: vec![eps; CELLS], drive: vec![0.0; CELLS], open: vec![true; CELLS] }
+        Layout { eps: vec![eps; CELLS], drive: vec![0.0; CELLS], open: vec![true; CELLS], beta: 0.8, rest: REST }
+    }
+
+    /// A medium with two stable states: a region flipped by a note stays flipped.
+    fn bistable(eps: f64) -> Layout {
+        let u = -(1.5f64.sqrt());
+        Layout { eps: vec![eps; CELLS], drive: vec![0.35; CELLS], open: vec![true; CELLS], beta: 2.0, rest: (u, (u + 0.7) / 2.0) }
     }
 
     /// Recovery between `lo` and `hi` on a smooth, fixed, uneven map (six long waves of fixed phase).
@@ -229,7 +239,8 @@ struct Fhn {
 
 impl Fhn {
     fn new(layout: Layout, waves_at_the_start: bool) -> Fhn {
-        let mut m = Fhn { layout, u: vec![REST.0; CELLS], v: vec![REST.1; CELLS], du: vec![0.0; CELLS], stimulus: vec![0.0; CELLS] };
+        let rest = layout.rest;
+        let mut m = Fhn { layout, u: vec![rest.0; CELLS], v: vec![rest.1; CELLS], du: vec![0.0; CELLS], stimulus: vec![0.0; CELLS] };
         if waves_at_the_start {
             // The instrument's six seed patches, each with the recovery raised beside it: broken fronts, which curl.
             for p in patches(SEED) {
@@ -276,10 +287,16 @@ impl Fhn {
         for c in 0..CELLS {
             if open[c] {
                 let u = self.u[c];
-                self.v[c] += 0.2 * self.layout.eps[c] * (u + 0.7 - 0.8 * self.v[c]);
+                self.v[c] += 0.2 * self.layout.eps[c] * (u + 0.7 - self.layout.beta * self.v[c]);
                 self.u[c] = u + 0.2 * self.du[c];
             }
         }
+    }
+
+    /// How far cell `c` is above its starting state, `0 … 1`: what loads or damps the body.
+    #[inline]
+    fn raised(&self, c: usize) -> f64 {
+        ((self.u[c] - self.layout.rest.0) / 2.4).clamp(0.0, 1.0)
     }
 
     /// `u` as a number in `0 … 1`.
@@ -303,6 +320,22 @@ enum Clock {
     /// Steps per cycle of the last key played.
     Key(f64),
 }
+
+/// What the medium moves.
+#[derive(Clone, Copy, PartialEq)]
+enum Body {
+    /// A membrane under tension: partials at 1, √2, 2, √5 … of the key on the open torus.
+    Membrane,
+    /// A stiff plate with almost no tension: partials as the squares, far apart at the top and crowded at the
+    /// bottom, like a sheet of metal. The number is the stiffness on A2.
+    Plate(f64),
+    /// Sixty-four strings side by side, one per row, each a ring: eight pitches of a just scale on the key, eight
+    /// rows each. What crosses the rows strums them.
+    Harp,
+}
+
+/// The pitches of the harp's eight groups of strings, over the key.
+const SCALE: [f64; 8] = [1.0, 9.0 / 8.0, 5.0 / 4.0, 4.0 / 3.0, 3.0 / 2.0, 5.0 / 3.0, 15.0 / 8.0, 2.0];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -331,6 +364,13 @@ struct Scene {
     clamp: bool,
     /// Coupled: seconds for the membrane to ring down while a key is held.
     ring: f64,
+    body: Body,
+    /// The medium as weight: a raised cell makes the body there this many times heavier (its partials sink).
+    load: f64,
+    /// The medium as a damper: a raised cell damps the body there this many times harder.
+    choke: f64,
+    /// A stop this far above the body, which it knocks against (0: none).
+    rattle: f64,
 }
 
 /// A passive bank of resonators at the harmonics of one key: it sounds only when it is struck.
@@ -473,24 +513,24 @@ fn events(scene: &Scene, frozen: bool) -> Rendered {
     out
 }
 
-/// A membrane and the medium, each pushing the other.
+/// A body (membrane, plate or strings) and the medium: the medium pushes, loads and damps the body; the body pushes
+/// the medium.
 fn coupled(scene: &Scene, frozen: bool) -> Rendered {
     let frames = (SECONDS * FS) as usize;
     let mut m = Fhn::new(scene.layout.clone(), scene.waves_at_the_start);
     let open = scene.layout.open.clone();
     let clamped = |c: usize| scene.clamp && !open[c];
     let (mut w, mut w_before, mut w_next) = (vec![0.0f64; CELLS], vec![0.0f64; CELLS], vec![0.0f64; CELLS]);
+    let mut bend = vec![0.0f64; CELLS];
     // The change of the medium in its last step, spread over the samples until the next.
     let mut change = vec![0.0f64; CELLS];
     let mut out = Rendered { l: Vec::with_capacity(frames), r: Vec::with_capacity(frames), count: 0, excited: Vec::new() };
-    let (mut hz, mut credit, mut stopped, mut c2) = (110.0, 0.0, false, (110.0 * N as f64 / FS).powi(2));
+    let (mut hz, mut credit, mut stopped) = (110.0, 0.0, false);
     let first = scene.phrase[0].0;
     for n in 0..frames {
         let down = held(scene.phrase, n);
         if let Some((key, starts)) = down {
             hz = key_hz(key as f64);
-            // The key is the membrane's tension: its lowest mode is one wavelength across the torus.
-            c2 = (hz * N as f64 / FS).powi(2);
             if starts {
                 let (cx, cy) = key_position(key);
                 if scene.pluck {
@@ -529,28 +569,59 @@ fn coupled(scene: &Scene, frozen: bool) -> Rendered {
                 change[c] += m.u[c];
             }
         }
+        // The key is the body's tension or stiffness: its lowest mode is one wavelength across the torus.
+        let tension = (hz * N as f64 / FS).powi(2);
+        let (c2, stiff) = match scene.body {
+            Body::Membrane | Body::Harp => (tension, 0.0),
+            // Almost no tension; the stiffness follows the key and stays inside what the step can carry.
+            Body::Plate(b) => (0.02 * tension, (b * (hz / 110.0).powi(2)).min(0.05)),
+        };
         // The push of one step lasts until the next step: a slow medium pushes gently, a front pushes hard.
         let per_sample = scene.push / interval.max(1.0);
         let mean = change.iter().sum::<f64>() / CELLS as f64;
-        // Half a second of ring while a key is down, less after it.
         let loss = if down.is_some() { 1.0 / (scene.ring * FS) } else { 1.0 / (0.3 * scene.ring * FS) };
+        let lap = |a: &[f64], x: usize, y: usize| {
+            a[y * N + ((x + 1) & MASK)] + a[y * N + ((x + N - 1) & MASK)] + a[((y + 1) & MASK) * N + x] + a[((y + N - 1) & MASK) * N + x]
+                - 4.0 * a[y * N + x]
+        };
+        if stiff > 0.0 {
+            for y in 0..N {
+                for x in 0..N {
+                    bend[y * N + x] = if clamped(y * N + x) { 0.0 } else { lap(&w, x, y) };
+                }
+            }
+        }
         for y in 0..N {
+            // A string's own pitch, kept inside what the step can carry.
+            let row = if scene.body == Body::Harp { (SCALE[y / 8] * hz * N as f64 / FS).min(0.9).powi(2) } else { c2 };
             for x in 0..N {
                 let c = y * N + x;
                 if clamped(c) {
                     w_next[c] = 0.0;
                     continue;
                 }
-                let lap = w[y * N + ((x + 1) & MASK)]
-                    + w[y * N + ((x + N - 1) & MASK)]
-                    + w[((y + 1) & MASK) * N + x]
-                    + w[((y + N - 1) & MASK) * N + x]
-                    - 4.0 * w[c];
+                let raised = if scene.load > 0.0 || scene.choke > 0.0 { m.raised(c) } else { 0.0 };
+                let restoring = match scene.body {
+                    Body::Harp => row * (w[y * N + ((x + 1) & MASK)] + w[y * N + ((x + N - 1) & MASK)] - 2.0 * w[c]),
+                    _ => c2 * lap(&w, x, y) - stiff * lap(&bend, x, y),
+                } / (1.0 + scene.load * raised);
+                let loss = loss * (1.0 + scene.choke * raised);
                 let force = if stopped { 0.0 } else { per_sample * (change[c] - mean) };
-                w_next[c] = (2.0 * w[c] - (1.0 - loss) * w_before[c] + c2 * lap + force) / (1.0 + loss);
+                // Above the stop the body meets a stiff spring: it knocks, and nothing is lost in the knock.
+                let knock = if scene.rattle > 0.0 && w[c] > scene.rattle { -0.4 * (w[c] - scene.rattle) } else { 0.0 };
+                let next = (2.0 * w[c] - (1.0 - loss) * w_before[c] + restoring + force + knock) / (1.0 + loss);
+                w_next[c] = next;
+            }
+            if scene.body == Body::Harp {
+                // A ring string can slide round without restoring force: that is taken out, string by string.
+                let drift = w_next[y * N..(y + 1) * N].iter().sum::<f64>() / N as f64;
+                for x in 0..N {
+                    w_next[y * N + x] -= drift;
+                    w[y * N + x] -= drift;
+                }
             }
         }
-        if !scene.clamp {
+        if !scene.clamp && scene.body != Body::Harp {
             // A torus has a mode with no restoring force: it is taken out.
             let drift = w_next.iter().sum::<f64>() / CELLS as f64;
             for (a, b) in w_next.iter_mut().zip(w.iter_mut()) {
@@ -560,8 +631,14 @@ fn coupled(scene: &Scene, frozen: bool) -> Rendered {
         }
         std::mem::swap(&mut w_before, &mut w);
         std::mem::swap(&mut w, &mut w_next);
-        out.l.push(w[20 * N + 12]);
-        out.r.push(w[41 * N + 47]);
+        // Two pickups; on the harp each hears a column, across all the strings.
+        if scene.body == Body::Harp {
+            out.l.push((0..N).map(|y| w[y * N + 12]).sum::<f64>() / 8.0);
+            out.r.push((0..N).map(|y| w[y * N + 47]).sum::<f64>() / 8.0);
+        } else {
+            out.l.push(w[20 * N + 12]);
+            out.r.push(w[41 * N + 47]);
+        }
         if n % 4800 == 0 {
             out.excited.push(m.excited());
         }
@@ -592,6 +669,10 @@ fn third_round() -> Vec<Scene> {
         back: 1.0,
         clamp: false,
         ring: 0.5,
+        body: Body::Membrane,
+        load: 0.0,
+        choke: 0.0,
+        rattle: 0.0,
     };
     let rooms = |l: Layout| l.wall(0, 8, 14).wall(32, 40, 46).floor(0);
     let three =
@@ -765,6 +846,10 @@ fn fourth_round() -> Vec<Scene> {
         back: 1.0,
         clamp: true,
         ring: 0.5,
+        body: Body::Membrane,
+        load: 0.0,
+        choke: 0.0,
+        rattle: 0.0,
     };
     vec![
         Scene { name: "rooms--as-liked", aim: "reference", what: "the second round's `struck-in-rooms`, unchanged: two rooms, gaps of six cells", ..base.clone() },
@@ -838,6 +923,164 @@ fn fourth_round() -> Vec<Scene> {
     ]
 }
 
+/// The fifth round. The owner found rounds three and four "slight variations of the same stuff", and measurement
+/// agrees (nearest neighbours 0.10 to 0.28 apart in tone and 0.02 to 0.09 in rhythm, of 1.41). This round changes
+/// one thing in kind per render: what is moved (a plate, a harp of strings), how the medium acts on it (as weight,
+/// as a damper, against a stop), what the medium is (one that keeps what a hit did), and the time scale (from one
+/// step per sample to fronts that take seconds). Only the standout is kept, as the single reference.
+fn fifth_round() -> Vec<Scene> {
+    let rooms = |l: Layout| l.wall(0, 8, 14).wall(32, 40, 46).floor(0);
+    let three =
+        |l: Layout| l.pacemaker(12.0, 12.0, 4.0, 0.5, 0.04).pacemaker(44.0, 20.0, 4.0, 0.5, 0.08).pacemaker(28.0, 50.0, 4.0, 0.5, 0.13);
+    let base = Scene {
+        kind: Kind::Coupled,
+        name: "",
+        aim: "",
+        what: "",
+        layout: Layout::even(0.08),
+        waves_at_the_start: false,
+        broken_notes: false,
+        phrase: HITS,
+        clock: AUDIO,
+        pluck: true,
+        push: 0.000_05,
+        back: 1.0,
+        clamp: false,
+        ring: 0.5,
+        body: Body::Membrane,
+        load: 0.0,
+        choke: 0.0,
+        rattle: 0.0,
+    };
+    vec![
+        Scene {
+            name: "reference--struck-in-rooms",
+            aim: "the standout, unchanged",
+            what: "a membrane clamped by the walls of two rooms, plucked; the medium wakes where the membrane moves and pushes back",
+            layout: rooms(Layout::even(0.08).uneven(0.04, 0.13)),
+            clamp: true,
+            ..base.clone()
+        },
+        Scene {
+            name: "harp--a-ring-strums-the-strings",
+            aim: "another body: strings; a slow medium",
+            what: "sixty-four strings in eight pitches of a scale on the key. Nothing plucks them: each note sends one ring through a slow medium (600 steps a second), and the ring strums the strings as it crosses them, outwards both ways from the key's row, then again where it meets itself",
+            phrase: SPARSE,
+            clock: Clock::Fixed(600.0),
+            pluck: false,
+            push: 0.3,
+            back: 0.0,
+            ring: 3.0,
+            body: Body::Harp,
+            ..base.clone()
+        },
+        Scene {
+            name: "harp--spirals-turn",
+            aim: "another body: strings; a figure that repeats by itself",
+            what: "the same strings under spirals that turn in a slow medium (400 steps a second): each turn strums a figure, the same one until a note's ring disturbs the spirals",
+            waves_at_the_start: true,
+            phrase: LONG,
+            clock: Clock::Fixed(400.0),
+            pluck: false,
+            push: 0.3,
+            back: 0.0,
+            ring: 2.0,
+            body: Body::Harp,
+            ..base.clone()
+        },
+        Scene {
+            name: "plate--struck-sheet",
+            aim: "another body: a stiff plate",
+            what: "a stiff plate with almost no tension, struck and left to ring four seconds: partials crowded at the bottom and far apart at the top; the medium wakes under the hit and pushes back",
+            phrase: SPARSE,
+            ring: 4.0,
+            body: Body::Plate(0.004),
+            ..base.clone()
+        },
+        Scene {
+            name: "plate--beaten-by-pacemakers",
+            aim: "another body, beaten instead of struck",
+            what: "the plate with no pluck: three pacemakers of different period send rings through a slow medium (800 steps a second) and every front knocks on the plate",
+            layout: three(Layout::even(0.08)),
+            phrase: LONG,
+            clock: Clock::Fixed(800.0),
+            pluck: false,
+            push: 0.06,
+            back: 0.0,
+            ring: 1.5,
+            body: Body::Plate(0.004),
+            ..base.clone()
+        },
+        Scene {
+            name: "weight--the-ring-bends-the-drum",
+            aim: "the medium as weight, not as a push",
+            what: "a plucked membrane ringing three seconds while the note's ring crosses a slow medium (1200 steps a second): where the medium is raised the membrane is seven times heavier, so its partials sink and come back as the ring passes. The medium does not push at all",
+            phrase: SPARSE,
+            clock: Clock::Fixed(1200.0),
+            push: 0.0,
+            back: 0.0,
+            ring: 3.0,
+            load: 6.0,
+            ..base.clone()
+        },
+        Scene {
+            name: "damper--pacemakers-chop-a-ringing-drum",
+            aim: "the medium as a damper",
+            what: "a plucked membrane ringing four seconds over three pacemakers in a slow medium (800 steps a second): each passing front damps the membrane under it, so the ring is cut into pieces by the beat, differently at the two pickups",
+            layout: three(Layout::even(0.08)),
+            phrase: SPARSE,
+            clock: Clock::Fixed(800.0),
+            push: 0.0,
+            back: 0.0,
+            ring: 4.0,
+            choke: 12.0,
+            ..base.clone()
+        },
+        Scene {
+            name: "memory--hits-rewrite-the-drum",
+            aim: "another medium: one that keeps what a hit did",
+            what: "a medium with two stable states: each hit flips a patch at its key's place, and the patch stays. Flipped cells weigh the membrane down eleven times, so every hit retunes the drum for all the hits after it; the same key struck again does not sound the same",
+            layout: Layout::bistable(0.08),
+            clock: Clock::Fixed(2400.0),
+            push: 0.0,
+            back: 0.0,
+            ring: 0.8,
+            load: 10.0,
+            ..base.clone()
+        },
+        Scene {
+            name: "stop--the-rooms-knock",
+            aim: "something to knock against",
+            what: "the reference with a stop just above the membrane: a hit hard enough makes it knock, and what the medium adds decides how long it keeps knocking",
+            layout: rooms(Layout::even(0.08).uneven(0.04, 0.13)),
+            clamp: true,
+            rattle: 0.08,
+            ..base.clone()
+        },
+        Scene {
+            name: "burst--dead-drum-live-medium",
+            aim: "the medium is nearly all of the sound",
+            what: "a membrane that rings only a twentieth of a second, and a medium that pushes twenty times as hard: a hit is a thud, and then the burst of whatever the hit woke",
+            push: 0.001,
+            ring: 0.05,
+            ..base.clone()
+        },
+        Scene {
+            name: "footsteps--fronts-that-take-seconds",
+            aim: "the slowest time scale",
+            what: "three pacemakers in a medium at 150 steps a second, no pluck: a ring takes seconds to cross the field and knocks on the membrane column by column, eight times a second, while the three sources drift against each other",
+            layout: three(Layout::even(0.08)),
+            phrase: LONG,
+            clock: Clock::Fixed(150.0),
+            pluck: false,
+            push: 0.3,
+            back: 0.0,
+            ring: 0.3,
+            ..base.clone()
+        },
+    ]
+}
+
 fn scenes() -> Vec<Scene> {
     let base = Scene {
         kind: Kind::Events,
@@ -854,6 +1097,10 @@ fn scenes() -> Vec<Scene> {
         back: 0.3,
         clamp: false,
         ring: 0.5,
+        body: Body::Membrane,
+        load: 0.0,
+        choke: 0.0,
+        rattle: 0.0,
     };
     // Two closed rooms side by side (walls at columns 0 and 32, a floor at row 0), joined by one gap in each wall.
     let rooms = |l: Layout| l.wall(0, 8, 14).wall(32, 40, 46).floor(0);
@@ -1021,6 +1268,7 @@ pub fn run(args: &Args) -> Res<()> {
     let out_dir = PathBuf::from(args.get("--out").unwrap_or(match round {
         "3" => "artifacts/excitable3",
         "4" => "artifacts/excitable4",
+        "5" => "artifacts/excitable5",
         _ => "artifacts/excitable",
     }));
     std::fs::create_dir_all(out_dir.join("controls"))?;
@@ -1028,6 +1276,7 @@ pub fn run(args: &Args) -> Res<()> {
     let scenes: Vec<Scene> = match round {
         "3" => third_round(),
         "4" => fourth_round(),
+        "5" => fifth_round(),
         _ => scenes(),
     }
     .into_iter()

@@ -300,8 +300,15 @@ were "mild"; two bass-heavy renders were "almost inaudible".
 Checks: `cargo fmt --all -- --check` 0; clippy for Linux (workspace) and `x86_64-pc-windows-gnu` (`xtask`) 0;
 `cargo test -p xtask` 26 passed. No code of the plugin changed.
 
+### Round five (2026-12-31): renders that differ in kind
+
+The owner found rounds three and four "slight variations of the same stuff"; measured, they were (ADR 0008).
+`cargo xtask excitable --round 5` → `artifacts/excitable5/`: ten renders, each changing one thing in kind (a plate,
+a harp of strings, the medium as weight or damper, a medium that remembers, a burst, fronts that take seconds),
+plus the standout as the single reference. One further scene (a stop to knock against) is in the code but was left
+out of the folder: it came out as clicks. **Not heard.** Checks: fmt and `cargo clippy -p xtask` 0.
+
 ## Next concrete action
 
-Owner: listen to `artifacts/excitable4/` first (the rooms), then `artifacts/excitable3/`; controls are in each
-folder's `controls/`.
-Agent: nothing is to be integrated, retuned or extended in the plugin before that.
+Owner: listen to `artifacts/excitable5/`.
+Agent: nothing is to be integrated in the plugin before that; no more variations of one scene.
