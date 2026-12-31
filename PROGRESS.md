@@ -323,8 +323,26 @@ suite 361 passed, 0 failed, 21 targets (`docs/verification/logs/cargo-test-linux
 ABI smoke test of the Linux package passed. Not rerun for this push: the Windows (gnu) suite, the soak, the
 benchmark, the full mutation run (no code of the plugin's audio path changed since they ran).
 
+### The World engine in the plugin: started, not finished (2026-12-31)
+
+The owner asked for the fifth round's direction to be built into the plugin end to end, with its sounds as
+presets. **State: the engine exists in the core and is not yet reachable from the plugin.**
+
+| Item | State |
+|---|---|
+| `crates/core/src/world.rs`: the excitable medium and the three bodies (membrane, plate, harp), ten worlds with the fifth round's settings, single precision, no allocation after `World::new`, deterministic | done; 2 unit tests (every world sounds, is bounded, repeats bit for bit, ends in exact silence; a frozen medium changes what is heard) |
+| A fault found on the way: in single precision a free body's uniform slide fed on its own rounding and grew fourfold every eighth of a second | fixed: the slide is taken out every sample |
+| Cost (`cargo run --release -p morphogenesis-core --example world`, as multiples of one Gray–Scott substep, about 14 µs when the machine is quiet) | 0.2 to 1.1 substeps **per sample**, measured before the medium was limited to one step a sample: about 14 % of a core for Footsteps, 19 % the harps, 25 % the three drums, 38 % Struck Rooms, 44 % Burst, 48 % and 75 % the two sheets. **Heavy; the sheets are too heavy.** Not measured on a quiet machine |
+| Parameter `world` (ID 140), state version 3 with readers for 2 and 1, ten presets, the hook in `Engine` (notes, audio, Freeze, bend, reset), the medium in the editor's picture, a control in the editor, both adapters, tests on the production engine (partitions, real time, state), benchmark, user guide, ADR 0009 | **NOT DONE** |
+
+The plan for the hook, decided: notes keep going through the voice bank (ledger, pedal, note ends); a note-on also
+strikes the world; the world's output replaces the voices' while `world` is not 0; "sounding" for the world is the
+bank's (so Release sets how long the body is fed and rings); Freeze stops the medium; a reset, a load or a Seed
+change resets the world.
+
 ## Next concrete action
 
-Owner: read CI on the pull request (Ubuntu under Xvfb and Windows MSVC have never run before); decide whether the
-fifth round's direction becomes the instrument's engine.
-Agent: on the owner's word, plan that engine as an ADR before building it; fix what CI finds.
+Agent: finish the World engine end to end as listed in the table above (the parameter and state version first,
+then the hook in `Engine`, the presets, the editor control, tests, benchmark, documents), and push to the open
+pull request.
+Owner: read CI on the pull request.

@@ -30,6 +30,7 @@ pub mod rt;
 pub mod state;
 pub mod trig;
 pub mod voice;
+pub mod world;
 
 /// Product name shown to hosts and users.
 pub const PRODUCT_NAME: &str = "Morphogenesis";
