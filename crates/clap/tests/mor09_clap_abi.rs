@@ -112,6 +112,7 @@ fn module_name(group: Group) -> &'static str {
         Group::Output => "Output",
         Group::Envelope => "Envelope",
         Group::Motion => "Motion",
+        Group::World => "World",
     }
 }
 
@@ -190,7 +191,7 @@ fn ports_latency_and_parameters_match_the_schema() {
 
     let params = handle.get_extension::<PluginParams>().expect("params extension");
     assert_eq!(params.count(&mut handle) as usize, PARAM_COUNT);
-    assert_eq!(PARAM_COUNT, 40);
+    assert_eq!(PARAM_COUNT, 41);
     for (i, d) in DESCRIPTORS.iter().enumerate() {
         let mut buf = ParamInfoBuffer::new();
         let info = params.get_info(&mut handle, i as u32, &mut buf).expect("param info");
@@ -201,12 +202,12 @@ fn ports_latency_and_parameters_match_the_schema() {
         assert_eq!((info.min_value, info.max_value, info.default_value), (d.min, d.max, d.default), "{}", d.key);
         assert!(info.flags.contains(ParamInfoFlags::IS_AUTOMATABLE), "{}", d.key);
         // The schema's whole-number parameters, and no other.
-        let stepped = matches!(d.id, P::Mode | P::Freeze | P::Seed | P::InjectRadius | P::ScanPath);
+        let stepped = matches!(d.id, P::Mode | P::Freeze | P::Seed | P::InjectRadius | P::ScanPath | P::World);
         assert_eq!(d.is_stepped(), stepped, "{}: the schema", d.key);
         assert_eq!(info.flags.contains(ParamInfoFlags::IS_STEPPED), stepped, "{}: stepped flag", d.key);
-        let named = matches!(d.id, P::Mode | P::ScanPath);
-        assert_eq!(matches!(d.unit, Unit::ModeName | Unit::PathName), named, "{}: the schema", d.key);
-        assert_eq!(info.flags.contains(ParamInfoFlags::IS_ENUM), named, "{}: the two name choices are enumerations", d.key);
+        let named = matches!(d.id, P::Mode | P::ScanPath | P::World);
+        assert_eq!(matches!(d.unit, Unit::ModeName | Unit::PathName | Unit::WorldName), named, "{}: the schema", d.key);
+        assert_eq!(info.flags.contains(ParamInfoFlags::IS_ENUM), named, "{}: the three name choices are enumerations", d.key);
         assert!(!info.flags.intersects(ParamInfoFlags::IS_BYPASS | ParamInfoFlags::IS_READONLY | ParamInfoFlags::IS_HIDDEN));
         // No polyphonic modulation or per-note automation is advertised.
         assert!(!info.flags.intersects(
@@ -262,7 +263,7 @@ fn ports_latency_and_parameters_match_the_schema() {
     assert_eq!(params.get_value(&mut handle, ClapId::new(999)), None);
     assert_eq!(params.get_value(&mut handle, ClapId::new(1)), None);
     assert_eq!(params.get_value(&mut handle, ClapId::new(99)), None);
-    assert_eq!(params.get_value(&mut handle, ClapId::new(140)), None);
+    assert_eq!(params.get_value(&mut handle, ClapId::new(141)), None);
 
     // Activated, the latency is the same, at another rate too.
     let proc_ = start_at(&mut inst, 96_000.0, 256);
@@ -734,11 +735,11 @@ fn state_is_the_core_document_round_trips_and_rejects_bad_input_untouched() {
     // A fresh instance saves exactly the core's default document.
     assert_eq!(save_state(&mut a), MorState::default().to_bytes(), "CLAP state bytes are the core state document");
     let text = String::from_utf8(save_state(&mut a)).unwrap();
-    assert!(text.contains("\"kind\": \"morphogenesis-state\"") && text.contains("\"version\": 2"), "{text}");
+    assert!(text.contains("\"kind\": \"morphogenesis-state\"") && text.contains("\"version\": 3"), "{text}");
     for d in DESCRIPTORS.iter() {
         assert!(text.contains(&format!("\"{}\": ", d.key)), "the document names {}", d.key);
     }
-    // A recipe, not a snapshot: the document is the 40 parameters and nothing of the field.
+    // A recipe, not a snapshot: the document is the 41 parameters and nothing of the field.
     assert!(text.len() < 1_024, "{} bytes", text.len());
     // Every factory preset and a few extreme patches survive a round trip through the ABI bit for bit.
     for (i, patch) in patches().iter().enumerate() {
@@ -772,8 +773,8 @@ fn state_is_the_core_document_round_trips_and_rejects_bad_input_untouched() {
         good[..good.len() / 2].to_vec(),
         oversized,
         vec![0xFF, 0xFE, b'{', b'}'],
-        changed("\"version\": 2", "\"version\": 3"),
-        changed("\"version\": 2", "\"version\": 2.0"),
+        changed("\"version\": 3", "\"version\": 4"),
+        changed("\"version\": 3", "\"version\": 3.0"),
         changed("morphogenesis-state", "morphogenesis-preset"),
         changed("morphogenesis-state", "attractor-state"),
         changed("\"evolution\"", "\"evolutionn\""),

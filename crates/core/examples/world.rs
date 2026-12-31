@@ -29,10 +29,10 @@ fn main() {
         for n in 0..frames {
             for (at, key) in [(24_000, 45u8), (192_000, 52), (384_000, 57)] {
                 if n == at {
-                    w.strike(key, 0.8, key_hz(key as f64));
+                    w.strike(key, 0.8, key_hz(key as f64), true);
                 }
             }
-            let (l, r) = w.tick(n < 528_000, false, 1.0);
+            let (l, r) = w.tick(n < 528_000, n < 528_000, false, 1.0);
             sum += l * l + r * r;
             peak = peak.max(l.abs()).max(r.abs());
         }

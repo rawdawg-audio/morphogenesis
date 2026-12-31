@@ -15,7 +15,7 @@
 use std::fmt::Write as _;
 
 /// Number of parameters.
-pub const PARAM_COUNT: usize = 40;
+pub const PARAM_COUNT: usize = 41;
 
 /// Which readout of the shared field a note plays (TDD §5). Latched at
 /// note-on; sounding notes keep theirs.
@@ -143,6 +143,8 @@ pub enum ParamId {
     SpectrumAngle = 37,
     SpectrumSpin = 38,
     DisturbRate = 39,
+    /// ADR 0009.
+    World = 40,
 }
 
 /// First host-visible parameter ID.
@@ -191,6 +193,7 @@ impl ParamId {
         ParamId::SpectrumAngle,
         ParamId::SpectrumSpin,
         ParamId::DisturbRate,
+        ParamId::World,
     ];
 
     /// Index into [`DESCRIPTORS`] and [`ParamValues`].
@@ -199,7 +202,7 @@ impl ParamId {
         self as usize
     }
 
-    /// Host-visible stable numeric ID (100…139).
+    /// Host-visible stable numeric ID (100…140).
     #[inline]
     pub const fn id(self) -> u32 {
         FIRST_ID + self as u32
@@ -277,6 +280,8 @@ pub enum Group {
     Envelope,
     /// The motion clock and what it moves in the chemistry (ADR 0006).
     Motion,
+    /// The World engine (ADR 0009).
+    World,
 }
 
 /// Unit, used for text formatting and parsing.
@@ -288,6 +293,8 @@ pub enum Unit {
     ModeName,
     /// A scan path name.
     PathName,
+    /// A world's name (`Off` for none).
+    WorldName,
     /// `Off` / `On`.
     OnOff,
     /// A whole number.
@@ -891,6 +898,19 @@ pub static DESCRIPTORS: [ParamDesc; PARAM_COUNT] = [
         2,
         "How often a held note disturbs the field again, each time a little further from its key's place, with the note's velocity and the current Injection and Radius. 0: only the note-on disturbs. Stops when the note is released.",
     ),
+    p(
+        P::World,
+        "world",
+        "World",
+        U::WorldName,
+        (0.0, crate::world::WORLDS as f64, 0.0),
+        Stepped,
+        S::Tick,
+        0.0,
+        G::World,
+        0,
+        "Off: the three engines play. Any other: an excitable medium that pushes, weighs down or damps one simulated body (a membrane, a stiff plate or sixty-four strings) is heard instead of them. One body, so one pitch: the last key played tunes it, up to about 500 Hz at 48 kHz. Changing it starts medium and body anew. Heavy on the processor.",
+    ),
 ];
 
 impl ParamDesc {
@@ -983,7 +1003,7 @@ impl ParamDesc {
     /// Unit text for hosts that show it separately from the number.
     pub fn unit_label(&self) -> &'static str {
         match self.unit {
-            Unit::None | Unit::ModeName | Unit::PathName | Unit::OnOff | Unit::Integer => "",
+            Unit::None | Unit::ModeName | Unit::PathName | Unit::WorldName | Unit::OnOff | Unit::Integer => "",
             Unit::Cells => "cells",
             Unit::Rate => "t/s",
             Unit::Seconds => "s",
@@ -1007,6 +1027,7 @@ impl ParamDesc {
             }
             Unit::ModeName => s.push_str(Mode::from_plain(v).name()),
             Unit::PathName => s.push_str(ScanPath::from_plain(v).name()),
+            Unit::WorldName => s.push_str(crate::world::NAMES[(v.round() as usize).min(crate::world::WORLDS)]),
             Unit::OnOff => s.push_str(if v >= 0.5 { "On" } else { "Off" }),
             Unit::Integer => {
                 let _ = write!(s, "{}", v.round() as i64);
@@ -1070,6 +1091,11 @@ impl ParamDesc {
                     {
                         return Some(m.index() as f64);
                     }
+                }
+            }
+            Unit::WorldName => {
+                if let Some(i) = crate::world::NAMES.iter().position(|n| lower == n.to_lowercase()) {
+                    return Some(i as f64);
                 }
             }
             Unit::OnOff => match lower.as_str() {
@@ -1190,6 +1216,12 @@ impl ParamValues {
         self.get(ParamId::Freeze) >= 0.5
     }
 
+    /// The world that plays, `1…10`, or 0 when the three engines do (ADR 0009).
+    #[inline]
+    pub fn world(&self) -> usize {
+        self.get(ParamId::World).clamp(0.0, crate::world::WORLDS as f64) as usize
+    }
+
     /// Injection radius in whole cells, 2…6.
     #[inline]
     pub fn inject_radius(&self) -> u32 {
@@ -1247,6 +1279,8 @@ mod tests {
             (137, "spectrum_angle", 0.0, 180.0, 0.0),
             (138, "spectrum_spin", -1.0, 1.0, 0.0),
             (139, "disturb_rate", 0.0, 8.0, 0.0),
+            // ADR 0009.
+            (140, "world", 0.0, 10.0, 0.0),
         ];
         for (i, (id, key, min, max, default)) in want.iter().enumerate() {
             let d = &DESCRIPTORS[i];
@@ -1259,7 +1293,7 @@ mod tests {
             assert!(d.is_valid_plain(d.default));
         }
         assert_eq!(ParamId::from_id(99), None);
-        assert_eq!(ParamId::from_id(140), None);
+        assert_eq!(ParamId::from_id(141), None);
         assert_eq!(ParamId::from_key("rate"), None);
         let mut keys: Vec<&str> = DESCRIPTORS.iter().map(|d| d.key).collect();
         keys.sort_unstable();
@@ -1326,7 +1360,9 @@ mod tests {
 
     #[test]
     fn text_formats_and_parses() {
-        let cases: [(ParamId, f64, &str); 12] = [
+        let cases: [(ParamId, f64, &str); 14] = [
+            (P::World, 0.0, "Off"),
+            (P::World, 4.0, "Struck Sheet"),
             (P::Mode, 1.0, "Spectrum"),
             (P::ScanPath, 2.0, "Trefoil Trace"),
             (P::Freeze, 1.0, "On"),
@@ -1369,6 +1405,8 @@ mod tests {
         assert_eq!(v.seed(), 2026);
         assert!(!v.frozen());
         assert_eq!(v.inject_radius(), 4);
+        assert_eq!((v.world(), v.with(P::World, 10.0).world(), v.with(P::World, 99.0).world()), (0, 10, 10));
+        assert_eq!(P::World.desc().parse_plain(" footsteps "), Some(10.0));
         let v = v.with(P::Mode, 2.0).with(P::Freeze, 1.0).with(P::ScanPath, 1.0).with(P::Seed, 70_000.0);
         assert_eq!((v.mode(), v.scan_path(), v.seed(), v.frozen()), (Mode::Colony, ScanPath::FigureEight, 65_535, true));
         assert!((v.normalized(P::Seed) - 1.0).abs() < 1e-15);

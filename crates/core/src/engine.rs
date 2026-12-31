@@ -18,6 +18,11 @@
 //! The output therefore depends on the event timeline and never on how a
 //! host cuts that timeline into blocks. There is no latency.
 //!
+//! While the World parameter is not 0 (ADR 0009) step 4 is the World
+//! engine's: the voices still run, unheard, because they are the note
+//! ownership (ledger, pedal, envelopes, note ends), and whether any of them
+//! sounds is what tells the world that a note is down or in its release.
+//!
 //! The call admission, the event loop and the output stage are adapted from
 //! Attractor's `engine.rs` (ADR 0001, provenance).
 
@@ -33,6 +38,7 @@ use crate::readout::telemetry::{at, flags, FieldFrame, FRAME_WORDS};
 use crate::readout::wavetable::{MIPS, TABLE};
 use crate::readout::{ReadoutInput, Readouts, LOW_CONTRAST};
 use crate::voice::{BankStats, Controls, NoteEnd, NoteStart, VoiceBank, PULSE_REACH, PULSE_TURN, STEAL_FADE};
+use crate::world::{World, RING_OUT_SECONDS};
 use std::fmt;
 
 /// Time constant of pitch-bend smoothing in milliseconds (in semitones).
@@ -249,6 +255,10 @@ pub struct Engine {
     clock: Clock,
     readouts: Readouts,
     bank: VoiceBank,
+    /// The World engine (ADR 0009): heard instead of the voices while the World parameter is not 0.
+    world: World,
+    /// The channel of the note that last struck the world: its bend bends the body.
+    world_channel: usize,
     /// A new seed or a state load asked for the field to be initialized on the next tick.
     reinit: bool,
     /// The field changed since the readouts last measured it.
@@ -325,6 +335,8 @@ impl Engine {
             clock: Clock::new(fs as u32),
             readouts: Readouts::new(fs),
             bank: VoiceBank::new(),
+            world: World::new(fs),
+            world_channel: 0,
             reinit: false,
             field_dirty: false,
             last_input: ReadoutInput::default(),
@@ -363,6 +375,7 @@ impl Engine {
         e.chemistry_last_tick = e.chemistry();
         e.last_input = e.readout_input();
         e.readouts.prepare(&e.field, &e.last_input);
+        e.world.select(clean.world(), clean.seed());
         Ok(e)
     }
 
@@ -388,6 +401,11 @@ impl Engine {
     #[doc(hidden)]
     pub fn bank_mut(&mut self) -> &mut VoiceBank {
         &mut self.bank
+    }
+
+    /// The World engine.
+    pub fn world(&self) -> &World {
+        &self.world
     }
 
     /// The shared field.
@@ -537,13 +555,26 @@ impl Engine {
     /// parameter's [`Scope`]. A Seed that differs from the current one
     /// forgets the pending injection and schedules the field to restart
     /// from it on the next tick; turning Freeze on forgets the pending
-    /// injection.
+    /// injection. A Seed or a World that differs starts the World engine's
+    /// medium and body anew at this very sample (ADR 0009).
     #[inline]
     pub fn set_param(&mut self, id: P, plain: f64) {
-        let Some(v) = id.desc().sanitize_plain(plain) else { return };
+        if self.store(id, plain) {
+            match id {
+                P::World => self.world.select(self.values.world(), self.values.seed()),
+                P::Seed => self.world.reseed(self.values.seed()),
+                _ => {}
+            }
+        }
+    }
+
+    /// [`set_param`](Self::set_param) without the World engine's part. `true` if the value changed.
+    #[inline]
+    fn store(&mut self, id: P, plain: f64) -> bool {
+        let Some(v) = id.desc().sanitize_plain(plain) else { return false };
         let old = std::mem::replace(&mut self.values.0[id.index()], v);
         if v == old {
-            return;
+            return false;
         }
         match id {
             P::Seed => {
@@ -555,6 +586,7 @@ impl Engine {
         }
         self.targets[id.index()] = smoothed_quantity(id, v);
         self.gliding = true;
+        true
     }
 
     fn release_samples(&self) -> u32 {
@@ -593,11 +625,18 @@ impl Engine {
                         if self.injection_open() {
                             self.field.inject(key, velocity, self.values.get(P::Injection), self.values.inject_radius(), self.ticks as u32);
                         }
+                        // And it strikes the world, if one plays: the body takes this key's pitch and this
+                        // channel's bend. A frozen medium is not kicked (the body is still plucked).
+                        if self.world.kind() != 0 {
+                            self.world_channel = channel as usize & (CHANNELS - 1);
+                            self.world.strike(key, velocity, key_hz(key as f64), !self.values.frozen());
+                        }
                     }
                     None => {
                         // The ledger was full: everything was dropped (fail closed).
                         self.clear_bends();
                         self.field.discard_pending();
+                        self.world.hush();
                     }
                 }
             }
@@ -605,7 +644,10 @@ impl Engine {
                 let n = self.release_samples();
                 self.bank.note_off(origin, &addr, n, self.smooth[P::Sustain.index()]);
             }
-            EventKind::NoteChoke { addr } => self.bank.choke(&addr),
+            EventKind::NoteChoke { addr } => {
+                self.bank.choke(&addr);
+                self.hush_world_if_cut();
+            }
             EventKind::PitchBend { channel, value } => {
                 let c = channel as usize & (CHANNELS - 1);
                 self.bend_target[c] = flush_tiny(value.clamp(-1.0, 1.0) as f64) * BEND_RANGE;
@@ -619,7 +661,10 @@ impl Engine {
                 let n = self.release_samples();
                 self.bank.all_notes_off(channel, n, self.smooth[P::Sustain.index()]);
             }
-            EventKind::AllSoundOff { channel } => self.bank.all_sound_off(channel),
+            EventKind::AllSoundOff { channel } => {
+                self.bank.all_sound_off(channel);
+                self.hush_world_if_cut();
+            }
             EventKind::ResetControllers { channel } => {
                 let c = channel as usize & (CHANNELS - 1);
                 self.bend_target[c] = 0.0;
@@ -627,6 +672,14 @@ impl Engine {
                 let n = self.release_samples();
                 self.bank.set_sustain(channel, false, n, self.smooth[P::Sustain.index()]);
             }
+        }
+    }
+
+    /// A choke that leaves no voice stops the world's body too: a cut is a cut.
+    #[inline]
+    fn hush_world_if_cut(&mut self) {
+        if self.bank.active_voices() == 0 {
+            self.world.hush();
         }
     }
 
@@ -779,6 +832,9 @@ impl Engine {
     #[inline(always)]
     fn frame(&mut self) -> (f32, f32) {
         self.advance_timeline();
+        if self.world.kind() != 0 {
+            return self.world_frame();
+        }
         if !self.bank.is_sounding() {
             // Exact silence when nothing plays, whatever the field does.
             self.readouts.advance();
@@ -787,13 +843,44 @@ impl Engine {
         let controls = self.controls();
         let (l, r) = self.bank.tick(&controls, &self.bend_ratio, &self.readouts);
         self.readouts.advance();
+        self.output(l, r)
+    }
+
+    /// Step 4 of a sample while a world plays (ADR 0009). The voices run unheard: they are the note ownership,
+    /// and "a note is down or in its release" is exactly "the bank is sounding". The world's two pickups are the
+    /// sample. Nothing sounding and the body still: exactly zero, whatever the medium does.
+    #[inline(never)]
+    fn world_frame(&mut self) -> (f32, f32) {
+        let sounding = self.bank.is_sounding();
+        if sounding {
+            let controls = self.controls();
+            let _ = self.bank.tick(&controls, &self.bend_ratio, &self.readouts);
+        }
+        self.readouts.advance();
+        // The body rings its full time while a key is down; the medium may push until the release has ended.
+        let held = sounding && self.bank.any_down();
+        let (l, r) = self.world.tick(held, sounding, self.values.frozen(), self.bend_ratio[self.world_channel]);
+        if l == 0.0 && r == 0.0 {
+            return (0.0, 0.0);
+        }
+        self.output(l, r)
+    }
+
+    /// The output stage: the Output gain, the finite check, the meters, the soft ceiling.
+    #[inline(always)]
+    fn output(&mut self, l: f64, r: f64) -> (f32, f32) {
         let gain = self.smooth[P::OutputDb.index()];
         let (pl, pr) = ((l * gain) as f32, (r * gain) as f32);
         if !(pl.is_finite() && pr.is_finite()) {
             // Never expected: every voice contribution is checked before it
-            // is summed. Silence, everything ended, and a count.
+            // is summed, and the world's medium and body are bounded
+            // (ADR 0009). Silence, everything ended, the world started
+            // anew, and a count.
             self.output_faults = self.output_faults.saturating_add(1);
             self.bank.panic();
+            if self.world.kind() != 0 {
+                self.world.reset();
+            }
             return (0.0, 0.0);
         }
         let pre = pl.abs().max(pr.abs());
@@ -873,10 +960,14 @@ impl Engine {
         let in_block = list.last().is_none_or(|e| (e.offset as usize) <= frames);
         if events.overflowed() || !ordered || !in_block {
             self.reject();
-            // The field stays on its timeline; nothing is rendered.
+            // The field stays on its timeline, and so does a world's medium; nothing is rendered.
+            let frozen = self.values.frozen();
             for _ in 0..frames {
                 self.advance_timeline();
                 self.readouts.advance();
+                if self.world.kind() != 0 {
+                    let _ = self.world.tick(false, false, frozen, 1.0);
+                }
             }
             left.fill(0.0);
             right.fill(0.0);
@@ -905,6 +996,7 @@ impl Engine {
     /// the field are untouched.
     pub fn panic(&mut self) {
         self.bank.panic();
+        self.world.hush();
         for c in 0..CHANNELS {
             if self.bend_target[c] != 0.0 || self.bend[c] != 0.0 {
                 self.bend_target[c] = 0.0;
@@ -926,6 +1018,7 @@ impl Engine {
     fn reject(&mut self) {
         self.rejected_calls = self.rejected_calls.saturating_add(1);
         self.bank.panic();
+        self.world.hush();
         self.clear_bends();
         self.field.discard_pending();
     }
@@ -955,9 +1048,11 @@ impl Engine {
     /// with no reseed or injection pending, and the readouts have settled
     /// on it: until an event arrives the output is exactly zero and no
     /// state changes, so a host may stop calling `process` without changing
-    /// what the next note sounds like. An evolving field is never idle.
+    /// what the next note sounds like. An evolving field is never idle,
+    /// and neither is a world whose medium runs or whose body still moves.
     pub fn is_idle(&self) -> bool {
         !self.bank.is_sounding()
+            && !(self.world.kind() != 0 && (!self.values.frozen() || self.world.ringing()))
             && self.controls_settled()
             && !self.field_evolving()
             && !self.reinit
@@ -986,6 +1081,8 @@ impl Engine {
         self.snap_controls();
         self.field.reset(self.values.seed());
         self.motion.restart(self.values.seed());
+        self.world.select(self.values.world(), self.values.seed());
+        self.world_channel = 0;
         self.clock.reset();
         self.reinit = false;
         self.field_dirty = false;
@@ -1020,19 +1117,25 @@ impl Engine {
     /// forgotten. Sounding notes keep playing with the engine they started
     /// with, their phase and their envelope; the continuous controls glide
     /// to the restored values; the readouts crossfade to the new field over
-    /// one tick.
+    /// one tick. The World engine's medium and body start anew at once,
+    /// like the field a recipe: a body that was ringing is still, and it
+    /// sounds again with the next note.
     pub fn restore(&mut self, values: &ParamValues) {
         for id in P::ALL {
-            self.set_param(id, values.get(id));
+            self.store(id, values.get(id));
         }
         self.field.discard_pending();
         self.reinit = true;
+        self.world.select(self.values.world(), self.values.seed());
     }
 
     /// See [`Tail`].
     pub fn tail(&self) -> Tail {
         if self.bank.any_held() {
             Tail::Infinite
+        } else if self.world.kind() != 0 {
+            // After the release the body rings down by itself.
+            Tail::Frames(release_tail_frames(self.spec.sample_rate) + (RING_OUT_SECONDS * self.spec.sample_rate).ceil() as u64)
         } else {
             Tail::Frames(release_tail_frames(self.spec.sample_rate))
         }
@@ -1069,6 +1172,9 @@ impl Engine {
         }
         if self.smooth[P::Evolution.index()] <= 0.0 {
             f |= flags::STOPPED;
+        }
+        if self.world.kind() != 0 {
+            f |= flags::WORLD;
         }
         f
     }
@@ -1148,10 +1254,20 @@ impl Engine {
             put(b + 3, mark.amount.to_bits());
             put(b + 4, mark.tick);
         }
-        let (u, v) = (self.field.u(), self.field.v());
-        for i in 0..crate::field::CELLS {
-            put(at::U + i, f(u[i]));
-            put(at::V + i, f(v[i]));
+        if self.world.kind() != 0 {
+            // A world plays: the picture is its medium (ADR 0009). Where it conducts, and how far each cell
+            // is above rest.
+            for i in 0..crate::field::CELLS {
+                let (x, y) = (i % crate::field::N, i / crate::field::N);
+                put(at::U + i, if self.world.is_open(x, y) { 1.0f32 } else { 0.0 }.to_bits());
+                put(at::V + i, self.world.raised(x, y).to_bits());
+            }
+        } else {
+            let (u, v) = (self.field.u(), self.field.v());
+            for i in 0..crate::field::CELLS {
+                put(at::U + i, f(u[i]));
+                put(at::V + i, f(v[i]));
+            }
         }
         put(at::PATH_MORPH, f(input.motion.morph));
         put(at::PATH_ANGLE, f(input.motion.angle));

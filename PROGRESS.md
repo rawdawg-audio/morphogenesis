@@ -5,7 +5,8 @@ The plugin is **build-ready and not release-ready**: mandatory gates are open (s
 
 All work is on the branch `impl/morphogenesis-v0.1`, branched from `main` at `81a75e4`. **On 2026-12-31 the owner
 asked for the branch to be pushed and a pull request opened against `main`; CI runs there for the first time. There
-is no tag and no release.** Statements below that nothing is pushed describe the day they were written. Development machine: 12th Gen Intel Core
+is no tag and no release.** Pull request 1 was merged the same day (`545bf1a`); the World engine (ADR 0009) was
+finished after that and is committed locally only. Statements below that nothing is pushed describe the day they were written. Development machine: 12th Gen Intel Core
 i7-12650H, WSL2 (Linux 5.15.167.4-microsoft-standard-WSL2) on Windows 11, Rust 1.99.0, WSLg display (`DISPLAY=:0`,
 software OpenGL), no sound card, shared with other workloads. Everything below was run on 2026-12-30.
 
@@ -32,6 +33,7 @@ software OpenGL), no sound card, shared with other workloads. Everything below w
 | 7 | MOR-08 editor, MOR-11 presets | done; seven real screenshots; 238-file listening set |
 | 8 | MOR-12/13/14 | resilience tests, 30-minute soak (core and both packaged ABIs), mutation check, packages, ABI smoke, licence audit, Windows (gnu) run, a local release replay and the rawDAWg journey (both formats, Linux) done |
 | 9 | MOR-15 owner listening | first listening 2026-12-30: **fail** (static, similar presets); motion added in answer (ADR 0006). Second listening the same day, held notes: several presets inaudible (the six Colony presets); Colony amended and its presets rebuilt in answer (ADR 0004, amendment 1). The third set has not been heard |
+| 10 | The World engine (ADR 0009): the direction the owner chose from the fifth offline round | built end to end on 2026-12-31 (parameter 140, state version 3, the hook, ten presets, editor, both formats, tests, benchmark case, renders); **not heard in the plugin**; one owner decision open (the medium's rate limit) |
 
 The gate table is `docs/verification/README.md`; measured numbers are in `docs/verification/acceptance.md` and the
 ADRs.
@@ -149,8 +151,11 @@ host: an instrument track with Morphogenesis; any effect after it (Mutation, Eve
 4. Whether to push the branch (which starts CI: the only way to get MSVC and Xvfb evidence), and whether validators
    may be downloaded and run.
 5. The CLAP `NOTE_END` rule for notes without IDs (ADR 0005): keep the header's rule, or Attractor's.
-6. Listening (MOR-15).
-7. The development environment printed "AI Notice file not found in project root … projects using AI-generated
+6. Listening (MOR-15), now also of the World engine.
+7. **The World engine's medium rate limit** (ADR 0009, `docs/verification/world.md`): one step per sample keeps
+   the cost down and takes Struck Rooms, Struck Sheet and Burst away from their scenes above A2 (Burst: 30 dB on
+   A4). Keep, raise, or another remedy.
+8. The development environment printed "AI Notice file not found in project root … projects using AI-generated
    code should include an AI_NOTICE.md file". No such file was created: whether this repository should carry one
    is the owner's call.
 
@@ -323,22 +328,96 @@ suite 361 passed, 0 failed, 21 targets (`docs/verification/logs/cargo-test-linux
 ABI smoke test of the Linux package passed. Not rerun for this push: the Windows (gnu) suite, the soak, the
 benchmark, the full mutation run (no code of the plugin's audio path changed since they ran).
 
-### The World engine in the plugin: started, not finished (2026-12-31)
+### The World engine in the plugin: built end to end (2026-12-31, ADR 0009)
 
-The owner asked for the fifth round's direction to be built into the plugin end to end, with its sounds as
-presets. **State: the engine exists in the core and is not yet reachable from the plugin.**
+**State: reachable from the editor and from host automation in both formats, saved and reloaded, tested; not heard
+by anyone in the plugin; one decision open for the owner.** The plugin stays not release-ready (the open gates
+above, plus the ones in this section).
 
 | Item | State |
 |---|---|
-| `crates/core/src/world.rs`: the excitable medium and the three bodies (membrane, plate, harp), ten worlds with the fifth round's settings, single precision, no allocation after `World::new`, deterministic | done; 2 unit tests (every world sounds, is bounded, repeats bit for bit, ends in exact silence; a frozen medium changes what is heard) |
-| A fault found on the way: in single precision a free body's uniform slide fed on its own rounding and grew fourfold every eighth of a second | fixed: the slide is taken out every sample |
-| Cost (`cargo run --release -p morphogenesis-core --example world`, as multiples of one Gray–Scott substep, about 14 µs when the machine is quiet) | 0.2 to 1.1 substeps **per sample**, measured before the medium was limited to one step a sample: about 14 % of a core for Footsteps, 19 % the harps, 25 % the three drums, 38 % Struck Rooms, 44 % Burst, 48 % and 75 % the two sheets. **Heavy; the sheets are too heavy.** Not measured on a quiet machine |
-| Parameter `world` (ID 140), state version 3 with readers for 2 and 1, ten presets, the hook in `Engine` (notes, audio, Freeze, bend, reset), the medium in the editor's picture, a control in the editor, both adapters, tests on the production engine (partitions, real time, state), benchmark, user guide, ADR 0009 | **NOT DONE** |
+| Parameter `world` (ID 140, stepped 0…10, a named list); `PARAM_COUNT` 41 | done |
+| State and preset documents version 3 (41 keys); versions 2 (40 keys) and 1 (27 keys) still read strictly, World off | done (`mor07_state`, 18 tests) |
+| The hook in `Engine`: notes through the voice bank (unheard while a world plays), a note-on strikes the world, the world's sample replaces the voices', Freeze stops the medium, pitch bend of the note's channel, a change of World or Seed, a load and a reset start it anew, cuts stop the body | done (`mor14_world`, 11 tests on the production engine) |
+| Ten presets (`presets::WORLD`, one per world: World, Sustain 1, Release 4 s, Output −3 dB); `FACTORY` and `mor11_factory` untouched | done; in the editor's menu (their own group, the arrows go through all 28) and in `cargo xtask render --preset` |
+| Editor: the World control, the header says which world plays, the field picture is the medium (walls in grey) from the audio thread's frame, labelled | done (`mor08_editor`, 32 tests) |
+| CLAP and VST3: 41 parameters, World a named list, state through the real entry points | done (`mor09_clap_abi` 22, `mor10_vst3_abi` 29; `cargo xtask abi-smoke` on the package: passed) |
+| Benchmark case per world (`cargo xtask bench --world-only`) | done; measured under heavy load only, see below |
+| Renders of the ten presets on their scenes' phrases, `artifacts/world/` (not committed), compared with `artifacts/excitable5/` | done: `docs/verification/world.md` |
+| ADR 0009, user guide, changelog, README, AGENTS.md (41 parameters, version 3) | done |
 
-The plan for the hook, decided: notes keep going through the voice bank (ledger, pedal, note ends); a note-on also
-strikes the world; the world's output replaces the voices' while `world` is not 0; "sounding" for the world is the
-bank's (so Release sets how long the body is fed and rings); Freeze stops the medium; a reset, a load or a Seed
-change resets the world.
+**Found and fixed on the way (all in `crates/core/src/world.rs`, each with a test and a mutant):**
+
+* *Retuning pumped the body.* Found by `mor12_resilience` (the soak) and `mor06_realtime`, whose random patches and
+  events now include World: a new key multiplied what a ringing body held (an octave up: four times), alternating
+  keys drove it to 2·10³⁷ and the output-fault counter tripped. Now a body that becomes stiffer is scaled down; a
+  new note never adds energy by retuning. An octave tremolo would have done the same in ordinary playing.
+* *No bound on the body*, and *kicks piling up on one place* could take the medium out of the range where its step
+  is stable (three notes on one key). Both are bounded now (`BODY_CEILING`, `KICK_CEILING`).
+* *A held note could decay into subnormal numbers* (seventy seconds on Remembering Drum). The body is set to rest
+  below 1e-20.
+* *Motion below the stillness threshold stayed in the body* for the next note. Dropped when a note ends.
+* *The body's feedback on the medium was `w/(1+|w|)`, not the scenes' `tanh`.* Now `tanh` within 1 % (a continued
+  fraction, no library call); Burst's first note correlates 0.975 with its scene's (0.81 before).
+* *The ring and the push were both tied to "a note sounds".* In the scenes the ring followed the key and the push
+  never stopped. Now the ring follows the key and the push lasts until the release has ended.
+
+**Open, for the owner (ADR 0009, `docs/verification/world.md`):**
+
+1. **The medium's rate limit decides whether three presets are their scenes.** `world.rs` steps the medium at most
+   once per sample (set for cost before this work, and given to it as an accepted limitation). In the scenes there
+   was no limit. With it, Struck Rooms, Struck Sheet and Burst do not follow the key above A2: Burst is 30 dB
+   below its scene on A4 and 24 dB on C5, Struck Sheet 10 to 13 dB on E4, C4 and A4. With the limit lifted (an
+   experiment, not committed) Burst and Struck Rooms are within 0.5 dB of their scenes. Lifting it costs the
+   medium's work times the pitch ratio (4.8 at C5). Keep 1, raise it (2, 3, 5), or something else: not decided.
+2. **Listening** (MOR-15): nobody has heard the World engine in the plugin.
+3. Whether the retuning rule (the old ring gets quieter when a higher key is struck) is acceptable to the ear; it
+   is what keeps the body bounded.
+
+**Cost** (`docs/verification/bench-world.md`, `cargo xtask bench --world-only --seconds 10`): in the run recorded there (the final code; load average 10 to 18 from other sessions; the classic reference case of the
+same run took 2.8 times its quiet-machine mean, 678 µs against the 240 µs of `bench.md`) **no world met the
+5.333 ms deadline on every block**: mean time per block 76 % (Spiral Harp), 80 % (Footsteps), 84 % (Ring Harp),
+89 % (Struck Rooms), 102 to 104 % (the three drums), 112 % (Beaten Sheet), 126 % (Burst) and **151 % (Struck
+Sheet)** of the deadline; blocks over it from 66 of 1875 (Spiral Harp) to 1875 of 1875 (Struck Sheet). Three
+earlier runs of the day, under other loads, gave between 39 % and 203 % for the same worlds: on this machine today
+the load decides these numbers, and they are not a measurement of the plugin alone. A measure that does not depend
+on the load as much, `cargo run --release -p morphogenesis-core --example world`, times each world against one
+Gray–Scott substep taken in the same run (run once, on the build before a last lint-only change): 0.37 (Spiral Harp), 0.39 (Ring Harp), 0.43 (Footsteps), 0.51 (Damped
+Drum), 0.53 (Sinking Drum), 0.61 (Remembering Drum), 0.66 (Struck Rooms), 0.75 (Beaten Sheet), 0.98 (Burst) and
+1.24 (Struck Sheet) substeps per sample. With the 10 to 14 µs a substep took here when the machine was quieter,
+that is roughly 18 to 25 % of a core for the lightest and 60 to 85 % for Struck Sheet at 48 kHz: **an estimate,
+not a measurement. Heavy; Struck Sheet and Burst are the heaviest; nothing here shows that any world plays in
+real time at a small buffer.** A benchmark on a quiet machine is open.
+
+**Gate runs for this work (2026-12-31, this machine, load average between 14 and 70 from other sessions and from
+these runs themselves):**
+
+| Command | Exit | Result |
+|---|---:|---|
+| `cargo fmt --all -- --check` | 0 | clean |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` (and `--target x86_64-pc-windows-gnu`) | 0 | clean |
+| `MOR_REQUIRE_DISPLAY=1 DISPLAY=:0 LIBGL_ALWAYS_SOFTWARE=1 cargo test --workspace --locked --no-fail-fast` | 0 | **380 passed, 0 failed** in 22 targets (`docs/verification/logs/cargo-test-linux.txt`); `python3 scripts/check_test_inventory.py` on that log: exit 0. An earlier run of the day failed one time-based unit test of the soak tool (it counts interruptions in four seconds of wall clock; a round that plays a world gets through fewer blocks): the test now runs two four-second rounds, thresholds unchanged |
+| `cargo build --workspace --release --locked` | 0 | |
+| `cargo deny --offline check licenses sources` | 0 | "licenses ok, sources ok" (no dependency changed) |
+| `cargo xtask package` | 0 | `dist/morphogenesis-0.1.0-linux-x86_64` (not committed) |
+| `cargo xtask abi-smoke --package dist/morphogenesis-0.1.0-linux-x86_64 --expect-version 0.1.0` | 0 | passed |
+| `python3 scripts/test_release_scripts.py` | 0 | 51 tests |
+| `python3 scripts/mutation_check.py --check` | 0 | 351 mutations, every pattern found exactly once |
+| `python3 scripts/mutation_check.py --offline --no-widen --jobs 3 --only <the 23 mutants of ADR 0009 and the 4 repointed at refactored code>` | 0 | **27 of 27 killed**, each by the test meant to guard it, on the final tree (not the full run: 325 mutants of the list were not part of it) |
+| `cargo xtask render --preset <each World preset> --input <its scene's phrase> --seconds 60 --release-seconds 25` | 0 | ten files, each ends in exact silence, 0 protection frames, 0 faults |
+
+**NOT RUN at this revision:** the full mutation run (`docs/verification/mutation.md` is the earlier tree's); the
+full benchmark with the packaged adapters and the ten-minute target case (`docs/verification/bench.md` is the
+earlier tree's: the classic engines' path gained one branch per sample and was not re-measured beyond one
+reference row in `bench-world.md`); the 30-minute soak (its random rounds now play worlds; its unit test and
+`mor12_resilience` ran); `scripts/windows_gnu_tests.sh`; the listening set; rawDAWg; validators. The fuzz and soak
+suites take several times longer than before because they play worlds.
+
+**Blocked for me, reported:** the session's permission classifier refused a command that would have added standing
+rules about the World engine to `AGENTS.md` (the rule that World is step 4 of a sample and nothing else, its three
+bounds, and two pitfalls: the fuzz suites play worlds; retuning a ringing body adds energy). `AGENTS.md` therefore
+has the counts, the version and the file table, and not those rules; they are in ADR 0009. Adding them is the
+owner's to ask for.
 
 ### CI, first run ever (pull request 1, commit `d618ada`, 2026-12-31)
 
@@ -348,9 +427,20 @@ table with the platform's own `sin` to 1e-15, and MSVC's `sin` differs from glib
 The tolerance of that one comparison is now 3e-15, with the reason next to it; nothing in the engine changed. The
 rerun on the next push has not been read yet.
 
+Second run (commit `39c4bb5`, read 2026-12-31 with `gh pr view 1 --json statusCheckRollup`): Ubuntu x86_64, Windows
+x64 and the licence audit all **pass**. **Pull request 1 was then merged** into `main` (merge commit `545bf1a`,
+2026-12-31T07:23:15Z) and its branch was removed from the remote while the World engine was being finished.
+
+**The World engine's commits are therefore on the local branch `impl/morphogenesis-v0.1` only, on top of `39c4bb5`:
+not pushed, on no pull request, and CI has not built them** (so: no Windows or MSVC result for the World engine;
+`cargo clippy --target x86_64-pc-windows-gnu` is clean here). The instruction for this work was to push to the
+open pull request; with that one merged, pushing the branch again and opening a new pull request is the owner's
+to say.
+
 ## Next concrete action
 
-Agent: finish the World engine end to end as listed in the table above (the parameter and state version first,
-then the hook in `Engine`, the presets, the editor control, tests, benchmark, documents), and push to the open
-pull request.
-Owner: read CI on the pull request.
+Owner: say where the World engine's commits go (pull request 1 is merged; they are local). Listen to the ten
+World presets in a host (or to `artifacts/world/` against `artifacts/excitable5/`), and decide the medium's rate
+limit (ADR 0009).
+Agent, after that: apply the decision and re-measure cost on a quiet machine; rerun the full mutation check, the
+full benchmark, the soak and the Windows (gnu) suite at the final revision.

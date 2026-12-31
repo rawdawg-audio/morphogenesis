@@ -6,8 +6,8 @@
 //! ```json
 //! {
 //!   "kind": "morphogenesis-state",
-//!   "version": 2,
-//!   "params": { "mode": 0, "feed": 0.035, "kill": 0.06, … all 40 keys, plain units … }
+//!   "version": 3,
+//!   "params": { "mode": 0, "feed": 0.035, "kill": 0.06, … all 41 keys, plain units … }
 //! }
 //! ```
 //!
@@ -29,10 +29,11 @@
 //! a new value before anything is applied, so a rejected document changes
 //! nothing.
 //!
-//! **Version 2** (ADR 0006) holds the forty parameters and is what is
-//! written. **Version 1** held the first twenty-seven and is still read:
-//! exactly those keys, the thirteen motion parameters at their defaults,
-//! which is the sound a version 1 patch had.
+//! **Version 3** (ADR 0009) holds the forty-one parameters and is what is
+//! written. **Version 2** (ADR 0006) held the first forty and **version 1**
+//! the first twenty-seven; both are still read: exactly their keys, the
+//! later parameters at their defaults (the motion controls at 0, World
+//! off), which is the sound such a patch had.
 
 use crate::params::{ParamId, ParamValues, DESCRIPTORS, PARAM_COUNT};
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
@@ -44,7 +45,9 @@ pub const STATE_KIND: &str = "morphogenesis-state";
 /// `kind` of a preset document.
 pub const PRESET_KIND: &str = "morphogenesis-preset";
 /// The schema version that is written.
-pub const STATE_VERSION: u64 = 2;
+pub const STATE_VERSION: u64 = 3;
+/// Parameters of a version 2 document: the first forty of the schema.
+pub const V2_PARAMS: usize = 40;
 /// Parameters of a version 1 document: the first twenty-seven of the schema.
 pub const V1_PARAMS: usize = 27;
 /// Largest accepted document in bytes (64 KiB).
@@ -82,7 +85,7 @@ impl fmt::Display for StateError {
             StateError::TooLarge(n) => write!(f, "document is {n} bytes; the limit is {MAX_STATE_BYTES}"),
             StateError::Malformed(e) => write!(f, "not a valid document: {e}"),
             StateError::WrongKind => write!(f, "not a Morphogenesis document of the expected kind"),
-            StateError::UnsupportedVersion => write!(f, "unsupported document version (this build reads versions 1 and {STATE_VERSION})"),
+            StateError::UnsupportedVersion => write!(f, "unsupported document version (this build reads versions 1 to {STATE_VERSION})"),
             StateError::MissingKey(k) => write!(f, "`{k}` is missing"),
             StateError::UnknownKey(k) => write!(f, "`{k}` is not part of this document version"),
             StateError::BadValue(k) => write!(f, "`{k}` has the wrong type or is out of range"),
@@ -201,6 +204,7 @@ fn check_envelope(doc: &J, kind: &str, required: &[&str], optional: &[&str]) -> 
     let count = match doc.get("version") {
         // An integer token only: `1.0` or `1e0` is not a version.
         Some(J::Int(v)) if *v == STATE_VERSION as f64 => PARAM_COUNT,
+        Some(J::Int(v)) if *v == 2.0 => V2_PARAMS,
         Some(J::Int(v)) if *v == 1.0 => V1_PARAMS,
         _ => return Err(StateError::UnsupportedVersion),
     };
@@ -220,8 +224,8 @@ fn check_envelope(doc: &J, kind: &str, required: &[&str], optional: &[&str]) -> 
 
 /// Reads the `params` object: exactly the first `count` keys of the schema
 /// (all of them for the current version), each a finite number inside its
-/// range, whole where the parameter is discrete. Parameters a version 1
-/// document does not have take their defaults.
+/// range, whole where the parameter is discrete. Parameters an older
+/// version's document does not have take their defaults.
 fn params_from(doc: &J, count: usize) -> Result<ParamValues, StateError> {
     let J::Obj(entries) = doc.get("params").ok_or_else(|| StateError::MissingKey("params".into()))? else {
         return Err(StateError::BadValue("params".into()));

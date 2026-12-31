@@ -27,9 +27,9 @@ pub struct Scenario {
     pub frames: u64,
 }
 
-pub const NAMES: [&str; 17] = [
+pub const NAMES: [&str; 20] = [
     "note", "low", "mid", "high", "tour", "chord", "repeat", "sustain", "drone", "regions", "bend", "pedal", "velocity", "octaves",
-    "steal", "key<N>", "silence",
+    "steal", "hits", "sparse", "long", "key<N>", "silence",
 ];
 
 /// What `--release-seconds` is when it is not given: the longest release
@@ -157,6 +157,23 @@ pub fn build(name: &str, rate: f64, seconds: f64) -> Res<Scenario> {
             }
             t.at(hold, EventKind::NoteOff { origin: Origin::Midi, addr: NoteAddr::ALL });
             "Forty overlapping notes that are never released until the end: thirty-two of them steal a voice".to_owned()
+        }
+        "hits" | "sparse" | "long" => {
+            // The phrases the fifth offline round was rendered with (ADR 0008), so that a World preset can be
+            // compared with the scene it came from: at 60 seconds the times are that round's.
+            let (phrase, what) = match name {
+                "hits" => (crate::excitable::HITS, "thirty-one short notes at uneven distances, some in quick succession"),
+                "sparse" => (crate::excitable::SPARSE, "twelve notes of three seconds with two of nothing after each"),
+                _ => (crate::excitable::LONG, "four long notes: A2, E3, A3, A2"),
+            };
+            let scale = seconds / 60.0;
+            hold = 0;
+            for (from, to, key) in phrase {
+                let (start, end) = (s(from * scale), s(to * scale));
+                t.note(start, (end - start).max(1), 0, *key, 1.0);
+                hold = hold.max(end);
+            }
+            format!("{what}, at velocity 1.0: the phrase `{name}` of the fifth offline round (its times at 60 seconds; they scale with the duration)")
         }
         "silence" => "no notes: the instrument idles (the field still evolves)".to_owned(),
         other => match other.strip_prefix("key").and_then(|n| n.parse::<u8>().ok()).filter(|k| *k < 128) {

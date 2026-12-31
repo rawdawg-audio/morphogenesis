@@ -19,7 +19,7 @@ There is one field per plugin instance; all eight voices read it, and every note
 2. **The field has its own time.** It advances while the host is processing audio, at the Evolution Rate, whether
    or not a note sounds. Nothing sounds without a note. When the host stops processing (transport stopped in some
    hosts, a bypassed or suspended track), the field stops too and continues where it was.
-3. **A saved project stores the recipe, not the field.** Saving stores the 40 controls, including the Seed.
+3. **A saved project stores the recipe, not the field.** Saving stores the 41 controls, including the Seed.
    Loading starts the field again from that seed: you get the same instrument, not the grown field you had when you
    saved. Bouncing a passage from the start of a note timeline is repeatable; "resume this mature colony" is not
    something version 0.1 does.
@@ -73,6 +73,64 @@ now (**Activity Excitation**): up when the region fills, down when it empties. I
   loudness; large chords reach the output ceiling sooner.
 - The regions are a coarse measure. Colony does not count or track colonies.
 
+## The World engine
+
+A fourth way of playing, separate from the three engines and heard **instead of** them while the **World** control
+is not Off. It is not an oscillator: every sample is the displacement of one simulated body (a membrane, a stiff
+plate, or sixty-four strings) at two pickups, and what moves the body is your note and a second simulated medium,
+an *excitable* one, in which activity travels as fronts that cannot cross each other and need time to recover.
+
+- A note **plucks** the body at its key's place (in the worlds that pluck) and **kicks** the medium there.
+- The medium acts on the body cell by cell: it **pushes** it as fronts pass, **weighs it down** where it is raised,
+  or **damps** it there, depending on the world. In some worlds the body pushes back on the medium.
+- While a world plays, the field picture shows that medium (bright: raised above rest; grey: walls that do not
+  conduct), taken from the audio engine like everything else.
+
+| World | Body | What the medium does |
+|---|---|---|
+| Struck Rooms | membrane held along the walls of two rooms joined by two gaps, plucked | pushes it where it fires; the membrane pushes back on the medium; recovery is uneven |
+| Ring Harp | 64 strings in eight pitches of a just scale, never plucked | the ring a note starts strums them (600 steps a second) |
+| Spiral Harp | the same strings | six broken fronts curl into spirals that strum by themselves (400 steps a second); they grow from the Seed |
+| Struck Sheet | stiff plate, plucked, rings four seconds | wakes under the hit and pushes back |
+| Beaten Sheet | the same plate, never plucked | three pacemakers send rings that beat it while a note is down (800 steps a second) |
+| Sinking Drum | membrane, plucked, rings three seconds | does not push: where it is raised the membrane is seven times heavier |
+| Damped Drum | membrane, plucked, rings four seconds | does not push: each passing front damps the membrane under it |
+| Remembering Drum | membrane, plucked | two stable states: every note leaves cells raised for good, and they weigh the membrane down |
+| Burst | membrane that rings a twentieth of a second | pushes twenty times harder: you hear the fronts themselves while a key is down |
+| Footsteps | membrane, never plucked | three slow pacemakers (150 steps a second) whose rings take seconds to cross |
+
+What to know before playing it:
+
+- **One body, one pitch.** The World engine is monophonic: the last key you play tunes the body. A chord plucks
+  and kicks in several places and sounds at the last key's pitch.
+- **There is a highest pitch:** about 500 Hz at 48 kHz (B4; about 460 Hz at 44.1 kHz). Higher keys play that pitch.
+  The pitch you hear is a mode of the body, not always its lowest.
+- **It is heavy.** Depending on the world it takes a large part of one processor core, and at small buffer sizes
+  some worlds may not keep up on your machine (`docs/verification/bench-world.md` has the measurements). The
+  medium runs whenever the host processes audio and a world is selected, also in silence.
+- **Release** says for how long after a key the medium may still push the body (four seconds in the presets).
+  The body's own ring shortens the moment the key goes up, whatever the Release, and when the release has ended
+  the body rings down by itself into silence. With a short Release the worlds whose medium plays by itself
+  (Spiral Harp, Beaten Sheet, Footsteps) stop as soon as you let go.
+- **Three worlds follow the keyboard only in the low register.** In Struck Rooms, Struck Sheet and Burst the
+  medium runs at the pitch of the key, and it cannot run faster than the sample rate allows it here: above A2
+  (110 Hz, at 48 kHz) the medium stays at A2's pace, so these worlds do not rise as the keys do and Burst grows
+  faint towards A4. This is a limit set for processor time and is under review (`docs/adr/0009-world-engine.md`).
+- **Freeze Field** stops the medium (a note still plucks). **Seed**, changing **World**, loading a preset or a
+  project, and the host's reset all start medium and body again.
+- **Output** sets the level. Engine, the Scan, Spectrum and Colony controls, the Pitch Anchor, Stereo Width, the
+  rest of the envelope and Velocity sensitivity do not change what a world sounds like (the chemical field and
+  the voices keep running underneath, unheard, and are back the moment World is Off). Velocity scales the pluck.
+- **Pitch bend** bends the body, on the channel of the last note.
+- Striking a higher key while the body still rings makes the old ring quieter (the body is never given energy by
+  retuning); if something drives the body far beyond normal levels it is held at the output ceiling.
+
+Nobody has listened to the World engine in the plugin yet. Its ten presets use the settings of ten offline renders
+the owner chose from. Rendered on the same phrases, four of them reproduce their render closely, three differ
+mainly because nothing sounds without a note here, and three (Struck Rooms a little, Struck Sheet and Burst a
+lot) differ above A2 for the reason given above: `docs/verification/world.md` has the measurements and
+`docs/adr/0009-world-engine.md` the list of differences.
+
 ## The Pitch Anchor
 
 **Pitch Anchor** blends a plain sine at the note's pitch with the field's sound. At 0 you hear the field alone,
@@ -97,13 +155,14 @@ press **Reseed**, or turn up the Anchor. The plugin never invents a pattern or b
 
 ## Controls
 
-All 40 parameters are automatable in both plugin formats. Ranges and defaults are exact.
+All 41 parameters are automatable in both plugin formats. Ranges and defaults are exact.
 
 ### Engine
 
 | Control | Range | Default | What it does |
 |---|---|---|---|
 | **Engine** | Scan, Spectrum, Colony | Scan | How the next note reads the field |
+| **World** | Off, or one of ten worlds | Off | Off: the three engines play. Any other value: the World engine is heard instead of them (see "The World engine") |
 
 ### Field
 
@@ -237,8 +296,8 @@ the signal exceed 0.99; the editor shows when it is working.
 
 The window opens at 1100 × 840 and can be resized down to 780 × 520 (the lower panels then scroll) and up to
 2200 × 1400. Top row: preset arrows and menu, Save / Load for your own preset files, the engine the next note will
-use, and Panic (silences every note; the patch and the field are not touched). Left: the field and, under it, the readout view. Middle: Engine,
-Field, Motion, Note injection, Stereo and pitch. Right: the three engines' own controls, each labelled
+use (or the world that plays), and Panic (silences every note; the patch and the field are not touched). Left: the field and, under it, the readout view. Middle: Engine,
+World, Field, Motion, Note injection, Stereo and pitch. Right: the three engines' own controls, each labelled
 with the notes it affects. Bottom: envelope, level, the output scope and meters, and the counters. Real captures
 are in `docs/verification/screenshots/`.
 
@@ -284,9 +343,18 @@ you played before is still in the field for a while.
 In every Scan and Spectrum preset a held note changes measurably within two seconds and keeps changing; the numbers
 are in `docs/adr/0006-motion.md`.
 
-Fourteen of the eighteen have the Anchor at 0.1 or below: what you hear is the field. Your own presets are saved as
-`.morphogenesispreset` files, which hold the same 40 values and can be exchanged. Preset files and projects
-saved before the Motion controls existed (27 values) still load, with Motion off, and sound as they did.
+Fourteen of the eighteen have the Anchor at 0.1 or below: what you hear is the field.
+
+**World** (ten presets, one per world, listed after the three engines in the menu): Struck Rooms, Ring Harp, Spiral
+Harp, Struck Sheet, Beaten Sheet, Sinking Drum, Damped Drum, Remembering Drum, Burst, Footsteps. Each sets the
+World, full Sustain, a Release of four seconds and Output −3 dB, and leaves everything else at its default (so
+the World control alone steps from one to the next). They are
+described under "The World engine"; **none has been auditioned in the plugin**. Struck Rooms, Remembering Drum and
+Burst answer short and repeated notes; the others want notes held for seconds with room after them.
+
+Your own presets are saved as `.morphogenesispreset` files, which hold the same 41 values and can be exchanged.
+Preset files and projects saved before the World control existed (40 values) or before the Motion controls
+existed (27 values) still load, with World off and Motion off, and sound as they did.
 
 ## Installing
 
@@ -305,6 +373,8 @@ in the package says the same for copying by hand.
 ## Known limitations
 
 - A project restores the recipe, not the grown field (above).
+- The World engine is monophonic, has a highest pitch near 500 Hz at 48 kHz, is heavy on the processor and has
+  not been auditioned in the plugin ("The World engine").
 - The field only advances while the host processes audio.
 - A held Colony note dies away on a field that has settled (above): that is the engine, not a fault. Its three
   sparse presets (Spore Bells, Metallic Habitat, Glass Germination) are the quietest of the eighteen and already

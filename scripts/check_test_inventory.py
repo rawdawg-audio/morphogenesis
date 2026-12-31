@@ -45,6 +45,8 @@ MANDATORY = (
     "mor10_vst3_gui",
     "mor11_factory",
     "mor12_resilience",
+    "mor13_motion",
+    "mor14_world",
 )
 
 

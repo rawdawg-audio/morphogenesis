@@ -21,6 +21,7 @@
 
 use crate::params::{Mode, ParamId, ParamValues, DESCRIPTORS, PARAM_COUNT};
 use crate::state::Preset;
+use crate::world::WORLDS;
 
 /// One factory patch.
 #[derive(Clone, Copy, Debug)]
@@ -50,11 +51,24 @@ impl FactoryPreset {
     pub fn mode(&self) -> Mode {
         self.values().mode()
     }
+
+    /// The world the preset plays, or 0 when it plays one of the three engines.
+    pub fn world(&self) -> usize {
+        self.values().world()
+    }
 }
 
-/// The factory or diagnostic patch called `name` (exact match).
+/// The factory, world or diagnostic patch called `name` (exact match).
 pub fn find(name: &str) -> Option<&'static FactoryPreset> {
-    FACTORY.iter().chain(DIAGNOSTIC.iter()).find(|p| p.name == name)
+    FACTORY.iter().chain(WORLD.iter()).chain(DIAGNOSTIC.iter()).find(|p| p.name == name)
+}
+
+/// Presets in the editor's menu: the factory patches, then the worlds.
+pub const MENU_COUNT: usize = FACTORY_COUNT + WORLDS;
+
+/// Preset `index` of the editor's menu.
+pub fn menu(index: usize) -> Option<&'static FactoryPreset> {
+    FACTORY.get(index).or_else(|| WORLD.get(index.checked_sub(FACTORY_COUNT)?))
 }
 
 use ParamId as P;
@@ -442,6 +456,71 @@ pub static FACTORY: [FactoryPreset; FACTORY_COUNT] = [
     },
 ];
 
+/// What every world preset sets beside its world: Sustain 1 (a held key stays a note that is down), a Release
+/// of four seconds and three decibels of room under the ceiling.
+///
+/// The Release is how long after a key the medium may still push the body (the body's own ring shortens the
+/// moment the key goes up, whatever the Release). In the renders these presets come from, the medium pushed all
+/// the time; in the instrument nothing sounds without a note, so it pushes across the gaps of a phrase and
+/// stops four seconds after the last key.
+macro_rules! world {
+    ($index:expr, $description:expr) => {
+        FactoryPreset {
+            name: crate::world::NAMES[$index],
+            description: $description,
+            changes: &[(P::World, $index as f64), (P::Sustain, 1.0), (P::Release, 4000.0), (P::OutputDb, -3.0)],
+        }
+    };
+}
+
+/// One preset per world of the World engine (ADR 0009), in the engine's order: the ten scenes of the fifth
+/// offline round the owner chose from (ADR 0008, `artifacts/excitable5/`), with those settings. Kept apart from
+/// [`FACTORY`]: the eighteen classic presets and everything measured about them are unchanged.
+///
+/// The descriptions say what is simulated. **Nobody has listened to these in the plugin yet** (MOR-15).
+pub static WORLD: [FactoryPreset; WORLDS] = [
+    world!(
+        1,
+        "World. A membrane held along the walls of two rooms joined by two gaps; a note plucks it at the key's place and kicks an uneven excitable medium, which pushes the membrane where it fires (one step of the medium per sample on A2) while the membrane pushes back on it. One body: the last key tunes it. Short notes and repeated keys; the medium keeps the key's pace up to A2."
+    ),
+    world!(
+        2,
+        "World. Sixty-four ring strings in eight pitches of a just scale over the key, never plucked: the ring a note starts in the medium (600 steps a second) strums them as it passes. One body: the last key tunes it. Hold a note for seconds and leave room after it."
+    ),
+    world!(
+        3,
+        "World. The same sixty-four strings under a medium that starts with six broken fronts, which curl into spirals (400 steps a second) and strum without being played; notes add rings. The spirals grow from the Seed. Hold long notes."
+    ),
+    world!(
+        4,
+        "World. A stiff plate with almost no tension, plucked by the note and left to ring four seconds: partials crowded at the bottom and far apart at the top. The medium wakes under the hit and pushes back, at the key's pace up to A2. Hold a note for seconds and leave room after it."
+    ),
+    world!(
+        5,
+        "World. The same plate, never plucked: three pacemakers of different pace send rings through the medium (800 steps a second) and each front beats the plate while a note sounds, its release included. Hold long notes."
+    ),
+    world!(
+        6,
+        "World. A plucked membrane ringing three seconds while the note's ring crosses a slow medium (1200 steps a second). The medium does not push: where it is raised the membrane is seven times heavier, so its partials sink and return as the ring passes."
+    ),
+    world!(
+        7,
+        "World. A plucked membrane ringing four seconds over three pacemakers (800 steps a second). The medium does not push: each passing front damps the membrane under it, differently at the two pickups."
+    ),
+    world!(
+        8,
+        "World. A plucked membrane over a medium with two stable states: every note leaves the cells round its key raised for good, and raised cells weigh the membrane down eleven times. Each key played changes the drum for all that follow; a new Seed or reloading the preset clears it."
+    ),
+    world!(
+        9,
+        "World. A membrane that rings only a twentieth of a second, pushed twenty times harder by the medium (one step per sample on A2): what is heard is the medium's fronts themselves, for as long as a note sounds. For A2 and below: higher keys outrun the medium here."
+    ),
+    world!(
+        10,
+        "World. A membrane that is never plucked, over three pacemakers in a medium at 150 steps a second: a ring takes seconds to cross the field and knocks on the membrane as it goes, while the three sources drift against each other. Hold long notes."
+    ),
+];
+
 /// Reference and diagnostic patches. Not creative presets, not in the
 /// editor's factory menu and not counted among them; the tools can render
 /// them by name.
@@ -474,7 +553,7 @@ mod tests {
         let mut per_mode = [0; 3];
         let mut names = std::collections::BTreeSet::new();
         let mut patches: Vec<ParamValues> = Vec::new();
-        for p in FACTORY.iter().chain(DIAGNOSTIC.iter()) {
+        for p in FACTORY.iter().chain(WORLD.iter()).chain(DIAGNOSTIC.iter()) {
             let v = p.values();
             assert!(v.is_valid(), "{}: a value is out of range or fractional where it must be whole", p.name);
             assert!(names.insert(p.name), "{}: the name is used twice", p.name);
@@ -504,5 +583,17 @@ mod tests {
         assert_eq!(field_led, 14);
         assert_eq!(FACTORY[0].name, "Bioluminescence");
         assert!(find("No such preset").is_none());
+        // The classic presets leave the World engine off; each world has its preset, in the engine's order.
+        assert!(FACTORY.iter().chain(DIAGNOSTIC.iter()).all(|p| p.world() == 0));
+        for (i, p) in WORLD.iter().enumerate() {
+            assert_eq!((p.world(), p.name), (i + 1, crate::world::NAMES[i + 1]));
+            assert!(p.description.starts_with("World. "), "{}: the description names its engine first", p.name);
+        }
+        assert_eq!(MENU_COUNT, 28);
+        assert_eq!(
+            (menu(0).map(|p| p.name), menu(18).map(|p| p.name), menu(27).map(|p| p.name)),
+            (Some("Bioluminescence"), Some("Struck Rooms"), Some("Footsteps"))
+        );
+        assert!(menu(28).is_none());
     }
 }

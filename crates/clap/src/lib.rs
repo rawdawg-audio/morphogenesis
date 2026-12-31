@@ -1166,6 +1166,7 @@ fn module_of(group: Group) -> &'static [u8] {
         Group::Output => b"Output",
         Group::Envelope => b"Envelope",
         Group::Motion => b"Motion",
+        Group::World => b"World",
     }
 }
 
@@ -1183,7 +1184,7 @@ impl PluginMainThreadParams for MainThread<'_> {
         if d.is_stepped() {
             flags |= ParamInfoFlags::IS_STEPPED;
         }
-        if d.is_stepped() && matches!(d.unit, Unit::ModeName | Unit::PathName) {
+        if d.is_stepped() && matches!(d.unit, Unit::ModeName | Unit::PathName | Unit::WorldName) {
             // A choice among names (Engine, Scan Path): CLAP's enum flag,
             // which requires the stepped one. Freeze is a stepped 0/1
             // switch with `Off`/`On` as its text; Seed and Injection Radius

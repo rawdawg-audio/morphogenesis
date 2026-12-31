@@ -14,9 +14,9 @@ This file is the single source of instructions for AI coding agents working in t
   `Morphogenesis.vst3`; preset files end in `.morphogenesispreset`.
 - Stable identities (ADR 0001; changing any of them breaks saved sessions): CLAP ID
   `com.leo-aa88.morphogenesis`, the two VST3 class IDs recorded in ADR 0001 (in `crates/vst3`),
-  vendor `leo-aa88`, the 40 parameter IDs (100…139; 127…139 are ADR 0006's) and keys in `crates/core/src/params.rs`, the
+  vendor `leo-aa88`, the 41 parameter IDs (100…140; 127…139 are ADR 0006's, 140 is ADR 0009's) and keys in `crates/core/src/params.rs`, the
   MIDI-controller parameter IDs (1000…1079) in `crates/vst3`, state document
-  `morphogenesis-state` version 2, preset document `morphogenesis-preset` version 2 (version 1, the first 27
+  `morphogenesis-state` version 3, preset document `morphogenesis-preset` version 3 (version 2, the first 40 parameters, and version 1, the first 27
   parameters, is still read: ADR 0006).
 - The vendor string, the CLAP ID, the class IDs and the licence expression (`AGPL-3.0-or-later`
   against the AGPL v3 text in `LICENSE`) are implemented as the TDD proposes and are the owner's
@@ -85,15 +85,16 @@ sequencers, MIDI output, audio inputs, macOS, other plugin formats.
 | `docs/adr/0006-*.md` | Motion: the owner's direction after the first listening, the motion clock and its ratios, drift, the moved scan path, the second probe, the directional spectrum, disturbances, the 13 parameters, state version 2, what was measured |
 | `docs/adr/0007-*.md` | FitzHugh–Nagumo and the Brusselator: an offline investigation and a recommendation; nothing adopted |
 | `docs/adr/0008-*.md` | After the third listening ("an ordinary synthesizer"): the owner's freeze on parameters, presets and the present readouts, and three offline experiments in which the dynamics are the sound (`cargo xtask dynamics`); nothing adopted |
+| `docs/adr/0009-*.md` | The World engine, the direction the owner chose from ADR 0008's fifth round: an excitable medium that pushes, weighs down and damps one body; parameter 140, state version 3, the hook in `Engine`, the ten presets, invariants (a retune never adds energy, the medium's kick and the body are bounded), failure model, accepted limitations (monophonic, a pitch ceiling near 500 Hz at 48 kHz, the medium at most one step per sample, heavy), where it differs from the offline renders |
 | `docs/USER_GUIDE.md` | User-facing help; update it with every user-visible change |
 | `PROGRESS.md` | Current state, last gate run, open gates, owner decisions, next action. Read it first. |
-| `docs/verification/` | Evidence: `README.md` (gate table), `acceptance.md`, `hosts-and-validators.md`, `rawdawg.md`, `rawdawg-host-findings.md`, `bench.md`, `mutation.md`, `listening-manifest.md`, `models.md`, `logs/`, `screenshots/` |
+| `docs/verification/` | Evidence: `README.md` (gate table), `acceptance.md`, `hosts-and-validators.md`, `rawdawg.md`, `rawdawg-host-findings.md`, `bench.md`, `bench-world.md`, `world.md`, `mutation.md`, `listening-manifest.md`, `models.md`, `logs/`, `screenshots/` |
 
 Code (Cargo workspace, toolchain pinned in `rust-toolchain.toml`, every dependency pinned with `=`):
 
 | Crate | Role |
 |---|---|
-| `crates/core` (`mor_core`) | Everything format-independent: parameter schema (`params.rs`); the field (`field/`: `solver.rs` the split substep and envelope check, `seed.rs` SplitMix64 and the initial patches, `injection.rs` the pending transfer, `clock.rs` the sample-counted tick and step credit, `mod.rs` the `Field` with its fault latch); the motion clock (`motion.rs`, ADR 0006); the readouts (`readout/`: `mod.rs` the per-tick measurement and the two-bank ramp, `scan.rs`, `spectrum.rs`, `wavetable.rs` tables and the blend law, `colony.rs` tiles and resonators, `telemetry.rs` the field frame); the shared sine (`trig.rs`); ADSR and smoothing (`envelope.rs`); voices, residuals and note ownership (`voice.rs`); events and MIDI decoding (`midi.rs`); the instrument (`engine.rs`); state and presets (`state.rs`, `presets.rs`); thread transport (`rt.rs`); measurement and offline rendering (`analysis.rs`). `#![forbid(unsafe_code)]`. Acceptance tests `tests/mor01_*` … `mor07_*`, `mor11_*`, `mor12_*`, `mor13_motion.rs` (ADR 0006); `examples/motion.rs` measures how a held note evolves; `tests/common/mod.rs` holds the independent reference (the "oracle"). |
+| `crates/core` (`mor_core`) | Everything format-independent: parameter schema (`params.rs`); the field (`field/`: `solver.rs` the split substep and envelope check, `seed.rs` SplitMix64 and the initial patches, `injection.rs` the pending transfer, `clock.rs` the sample-counted tick and step credit, `mod.rs` the `Field` with its fault latch); the motion clock (`motion.rs`, ADR 0006); the readouts (`readout/`: `mod.rs` the per-tick measurement and the two-bank ramp, `scan.rs`, `spectrum.rs`, `wavetable.rs` tables and the blend law, `colony.rs` tiles and resonators, `telemetry.rs` the field frame); the shared sine (`trig.rs`); ADSR and smoothing (`envelope.rs`); voices, residuals and note ownership (`voice.rs`); events and MIDI decoding (`midi.rs`); the instrument (`engine.rs`); the World engine (`world.rs`, ADR 0009: the excitable medium and the three bodies, single precision); state and presets (`state.rs`, `presets.rs`: `FACTORY`, the eighteen classic presets, and `WORLD`, one per world); thread transport (`rt.rs`); measurement and offline rendering (`analysis.rs`). `#![forbid(unsafe_code)]`. Acceptance tests `tests/mor01_*` … `mor07_*`, `mor11_*`, `mor12_*`, `mor13_motion.rs` (ADR 0006), `mor14_world.rs` (ADR 0009; a test target's number, not the TDD's host gate MOR-14); `examples/motion.rs` measures how a held note evolves; `tests/common/mod.rs` holds the independent reference (the "oracle"). |
 | `crates/editor` (`mor_editor`) | The shared egui editor, the `HostPort` trait the adapters implement, preset files, the field, spectrum and colony views, the embedded window. `tests/mor08_editor.rs` drives it with real pointer and keyboard input through `egui_kittest`. |
 | `crates/clap` | The CLAP adapter. `tests/mor09_clap_abi.rs` loads the built library through `clap_entry`; `tests/mor09_clap_gui.rs` embeds the editor in a real X11/Win32 window. |
 | `crates/vst3` | The VST3 adapter (processor, controller, view, MIDI mapping). `tests/mor10_vst3_abi.rs`, `tests/mor10_vst3_gui.rs`. |
@@ -212,7 +213,7 @@ One implementation:
   must match the engine for the same canonical events (`mor09_*`, `mor10_*`,
   `cargo xtask abi-smoke`).
 - State and preset documents are validated as a whole and rejected as a whole (`mor07_state`).
-  **A state is a recipe, not a snapshot:** it holds the 40 parameters and nothing of the field (no motion phase
+  **A state is a recipe, not a snapshot:** it holds the 41 parameters and nothing of the field, and nothing of a world's medium or body (no motion phase
   either: the motion clock restarts from the seed with the field).
   Do not add field cells, voices or counters to it; a snapshot format would be a separate,
   owner-approved design.

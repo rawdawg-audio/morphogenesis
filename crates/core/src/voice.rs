@@ -385,6 +385,13 @@ impl VoiceBank {
         self.voices.iter().any(|v| !v.is_idle()) || self.residuals.iter().any(|r| r.active)
     }
 
+    /// `true` while some voice is before its release: a key is down or a
+    /// pedal holds the note. (The World engine's body rings its full time
+    /// only then, ADR 0009.)
+    pub fn any_down(&self) -> bool {
+        self.voices.iter().any(|v| !v.is_idle() && v.env.stage() != Stage::Release)
+    }
+
     /// `true` while a key is down or a pedal holds a note: the sound does
     /// not end by itself.
     ///

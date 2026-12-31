@@ -197,7 +197,7 @@ fn param_from_vst(id: ParamID) -> Option<ParamId> {
 /// `true` for a stepped parameter whose values are names (Engine, Scan
 /// Path): hosts show those as a list.
 pub fn is_named_list(d: &ParamDesc) -> bool {
-    d.is_stepped() && matches!(d.unit, Unit::ModeName | Unit::PathName)
+    d.is_stepped() && matches!(d.unit, Unit::ModeName | Unit::PathName | Unit::WorldName)
 }
 
 // ---------------------------------------------------------------------------

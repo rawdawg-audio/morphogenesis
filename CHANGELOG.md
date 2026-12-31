@@ -26,11 +26,20 @@ authoritative status is [PROGRESS.md](PROGRESS.md). Items are added here when th
   band-limited table oscillator, a linear ramp between successive readouts, and an explicit sine Pitch Anchor that
   is fully off at 0.
 - Eight voices with residual fades for stolen voices, a 4096-entry note ledger, dialect-scoped note-offs, sustain
-  pedal, pitch bend (±2 semitones), CC120/121/123, sample-accurate automation of all 40 parameters, all-or-nothing
+  pedal, pitch bend (±2 semitones), CC120/121/123, sample-accurate automation of all 41 parameters, all-or-nothing
   admission of each processing call, zero latency, and an output ceiling at 0.99.
-- The parameter schema (IDs 100–139), the strict `morphogenesis-state` and `morphogenesis-preset` version 2
-  documents (a state is the recipe: the field is grown again from the seed; version 1 documents with the first 27
-  parameters still load), and eighteen factory presets, six per engine.
+- The parameter schema (IDs 100–140), the strict `morphogenesis-state` and `morphogenesis-preset` version 3
+  documents (a state is the recipe: the field is grown again from the seed; version 2 documents with the first 40
+  parameters and version 1 documents with the first 27 still load), and eighteen factory presets, six per engine.
+- **The World engine** (ADR 0009), the direction the owner chose by ear from offline renders after rejecting the
+  three engines: an excitable FitzHugh–Nagumo medium that pushes, weighs down and damps one simulated body (a
+  membrane, a stiff plate or sixty-four strings), heard instead of Scan, Spectrum and Colony while the new
+  **World** parameter (ID 140) is not Off. Ten worlds, ten presets (one each, in their own group of the preset
+  menu), the medium in the editor's field picture, automation in CLAP and VST3. Off by default: a patch without
+  it sounds exactly as before, and documents saved before it load with World off. Monophonic, with a highest
+  pitch near 500 Hz at 48 kHz, and heavy on the processor (`docs/verification/bench-world.md`). **Not auditioned
+  in the plugin.** `cargo xtask render` takes the World presets and the phrases `hits`, `sparse` and `long` of the
+  offline round they come from; `cargo xtask bench --world-only` measures them.
 - **Motion** (ADR 0006), added after the owner heard the first presets as static and alike: a deterministic
   motion clock counted on the audio clock; Feed, Kill and Diffusion that drift; a scan path that wanders, breathes,
   bends towards the next shape and turns; a second probe that bends what the first one reads; a directional

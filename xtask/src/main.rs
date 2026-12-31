@@ -5,8 +5,11 @@
 //!                      [--rate 48000] [--seed N] [--release-seconds N] [--set key=value ...]
 //! cargo xtask survey   --out artifacts/survey [--quick]
 //! cargo xtask listen   --out artifacts/listening [--manifest docs/verification/listening-manifest.md]
+//! cargo xtask render   --preset "Struck Rooms" --input hits --seconds 60 --release-seconds 22 --out rooms.wav
+//!                      (a World preset, ADR 0009, on a phrase of the fifth offline round: hits, sparse or long)
 //! cargo xtask bench    [--seconds 10] [--package dist/<package>] [--target-minutes 10 [--enforce-target]]
 //!                      [--out docs/verification/bench.md]
+//! cargo xtask bench    --world-only [--seconds 10] [--out docs/verification/bench-world.md]
 //! cargo xtask soak     --minutes 30 [--package dist/<package>] [--log docs/verification/logs/soak.txt]
 //! cargo xtask package  [--target x86_64-pc-windows-gnu] [--out dist] [--notices FILE]
 //! cargo xtask install  --from dist/<package> [--clap-dir DIR] [--vst3-dir DIR] [--force]
@@ -151,8 +154,8 @@ pub fn write_wav(path: &Path, audio: &Stereo, sample_rate: u32) -> Res<()> {
 pub fn values_from(args: &Args) -> Res<ParamValues> {
     let v = match args.get("--preset") {
         Some(name) => {
-            let known = || presets::FACTORY.iter().map(|p| p.name).collect::<Vec<_>>().join(", ");
-            presets::find(name).ok_or_else(|| format!("unknown preset `{name}` (factory presets: {})", known()))?.values()
+            let known = || presets::FACTORY.iter().chain(presets::WORLD.iter()).map(|p| p.name).collect::<Vec<_>>().join(", ");
+            presets::find(name).ok_or_else(|| format!("unknown preset `{name}` (factory and world presets: {})", known()))?.values()
         }
         None => ParamValues::default(),
     };
@@ -218,11 +221,15 @@ fn render(args: &Args) -> Res<()> {
     let m = &rendered.meter;
     let end = rendered.snapshots.last().expect("the final snapshot is always taken");
     println!(
-        "wrote {} ({:.2} s at {} Hz, {} engine, fixture `{name}`: {}; keys up at {:.2} s; patch: {})",
+        "wrote {} ({:.2} s at {} Hz, {}, fixture `{name}`: {}; keys up at {:.2} s; patch: {})",
         out.display(),
         rendered.audio.len() as f64 / rate,
         rate,
-        values.mode().name(),
+        // What is heard: a world, if one is selected (ADR 0009), else the engine.
+        match values.world() {
+            0 => format!("{} engine", values.mode().name()),
+            w => format!("World engine ({})", mor_core::world::NAMES[w]),
+        },
         scenario.description,
         scenario.released_at as f64 / rate,
         patch_diff(&values),
@@ -307,7 +314,7 @@ mod tests {
             assert!(with_overrides(ParamValues::default(), &args(&bad)).is_err(), "{bad:?}");
         }
         assert!(values_from(&args(&["--preset", "No Such Preset"])).is_err());
-        for p in presets::FACTORY.iter() {
+        for p in presets::FACTORY.iter().chain(presets::WORLD.iter()) {
             assert_eq!(values_from(&args(&["--preset", p.name])).unwrap(), p.values());
         }
     }
