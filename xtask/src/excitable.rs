@@ -83,6 +83,22 @@ const HITS: Phrase = &[
     (55.0, 56.5, 45),
 ];
 
+/// Twelve notes of three seconds with two of nothing after each: room to hear what the medium answers.
+const SPARSE: Phrase = &[
+    (1.0, 4.0, 45),
+    (6.0, 9.0, 52),
+    (11.0, 14.0, 57),
+    (16.0, 19.0, 40),
+    (21.0, 24.0, 64),
+    (26.0, 29.0, 45),
+    (31.0, 34.0, 33),
+    (36.0, 39.0, 60),
+    (41.0, 44.0, 48),
+    (46.0, 49.0, 69),
+    (51.0, 54.0, 36),
+    (55.5, 58.5, 45),
+];
+
 /// The key held on sample `n`, and whether it starts on this very sample.
 fn held(phrase: Phrase, n: usize) -> Option<(u8, bool)> {
     let t = n as f64 / FS;
@@ -162,6 +178,21 @@ impl Layout {
             }
         }
         self
+    }
+
+    /// A horizontal wall at row `y` with a gap from column `from` to column `to`.
+    fn beam(mut self, y: usize, from: usize, to: usize) -> Layout {
+        for x in 0..N {
+            if x < from || x >= to {
+                self.open[y * N + x] = false;
+            }
+        }
+        self
+    }
+
+    /// The torus cut open: a closed column and a closed row make one square room with walls all round.
+    fn boxed(self) -> Layout {
+        self.wall(0, 0, 0).floor(0)
     }
 
     /// A horizontal wall at row `y`, no gap: with two vertical walls the torus becomes two closed rooms.
@@ -298,6 +329,8 @@ struct Scene {
     push: f64,
     back: f64,
     clamp: bool,
+    /// Coupled: seconds for the membrane to ring down while a key is held.
+    ring: f64,
 }
 
 /// A passive bank of resonators at the harmonics of one key: it sounds only when it is struck.
@@ -500,7 +533,7 @@ fn coupled(scene: &Scene, frozen: bool) -> Rendered {
         let per_sample = scene.push / interval.max(1.0);
         let mean = change.iter().sum::<f64>() / CELLS as f64;
         // Half a second of ring while a key is down, less after it.
-        let loss = if down.is_some() { 1.0 / (0.5 * FS) } else { 1.0 / (0.15 * FS) };
+        let loss = if down.is_some() { 1.0 / (scene.ring * FS) } else { 1.0 / (0.3 * scene.ring * FS) };
         for y in 0..N {
             for x in 0..N {
                 let c = y * N + x;
@@ -539,6 +572,272 @@ fn coupled(scene: &Scene, frozen: bool) -> Rendered {
 /// One step per sample on A2, as in the first round's coupled render.
 const AUDIO: Clock = Clock::Key(FS / 110.0);
 
+/// The third round: what the owner ranked highest in the second, taken further. Those were the membrane struck or
+/// beaten by the medium (four of the five "most interesting" were coupled renders) and pacemaker pulses; continuous
+/// textures were "mild". So: struck drums of several shapes whose medium answers, and pacemakers that beat a drum,
+/// are played against, listen to the drum, or are broken up by an uneven medium.
+fn third_round() -> Vec<Scene> {
+    let base = Scene {
+        kind: Kind::Coupled,
+        name: "",
+        aim: "",
+        what: "",
+        layout: Layout::even(0.08),
+        waves_at_the_start: false,
+        broken_notes: false,
+        phrase: HITS,
+        clock: AUDIO,
+        pluck: true,
+        push: 0.000_05,
+        back: 1.0,
+        clamp: false,
+        ring: 0.5,
+    };
+    let rooms = |l: Layout| l.wall(0, 8, 14).wall(32, 40, 46).floor(0);
+    let three =
+        |l: Layout| l.pacemaker(12.0, 12.0, 4.0, 0.5, 0.04).pacemaker(44.0, 20.0, 4.0, 0.5, 0.08).pacemaker(28.0, 50.0, 4.0, 0.5, 0.13);
+    let beaten = Scene { phrase: LONG, clock: Clock::Fixed(800.0), pluck: false, push: 0.06, back: 0.0, ..base.clone() };
+    vec![
+        Scene { name: "struck--as-liked", aim: "reference", what: "the second round's `struck-membrane-wakes-the-medium`, unchanged", ..base.clone() },
+        Scene {
+            name: "struck--rooms-as-liked",
+            aim: "reference",
+            what: "the second round's `struck-in-rooms`, unchanged",
+            layout: rooms(Layout::even(0.08).uneven(0.04, 0.13)),
+            clamp: true,
+            ..base.clone()
+        },
+        Scene {
+            name: "struck--the-medium-answers",
+            aim: "isolated percussion with an answer",
+            what: "a slow medium (2400 steps a second) that pushes hard: the pluck wakes cells near it, and the ring they send out thumps the membrane front by front for a second or two after the hit",
+            phrase: SPARSE,
+            clock: Clock::Fixed(2400.0),
+            push: 0.02,
+            ..base.clone()
+        },
+        Scene {
+            name: "struck--boxed-drum",
+            aim: "isolated percussion, another shape",
+            what: "one square room with walls all round: the membrane is clamped at its edge (a square drum, other partials than the torus) and the medium's rings die at the walls",
+            layout: Layout::even(0.08).boxed(),
+            clamp: true,
+            ..base.clone()
+        },
+        Scene {
+            name: "struck--pinned-drum",
+            aim: "isolated percussion, another shape",
+            what: "three obstacles pin the membrane where they stand and block the medium: a drum with three fingers on it",
+            layout: Layout::even(0.08).obstacle(14.0, 16.0, 2.0).obstacle(44.0, 22.0, 4.5).obstacle(26.0, 48.0, 7.5),
+            clamp: true,
+            ..base.clone()
+        },
+        Scene {
+            name: "struck--long-refractory",
+            aim: "isolated percussion, refractory periods",
+            what: "recovery between 0.015 and 0.15 over the field: some places need a long time before they can fire again, so quick repeats of a hit wake a different part of the medium each time",
+            layout: Layout::even(0.08).uneven(0.015, 0.15),
+            push: 0.000_15,
+            ..base.clone()
+        },
+        Scene {
+            name: "struck--long-ring",
+            aim: "evolving resonances",
+            what: "the membrane rings for 2.5 s and the medium pushes four times as hard: what the hit woke keeps colouring the ring",
+            phrase: SPARSE,
+            push: 0.000_2,
+            ring: 2.5,
+            ..base.clone()
+        },
+        Scene { name: "beaten--as-liked", aim: "reference", what: "the second round's `pacemakers-beat-the-membrane`, unchanged", layout: three(Layout::even(0.08)), ..beaten.clone() },
+        Scene {
+            name: "beaten--one-slow-pacemaker",
+            aim: "rhythmic bursts",
+            what: "one pacemaker with a long recovery (0.03) in a slow medium: a slower beat, each ring thumping the membrane column by column as it spreads",
+            layout: Layout::even(0.08).pacemaker(20.0, 40.0, 4.0, 0.5, 0.03),
+            ..beaten.clone()
+        },
+        Scene {
+            name: "beaten--two-drums",
+            aim: "emergent polyrhythms",
+            what: "two rooms whose walls clamp the membrane: two drums side by side, a pacemaker of different period in each (recovery 0.05 and 0.11), joined through two gaps",
+            layout: rooms(Layout::even(0.08)).pacemaker(16.0, 30.0, 4.0, 0.5, 0.05).pacemaker(48.0, 34.0, 4.0, 0.5, 0.11),
+            clamp: true,
+            ..beaten.clone()
+        },
+        Scene {
+            name: "beaten--the-pacemakers-listen",
+            aim: "emergent rhythm, two-way coupling",
+            what: "three pacemakers, and the membrane pushes back on the medium: each beat's ringing reaches the others and can make them fire early. Notes pluck the membrane too",
+            layout: three(Layout::even(0.08)),
+            pluck: true,
+            back: 0.8,
+            ..beaten.clone()
+        },
+        Scene {
+            name: "beaten--played-against",
+            aim: "emergent rhythm, collisions",
+            what: "three pacemakers and thirty-one hits: every hit plucks the membrane and sends a ring of its own into the medium, which annihilates the pacemakers' rings where they meet and resets the beat",
+            layout: three(Layout::even(0.08)),
+            phrase: HITS,
+            pluck: true,
+            ..beaten.clone()
+        },
+        Scene {
+            name: "beaten--broken-beat",
+            aim: "unpredictable transients",
+            what: "one pacemaker in a medium of very uneven recovery (0.02 to 0.15): rings break where a slow region cannot follow, so beats go missing or arrive in pieces",
+            layout: Layout::even(0.08).uneven(0.02, 0.15).pacemaker(20.0, 40.0, 4.0, 0.5, 0.08),
+            ..beaten.clone()
+        },
+        Scene {
+            name: "beaten--fast",
+            aim: "rhythmic bursts",
+            what: "the reference at 2400 steps a second: the same three pacemakers three times as fast",
+            layout: three(Layout::even(0.08)),
+            clock: Clock::Fixed(2400.0),
+            push: 0.02,
+            ..beaten.clone()
+        },
+        Scene {
+            kind: Kind::Events,
+            name: "pulse--as-liked",
+            aim: "reference",
+            what: "the second round's `events--one-pacemaker`, unchanged: rings from one pacemaker strike resonators tuned to the key",
+            layout: Layout::even(0.08).pacemaker(20.0, 40.0, 4.0, 0.5, 0.08),
+            phrase: LONG,
+            clock: Clock::Fixed(2400.0),
+            ..base.clone()
+        },
+        Scene {
+            kind: Kind::Events,
+            name: "pulse--slow",
+            aim: "rhythmic bursts",
+            what: "the same at 800 steps a second: a beat every half second, each one a sweep across the resonators",
+            layout: Layout::even(0.08).pacemaker(20.0, 40.0, 4.0, 0.5, 0.08),
+            phrase: LONG,
+            clock: Clock::Fixed(800.0),
+            ..base.clone()
+        },
+        Scene {
+            kind: Kind::Events,
+            name: "pulse--played-against",
+            aim: "emergent rhythm, collisions",
+            what: "one pacemaker and thirty-one hits, each sending its own ring into the medium: rings annihilate where they meet",
+            layout: Layout::even(0.08).pacemaker(20.0, 40.0, 4.0, 0.5, 0.08),
+            clock: Clock::Fixed(1200.0),
+            ..base.clone()
+        },
+        Scene {
+            kind: Kind::Events,
+            name: "pulse--in-a-box",
+            aim: "rhythmic bursts, boundary conditions",
+            what: "one pacemaker in a square room with walls all round, off centre: each ring dies at the walls at different times on each side",
+            layout: Layout::even(0.08).boxed().pacemaker(14.0, 44.0, 4.0, 0.5, 0.08),
+            phrase: LONG,
+            clock: Clock::Fixed(1200.0),
+            ..base.clone()
+        },
+    ]
+}
+
+/// The fourth round: the owner's standout of the second, `coupled--struck-in-rooms` ("otherworldly"), at the
+/// centre. Measured in that render: the walls give the membrane a dense set of partials that are not harmonics and
+/// change with where it is struck (1.10, 1.41, 2.24, 2.68, 2.97, 3.62 … of the key against the open torus's 1.41,
+/// 2.24, 3.00, 3.60 …); after a hit the sound moves from the struck room to the other through the gaps (the far
+/// pickup is 2.4 dB quieter in the first 150 ms and 2.5 dB louder half a second later); and the medium supplies
+/// about half of the signal. Repeats of one hit were identical, because the medium had recovered in between.
+fn fourth_round() -> Vec<Scene> {
+    let uneven = || Layout::even(0.08).uneven(0.04, 0.13);
+    let rooms = |l: Layout, gap: usize| l.wall(0, 8, 8 + gap).wall(32, 40, 40 + gap).floor(0);
+    let base = Scene {
+        kind: Kind::Coupled,
+        name: "",
+        aim: "",
+        what: "",
+        layout: rooms(uneven(), 6),
+        waves_at_the_start: false,
+        broken_notes: false,
+        phrase: HITS,
+        clock: AUDIO,
+        pluck: true,
+        push: 0.000_05,
+        back: 1.0,
+        clamp: true,
+        ring: 0.5,
+    };
+    vec![
+        Scene { name: "rooms--as-liked", aim: "reference", what: "the second round's `struck-in-rooms`, unchanged: two rooms, gaps of six cells", ..base.clone() },
+        Scene {
+            name: "rooms--narrow-gaps",
+            aim: "how fast the sound changes rooms",
+            what: "gaps of two cells: the rooms are almost separate drums and the sound crosses slowly",
+            layout: rooms(uneven(), 2),
+            ..base.clone()
+        },
+        Scene {
+            name: "rooms--wide-gaps",
+            aim: "how fast the sound changes rooms",
+            what: "gaps of sixteen cells: nearly one drum with two baffles",
+            layout: rooms(uneven(), 16),
+            ..base.clone()
+        },
+        Scene {
+            name: "rooms--unequal",
+            aim: "two different drums",
+            what: "walls at columns 0 and 20: a narrow room and a wide one, each with its own partials (left pickup in the narrow one)",
+            layout: uneven().wall(0, 8, 14).wall(20, 40, 46).floor(0),
+            ..base.clone()
+        },
+        Scene {
+            name: "rooms--four",
+            aim: "more rooms",
+            what: "four rooms in a ring, one gap in each wall: the sound has two ways round",
+            layout: uneven().wall(0, 12, 18).wall(32, 44, 50).beam(0, 12, 18).beam(32, 44, 50),
+            ..base.clone()
+        },
+        Scene {
+            name: "rooms--serpentine",
+            aim: "a long folded room",
+            what: "five lanes joined end to end by gaps at alternate ends: one long folded tube, struck somewhere along it and heard in the first and the fourth lane",
+            layout: uneven().wall(0, 0, 0).wall(13, 54, 62).wall(26, 2, 10).wall(39, 54, 62).wall(52, 2, 10).floor(0),
+            ..base.clone()
+        },
+        Scene {
+            name: "rooms--slow-recovery",
+            aim: "refractory periods: hits that remember",
+            what: "recovery a hundred times slower in places (0.0005 to 0.004): what a hit fired stays refractory for up to seconds, so the same key struck again finds a different medium each time",
+            layout: rooms(Layout::even(0.002).uneven(0.000_5, 0.004), 6),
+            ..base.clone()
+        },
+        Scene {
+            name: "rooms--long-ring",
+            aim: "hearing the sound change rooms",
+            what: "twelve notes of three seconds, the membrane ringing 2.5 s: time to hear a hit leave one room for the other",
+            phrase: SPARSE,
+            ring: 2.5,
+            ..base.clone()
+        },
+        Scene {
+            name: "rooms--medium-louder",
+            aim: "more of the medium",
+            what: "the medium pushes the membrane four times as hard",
+            push: 0.000_2,
+            ..base.clone()
+        },
+        Scene {
+            name: "rooms--pacemaker-next-door",
+            aim: "a beat behind the wall",
+            what: "a slow medium (800 steps a second) with a pacemaker in the left room only: its beat thumps that room's membrane and leaks through the gaps, while hits pluck either room",
+            layout: rooms(Layout::even(0.08), 6).pacemaker(16.0, 30.0, 4.0, 0.5, 0.05),
+            clock: Clock::Fixed(800.0),
+            push: 0.06,
+            back: 0.0,
+            ..base.clone()
+        },
+    ]
+}
+
 fn scenes() -> Vec<Scene> {
     let base = Scene {
         kind: Kind::Events,
@@ -554,6 +853,7 @@ fn scenes() -> Vec<Scene> {
         push: 0.000_4,
         back: 0.3,
         clamp: false,
+        ring: 0.5,
     };
     // Two closed rooms side by side (walls at columns 0 and 32, a floor at row 0), joined by one gap in each wall.
     let rooms = |l: Layout| l.wall(0, 8, 14).wall(32, 40, 46).floor(0);
@@ -715,10 +1015,24 @@ fn scenes() -> Vec<Scene> {
 }
 
 pub fn run(args: &Args) -> Res<()> {
-    let out_dir = PathBuf::from(args.get("--out").unwrap_or("artifacts/excitable"));
+    let round = args.get("--round").unwrap_or("2");
+    // The third and fourth rounds are named and scaled alike.
+    let third = round != "2";
+    let out_dir = PathBuf::from(args.get("--out").unwrap_or(match round {
+        "3" => "artifacts/excitable3",
+        "4" => "artifacts/excitable4",
+        _ => "artifacts/excitable",
+    }));
     std::fs::create_dir_all(out_dir.join("controls"))?;
     let only = args.get("--only");
-    let scenes: Vec<Scene> = scenes().into_iter().filter(|s| only.is_none_or(|o| s.name.contains(o))).collect();
+    let scenes: Vec<Scene> = match round {
+        "3" => third_round(),
+        "4" => fourth_round(),
+        _ => scenes(),
+    }
+    .into_iter()
+    .filter(|s| only.is_none_or(|o| s.name.contains(o)))
+    .collect();
     let jobs: Vec<(usize, bool)> = (0..scenes.len()).flat_map(|i| [(i, false), (i, true)]).collect();
     let done = parallel(&jobs, |(i, frozen)| {
         let scene = &scenes[*i];
@@ -730,16 +1044,33 @@ pub fn run(args: &Args) -> Res<()> {
         (l[a..b].iter().chain(r[a..b].iter()).map(|x| x * x).sum::<f64>() / (2 * (b - a)) as f64).sqrt()
     };
     let mut report = String::from(
-        "# The excitable medium: second round of offline experiments\n\n`cargo xtask excitable --out artifacts/excitable`. Files to listen to; nothing here is in the plugin. Each\nfile is scaled to −20 dBFS RMS (peak at most 0.95); its control (the medium frozen once the first note has begun)\nis in `controls/` at the same gain.\n\n*Level by ten seconds*: RMS of each sixth of the file after scaling, dBFS: how the sound comes and goes. *Excited*:\nthe share of the medium that is firing, lowest and highest over the minute. *Loudest moment over the whole*: peak\nagainst RMS. *Control*: RMS of the frozen control against the render.\n\n| File | aimed at | level by ten seconds | excited | loudest moment over the whole | control | strikes or steps | what happens |\n|---|---|---|---|---:|---:|---:|---|\n",
+        "# The excitable medium: offline experiments\n\n`cargo xtask excitable` (the second round) or `cargo xtask excitable --round 3` (the third). Files to listen to;\nnothing here is in the plugin. Each file is scaled to a common level (the second round to −20 dBFS RMS, the third\nto −23 dB A-weighted; peak at most 0.95); its control (the medium frozen once the first note has begun)\nis in `controls/` at the same gain.\n\n*Level by ten seconds*: RMS of each sixth of the file after scaling, dBFS: how the sound comes and goes. *Excited*:\nthe share of the medium that is firing, lowest and highest over the minute. *Loudest moment over the whole*: peak\nagainst RMS. *Control*: RMS of the frozen control against the render.\n\n| File | aimed at | level by ten seconds | excited | loudest moment over the whole | control | strikes or steps | what happens |\n|---|---|---|---|---:|---:|---:|---|\n",
     );
     for (i, scene) in scenes.iter().enumerate() {
         let (live, control) = (&done[2 * i], &done[2 * i + 1]);
         let frames = live.l.len();
         let raw = rms(&live.l, &live.r, 0, frames);
         let peak = live.l.iter().chain(live.r.iter()).fold(0.0f64, |m, x| m.max(x.abs()));
-        let gain = if raw > 0.0 { (0.1 / raw).min(0.95 / peak) } else { 0.0 };
+        // The third round is scaled by A-weighted level: two renders of the second were nearly all below 200 Hz and
+        // came out "almost inaudible" at the same RMS as the others.
+        let weighted = analysis::features(
+            &Stereo {
+                l: live.l.iter().map(|x| (x / peak.max(1e-30)) as f32).collect(),
+                r: live.r.iter().map(|x| (x / peak.max(1e-30)) as f32).collect(),
+            },
+            FS,
+            4096,
+        )
+        .a_weighted_db;
+        let gain = if raw <= 0.0 {
+            0.0
+        } else if third {
+            (10f64.powf((-23.0 - weighted) / 20.0) / peak).min(0.95 / peak)
+        } else {
+            (0.1 / raw).min(0.95 / peak)
+        };
         let kind = if scene.kind == Kind::Events { "events" } else { "coupled" };
-        let file = format!("{kind}--{}.wav", scene.name);
+        let file = if third { format!("{}.wav", scene.name) } else { format!("{kind}--{}.wav", scene.name) };
         for (d, path) in [(live, out_dir.join(&file)), (control, out_dir.join("controls").join(&file))] {
             let audio = Stereo {
                 l: d.l.iter().map(|x| (x * gain).clamp(-1.0, 1.0) as f32).collect(),

@@ -2,8 +2,9 @@
 
 Status: exploratory; **nothing adopted, nothing in the plugin** · 2026-12-30
 Code: `xtask/src/dynamics.rs` (`cargo xtask dynamics`, the first round), `xtask/src/excitable.rs` (`cargo xtask
-excitable`, the second), `mor_core::analysis::pitch`. Evidence: `docs/verification/dynamics.md`,
-`docs/verification/excitable.md`, the files in `artifacts/dynamics/` and `artifacts/excitable/` (not committed;
+excitable`, the second; `--round 3` and `--round 4`), `mor_core::analysis::pitch`. Evidence: `docs/verification/dynamics.md`,
+`docs/verification/excitable.md` and its `-round3`, `-round4`, the files in `artifacts/dynamics/` and
+`artifacts/excitable*/` (not committed;
 the commands regenerate them).
 
 ## Why
@@ -138,6 +139,52 @@ render differs from the plain one); nothing here was searched, every scene was s
 `as-chosen` is a rebuild (the medium now also runs between notes and its push is spread over the samples of a
 step), not the first round's file bit for bit, while the events `as-chosen` has the same strike count as the
 first round's.
+
+## The owner's ranking of the second round, and rounds three and four
+
+The owner ranked all seventeen renders of the second round (2026-12-30):
+
+| Verdict | Renders |
+|---|---|
+| Most interesting | `coupled--as-chosen`, `coupled--pacemakers-beat-the-membrane`, `coupled--struck-in-rooms`, `coupled--struck-membrane-wakes-the-medium`, `events--one-pacemaker` |
+| **The standout: "most interesting, otherworldly"** | `coupled--struck-in-rooms` |
+| Interesting | `coupled--spirals-on-obstacles`, `events--as-chosen`, `events--three-pacemakers` |
+| Mild | `coupled--two-way-uneven`, `events--spirals-on-obstacles`, `events--two-pacemakers-two-rooms`, `events--uneven-medium` |
+| Almost inaudible | `coupled--slow-medium-two-way`, `events--waves-at-the-key` |
+| Not interesting | `events--graded-medium-notes-plant-spirals` |
+
+What that says, measured on the files afterwards. Four of the five at the top are coupled renders, and all five
+are made of separate events: hits, thumps, pulses (4 to 19 onsets a second, peaks 15 to 25 dB over the average).
+The continuous textures are all "mild". The two "almost inaudible" ones have 67 and 93 % of their energy below
+200 Hz: scaling files to a common RMS had left them 12 to 16 dB down in A-weighted level, so later rounds are
+scaled by A-weighted level. (One of the top five is as bass-heavy, so that is not the whole story.)
+
+What is in the standout (`struck-in-rooms`) that its open-torus sibling lacks: the walls clamp the membrane, so
+its partials are a dense set that are not harmonics and change with where it is struck (1.10, 1.41, 2.24, 2.68,
+2.97, 3.62 … of the key against 1.41, 2.24, 3.00, 3.60 …); and after a hit the sound **moves from the struck room
+to the other** through the gaps (the far pickup is 2.4 dB under the near one in the first 150 ms and 2.5 dB over
+it from half a second on). In both, the medium supplies about half of the signal. Repeats of one hit are identical:
+the medium has recovered in between.
+
+**Round three** (`cargo xtask excitable --round 3`, `docs/verification/excitable-round3.md`, 18 renders): what was
+ranked highest, further. *Struck:* the two references, a slow medium that answers a hit, a boxed square drum, a
+drum pinned by obstacles, long refractory times, a long ring. *Beaten:* the reference, one slow pacemaker (a beat
+every 500 ms), two drums in two rooms, pacemakers that hear the membrane, pacemakers played against with hits, a
+beat broken by an uneven medium, the reference three times as fast. *Pulse:* the events reference, slow, played
+against, in a box. Found, on the files: the hit-based renders are silent a fifth to a third of the time; the
+pacemakers that listen fall silent for twenty seconds in the middle of the minute and come back; the "broken
+beat" did not break (a steady 520 ms: the uneven medium slowed the pacemaker instead); "the medium answers" locks
+into a 40 ms pulse whenever it wakes.
+
+**Round four** (`cargo xtask excitable --round 4`, `docs/verification/excitable-round4.md`, 10 renders): the
+standout at the centre. Gaps of two, six (the reference) and sixteen cells; a narrow and a wide room; four rooms
+in a ring; five lanes folded into one long tube; recovery a hundred times slower, so that a hit leaves the medium
+changed for the next; a long ring to hear the sound change rooms; the medium four times as loud; a pacemaker
+behind the wall. Found: with the slow recovery the whole medium fires on the first hit and stays excited for a
+long time rather than remembering hit by hit; with the long ring or the louder medium the medium is nearly all of
+the signal (the control is 48 dB under the render).
+
+Rounds three and four have not been heard.
 
 ## Accepted limits of this ADR
 

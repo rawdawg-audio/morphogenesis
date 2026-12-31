@@ -283,8 +283,25 @@ boundaries and two-way acoustic coupling; still nothing in the plugin.
 Checks: `cargo fmt --all -- --check` 0; clippy for Linux (workspace) and for `x86_64-pc-windows-gnu` (`xtask`) 0;
 `cargo test -p xtask` 26 passed. No code of the plugin changed.
 
+### Rounds three and four (2026-12-30): the owner's ranking, then the struck rooms
+
+The owner ranked the second round (the table is in ADR 0008). Top: the coupled renders made of separate events
+(`struck-in-rooms`, `struck-membrane-wakes-the-medium`, `pacemakers-beat-the-membrane`, `as-chosen`) and
+`events--one-pacemaker`; **the standout, "otherworldly", is `coupled--struck-in-rooms`**; continuous textures
+were "mild"; two bass-heavy renders were "almost inaudible".
+
+| Item | State |
+|---|---|
+| `cargo xtask excitable --round 3` → `artifacts/excitable3/` (18 renders and controls): struck drums of several shapes, pacemakers beating a drum, pacemaker pulses | rendered; scaled by A-weighted level now |
+| `cargo xtask excitable --round 4` → `artifacts/excitable4/` (10 renders and controls): variations on the struck rooms (gap width, room shapes, slow recovery, long ring, a pacemaker behind the wall) | rendered |
+| What each does, measured: `docs/verification/excitable-round3.md`, `-round4.md`, ADR 0008 | recorded, including the scenes that did not do what they aimed at |
+| Listening | **NOT RUN** for rounds three and four |
+
+Checks: `cargo fmt --all -- --check` 0; clippy for Linux (workspace) and `x86_64-pc-windows-gnu` (`xtask`) 0;
+`cargo test -p xtask` 26 passed. No code of the plugin changed.
+
 ## Next concrete action
 
-Owner: listen to `artifacts/excitable/` (controls are in `controls/`) and say which behaviours to keep, drop or
-push further; ADR 0008 has the table of what each render is.
+Owner: listen to `artifacts/excitable4/` first (the rooms), then `artifacts/excitable3/`; controls are in each
+folder's `controls/`.
 Agent: nothing is to be integrated, retuned or extended in the plugin before that.
