@@ -3,8 +3,9 @@
 Facts only: state, exact commands with exit statuses, open gates, blockers, next action. **Read this first.**
 The plugin is **build-ready and not release-ready**: mandatory gates are open (see "Open gates").
 
-All work is on the local branch `impl/morphogenesis-v0.1`, branched from `main` at `81a75e4`. **Nothing has been
-pushed; there is no pull request, tag or release; no workflow has run.** Development machine: 12th Gen Intel Core
+All work is on the branch `impl/morphogenesis-v0.1`, branched from `main` at `81a75e4`. **On 2026-12-31 the owner
+asked for the branch to be pushed and a pull request opened against `main`; CI runs there for the first time. There
+is no tag and no release.** Statements below that nothing is pushed describe the day they were written. Development machine: 12th Gen Intel Core
 i7-12650H, WSL2 (Linux 5.15.167.4-microsoft-standard-WSL2) on Windows 11, Rust 1.99.0, WSLg display (`DISPLAY=:0`,
 software OpenGL), no sound card, shared with other workloads. Everything below was run on 2026-12-30.
 
@@ -308,7 +309,22 @@ a harp of strings, the medium as weight or damper, a medium that remembers, a bu
 plus the standout as the single reference. One further scene (a stop to knock against) is in the code but was left
 out of the folder: it came out as clicks. **Not heard.** Checks: fmt and `cargo clippy -p xtask` 0.
 
+### The owner on round five, and the pull request (2026-12-31)
+
+"This direction is better"; one render (`harp--a-ring-strums-the-strings`) was almost inaudible and was fixed at
+its cause (ADR 0008). The owner then asked to finish and open a pull request. What the pull request holds: the
+plugin as built (unchanged since `b880118`, **failed at listening three times, its sound architecture in
+question**), and the offline experiments of ADR 0008, of which the fifth round is the direction the owner prefers.
+**None of the experiments is in the plugin.**
+
+Checks before pushing: `cargo fmt --all -- --check` 0; clippy for Linux and `x86_64-pc-windows-gnu` 0; the whole
+suite 361 passed, 0 failed, 21 targets (`docs/verification/logs/cargo-test-linux.txt`, inventory check 0);
+`cargo deny` ok; release-script tests 51; mutation patterns 329, each found once; release build, package and
+ABI smoke test of the Linux package passed. Not rerun for this push: the Windows (gnu) suite, the soak, the
+benchmark, the full mutation run (no code of the plugin's audio path changed since they ran).
+
 ## Next concrete action
 
-Owner: listen to `artifacts/excitable5/`.
-Agent: nothing is to be integrated in the plugin before that; no more variations of one scene.
+Owner: read CI on the pull request (Ubuntu under Xvfb and Windows MSVC have never run before); decide whether the
+fifth round's direction becomes the instrument's engine.
+Agent: on the owner's word, plan that engine as an ADR before building it; fix what CI finds.
