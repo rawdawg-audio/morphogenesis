@@ -17,7 +17,7 @@ use mor_core::field::seed::patches;
 use mor_core::field::{CELLS, N};
 use mor_core::midi::{EventBuffer, EventKind, NoteAddr, Origin};
 use mor_core::params::{Mode, ParamId as P, ParamValues, ScanPath, Unit, DESCRIPTORS, PARAM_COUNT};
-use mor_core::presets::FACTORY;
+use mor_core::presets::{menu, FACTORY, MENU_COUNT};
 use mor_core::readout::q_of;
 use mor_core::readout::scan::STEREO_OFFSET;
 use mor_core::readout::telemetry::{at, flags, FieldFrame};
@@ -25,12 +25,12 @@ use mor_core::rt::{Telemetry, FRAME_RING};
 use mor_core::state::Preset;
 use mor_editor::field_view::{
     self, palette, palette_position, pixel_index, Layer, Source, LABEL_AFTER_GAP, LABEL_EVOLVING, LABEL_FAULT, LABEL_FROZEN, LABEL_HELD,
-    LABEL_LOW_CONTRAST, LABEL_PREVIEW, LABEL_STOPPED, MARK_FADE_TICKS, STALE_FRAMES,
+    LABEL_LOW_CONTRAST, LABEL_PREVIEW, LABEL_STOPPED, LABEL_WORLD, MARK_FADE_TICKS, STALE_FRAMES, WALL,
 };
 use mor_editor::port::well_formed;
 use mor_editor::ui::{
     engine_only_note, matching_factory, same_patch, sliders, ANCHOR_NOTE, COLONY_NOTE, NEXT_NOTE, SCAN_TARGET_NOTE, SNAPSHOT_NOTE,
-    SPECTRUM_NOTE,
+    SPECTRUM_NOTE, WORLD_NOTE,
 };
 use mor_editor::{EditorUi, HostPort, LoopbackPort, PortEvent, INITIAL_SIZE, MAX_SIZE, MIN_SIZE};
 use std::path::PathBuf;
@@ -320,7 +320,7 @@ fn assert_picture_is(ui: &EditorUi, frame: &FieldFrame, layer: Layer) {
             let (u, v) = (frame.u(x, y), frame.v(x, y));
             let want = match layer {
                 Layer::U => u,
-                Layer::V => v,
+                Layer::V | Layer::Medium => v,
                 Layer::Blend => q_of(u as f64, v as f64, frame.f(at::BLEND) as f64) as f32,
             };
             let pixel = pixels[pixel_index(x, y)];
@@ -898,6 +898,11 @@ fn choosing_presets_reports_exactly_the_changed_parameters_in_one_frame() {
         assert_eq!(has_label(&h, &format!("{} presets", mode.name())), FACTORY.iter().any(|p| p.mode() == mode), "{mode:?}");
     }
     for preset in FACTORY.iter() {
+        assert!(has_label(&h, preset.name), "{} is in the list", preset.name);
+    }
+    // The ten worlds have a group of their own (ADR 0009).
+    assert!(has_label(&h, "World presets"));
+    for preset in mor_core::presets::WORLD.iter() {
         assert!(has_label(&h, preset.name), "{} is in the list", preset.name);
     }
     // The diagnostic fixtures are not creative presets: they are not offered.
@@ -2160,35 +2165,38 @@ fn a_pending_overwrite_question_does_not_outlive_the_sound_it_was_about() {
 /// the crate's unit tests; this is the editor on the factory list as it is.)
 #[test]
 fn the_arrows_step_to_the_neighbour_also_after_an_edit() {
-    let n = FACTORY.len();
+    // The menu is the eighteen factory presets and then the ten worlds (ADR 0009): the arrows go through all.
+    let n = MENU_COUNT;
+    let at = |i: usize| menu(i).expect("a preset of the menu");
+    assert_eq!((n, at(0).name, at(FACTORY.len()).world(), at(n - 1).world()), (28, FACTORY[0].name, 1, 10));
     for i in 0..n {
         for (arrow, to) in [(">", (i + 1) % n), ("<", (i + n - 1) % n)] {
-            let mut h = harness(Fixture::with_values(&FACTORY[i].values(), true));
-            h.get_by_role_and_label(Role::ComboBox, &format!("Preset: {}", FACTORY[i].name));
-            let (from, at) = slider_points(&h, "Stereo Width", 0.2, 0.83);
-            drag(&mut h, from, at);
+            let mut h = harness(Fixture::with_values(&at(i).values(), true));
+            h.get_by_role_and_label(Role::ComboBox, &format!("Preset: {}", at(i).name));
+            let (from, to_point) = slider_points(&h, "Stereo Width", 0.2, 0.83);
+            drag(&mut h, from, to_point);
             h.get_by_role_and_label(Role::ComboBox, "Preset: Custom patch");
             h.get_by_label(arrow).click();
             h.run();
-            assert_eq!(values(&h), FACTORY[to].values(), "{arrow} from an edited {}", FACTORY[i].name);
-            h.get_by_role_and_label(Role::ComboBox, &format!("Preset: {}", FACTORY[to].name));
+            assert_eq!(values(&h), at(to).values(), "{arrow} from an edited {}", at(i).name);
+            h.get_by_role_and_label(Role::ComboBox, &format!("Preset: {}", at(to).name));
         }
     }
     // Automation from the host is an edit like any other.
-    let mut h = harness(Fixture::with_values(&FACTORY[n - 1].values(), true));
+    let mut h = harness(Fixture::with_values(&at(n - 1).values(), true));
     h.state().port.host_sets(P::Evolution, 33.0);
     h.run();
     h.get_by_label(">").click();
     h.run();
     assert_eq!(values(&h), FACTORY[0].values(), "next from the last (edited) preset wraps to the first");
     // An editor opened on a patch that is no preset starts at the ends of the list.
-    let custom = FACTORY[n / 2].values().with(P::Evolution, 33.0);
+    let custom = FACTORY[FACTORY.len() / 2].values().with(P::Evolution, 33.0);
     for (arrow, to) in [(">", 0), ("<", n - 1)] {
         let mut h = harness(Fixture::with_values(&custom, true));
         h.get_by_label(arrow).click();
         h.run();
-        assert_eq!(values(&h), FACTORY[to].values(), "{arrow} from a patch that is no preset");
-        assert!(has_text(&h, &format!("Loaded {}", FACTORY[to].name)));
+        assert_eq!(values(&h), at(to).values(), "{arrow} from a patch that is no preset");
+        assert!(has_text(&h, &format!("Loaded {}", at(to).name)));
     }
 }
 
@@ -2306,4 +2314,88 @@ fn a_button_pressed_with_a_moving_or_resting_pointer_still_acts() {
     h.get_by_role_and_label(Role::ComboBox, &format!("Preset: {}", FACTORY[0].name));
     assert!(!has_label(&h, &heading), "the list closed");
     assert!(well_formed(&port.take_events()));
+}
+
+/// ADR 0009. A World preset is chosen from the menu like any other and the
+/// World control is one gesture on the World parameter; while a world plays,
+/// the picture is the audio thread's medium, cell for cell, with the cells
+/// that do not conduct in their own grey, and it says so.
+#[test]
+fn a_world_is_chosen_in_the_editor_and_the_picture_is_its_medium() {
+    use mor_core::presets::WORLD;
+    let rooms = &WORLD[0];
+    let mut h = harness(Fixture::new(true));
+    let port = h.state().port.clone();
+    choose_preset(&mut h, rooms.name);
+    assert_eq!(values(&h), rooms.values(), "the preset arrived whole");
+    assert!(well_formed(&port.take_events()));
+    h.get_by_role_and_label(Role::ComboBox, &format!("Preset: {}", rooms.name));
+    assert!(has_label(&h, "World: Struck Rooms") && has_label(&h, WORLD_NOTE));
+    // The control: one key press is one world, as one complete gesture; the last step is Off.
+    h.get_by_role_and_label(Role::Slider, "World").focus();
+    h.run();
+    h.key_press(egui::Key::ArrowRight);
+    h.run();
+    assert_eq!(port.take_events(), gesture(P::World, 2.0));
+    // The World presets differ in their world only, so the control walks them.
+    assert!(has_label(&h, "World: Ring Harp"));
+    h.get_by_role_and_label(Role::ComboBox, "Preset: Ring Harp");
+    for _ in 0..2 {
+        h.key_press(egui::Key::ArrowLeft);
+        h.run();
+    }
+    assert_eq!(values(&h).world(), 0);
+    assert!(has_label(&h, "Next note: Scan") && !has_label(&h, "World medium"));
+    port.take_events();
+
+    // A real engine with the preset, publishing as an adapter does. Whatever frame is on screen, the picture
+    // is the engine's medium cell for cell: palette for how far a cell is raised, grey where it does not conduct.
+    let mut h = harness(Fixture::with_values(&rooms.values(), true));
+    let mut rig = Rig::new(&rooms.values(), 48_000.0);
+    let picture_is_the_medium = |h: &Harness<'_, Fixture>, rig: &Rig| -> (usize, usize) {
+        let ui = &h.state().ui;
+        let shown = ui.field_frame().unwrap();
+        assert_eq!(shown.words(), rig.frame().words(), "the frame on screen is the engine's");
+        assert!(shown.has(flags::WORLD));
+        let world = rig.engine.world();
+        let (mut walls, mut raised) = (0, 0);
+        for y in 0..N {
+            for x in 0..N {
+                let want = if world.is_open(x, y) { palette(world.raised(x, y)) } else { WALL };
+                assert_eq!(ui.field_pixels()[pixel_index(x, y)], want, "cell ({x}, {y})");
+                walls += usize::from(!world.is_open(x, y));
+                raised += usize::from(world.is_open(x, y) && world.raised(x, y) > 0.5);
+            }
+        }
+        (walls, raised)
+    };
+    // Struck Rooms has walls.
+    rig.run_to_frame(&mut h);
+    let (walls, _) = picture_is_the_medium(&h, &rig);
+    assert!(walls > 100, "{walls} cells of the rooms' walls are in the picture");
+    assert!(palette_position(WALL).is_none(), "a wall cannot be taken for a value");
+    assert!(has_label(&h, "World medium") && has_label(&h, LABEL_WORLD) && !has_label(&h, "Field layer U"));
+    // Footsteps has pacemakers that fire by themselves: within a few seconds a frame shows a ring of raised cells.
+    rig.param(P::World, 10.0);
+    h.state().port.host_sets(P::World, 10.0);
+    let mut most = 0;
+    for _ in 0..200 {
+        rig.run_to_frame(&mut h);
+        let (walls, raised) = picture_is_the_medium(&h, &rig);
+        assert_eq!(walls, 0, "Footsteps has no walls");
+        most = most.max(raised);
+        if most > 10 {
+            break;
+        }
+    }
+    assert!(most > 10, "at most {most} raised cells were in a picture of a medium with pacemakers");
+    // The engine is not asked what a world is: World off in the engine, and the next frame is the field again.
+    rig.param(P::World, 0.0);
+    h.state().port.host_sets(P::World, 0.0);
+    rig.run_to_frame(&mut h);
+    rig.run_to_frame(&mut h);
+    let ui = &h.state().ui;
+    assert!(!ui.field_frame().unwrap().has(flags::WORLD));
+    assert_picture_is(ui, &rig.frame(), Layer::V);
+    assert!(!has_label(&h, LABEL_WORLD) && has_label(&h, "Shared field"));
 }

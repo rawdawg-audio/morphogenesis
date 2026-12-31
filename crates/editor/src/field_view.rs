@@ -44,6 +44,9 @@ pub enum Layer {
     V,
     /// `q`, what Scan and Spectrum read, at the frame's Field Blend.
     Blend,
+    /// The medium of the world that plays (ADR 0009): how far each cell is above rest. Not one of the layers
+    /// to choose from: it is what a frame with [`flags::WORLD`] is drawn as.
+    Medium,
 }
 
 impl Layer {
@@ -54,6 +57,7 @@ impl Layer {
             Layer::U => "U",
             Layer::V => "V",
             Layer::Blend => "Blend q",
+            Layer::Medium => "Medium",
         }
     }
 
@@ -63,6 +67,7 @@ impl Layer {
             Layer::U => "u",
             Layer::V => "v",
             Layer::Blend => "q",
+            Layer::Medium => "m",
         }
     }
 
@@ -71,6 +76,7 @@ impl Layer {
             Layer::U => "The reactant U, from 0 to 1. Patterns are where it is used up.",
             Layer::V => "The product V. The scale ends at 0.5; anything above is drawn as 0.5.",
             Layer::Blend => "q, the quantity Scan and Spectrum read, from -1 to 1, at the Field Blend of this frame.",
+            Layer::Medium => "The excitable medium of the world that plays: how far each cell is above its resting state, from 0 to 1. Grey cells do not conduct.",
         }
     }
 
@@ -80,6 +86,7 @@ impl Layer {
             Layer::U => (0.0, 1.0),
             Layer::V => (0.0, 0.5),
             Layer::Blend => (-1.0, 1.0),
+            Layer::Medium => (0.0, 1.0),
         }
     }
 
@@ -89,6 +96,8 @@ impl Layer {
             Layer::U => frame.u(x, y),
             Layer::V => frame.v(x, y),
             Layer::Blend => q_of(frame.u(x, y) as f64, frame.v(x, y) as f64, frame.f(at::BLEND) as f64) as f32,
+            // A world's frame carries the medium in the `v` cells (and where it conducts in the `u` cells).
+            Layer::Medium => frame.v(x, y),
         }
     }
 
@@ -173,6 +182,18 @@ pub const fn pixel_index(x: usize, y: usize) -> usize {
     (N - 1 - y) * N + x
 }
 
+/// A cell of a world's medium that does not conduct (a wall): a grey that is not on the palette.
+pub const WALL: Color32 = Color32::from_rgb(92, 96, 110);
+
+/// The layer `frame` is drawn on when the user chose `chosen`: a world's frame is its medium.
+pub fn layer_for(frame: &FieldFrame, chosen: Layer) -> Layer {
+    if frame.has(flags::WORLD) {
+        Layer::Medium
+    } else {
+        chosen
+    }
+}
+
 /// The picture of `frame` on `layer`: `N × N` colours, top row first.
 pub fn render(frame: &FieldFrame, layer: Layer, out: &mut Vec<Color32>) {
     out.clear();
@@ -180,7 +201,7 @@ pub fn render(frame: &FieldFrame, layer: Layer, out: &mut Vec<Color32>) {
     for row in 0..N {
         let y = N - 1 - row;
         for x in 0..N {
-            out.push(palette(layer.position(layer.value(frame, x, y))));
+            out.push(if layer == Layer::Medium && frame.u(x, y) == 0.0 { WALL } else { palette(layer.position(layer.value(frame, x, y))) });
         }
     }
 }
@@ -385,6 +406,7 @@ pub const LABEL_LOW_CONTRAST: &str = "Low contrast";
 pub const LABEL_AFTER_GAP: &str = "After a gap";
 pub const LABEL_PREVIEW: &str = "Preview of the initial field";
 pub const LABEL_HELD: &str = "Audio not running: last field received";
+pub const LABEL_WORLD: &str = "World: the picture is its medium";
 
 /// The state labels of a frame with these flags from this source: the
 /// label, its tone and what it means. Each label follows one flag exactly;
@@ -405,6 +427,13 @@ pub fn field_labels(frame_flags: u32, source: Source) -> Vec<(&'static str, Tone
             LABEL_HELD,
             Tone::Neutral,
             "The field only advances while the host processes audio. This is the last frame the audio thread sent.",
+        ));
+    }
+    if has(flags::WORLD) {
+        out.push((
+            LABEL_WORLD,
+            Tone::Info,
+            "A world plays instead of the three engines. The picture is the audio thread's excitable medium (bright: raised above rest; grey: cells that do not conduct). The numbers beside it are still the chemical field's, which keeps running unheard.",
         ));
     }
     if has(flags::FAULT) {
@@ -696,6 +725,8 @@ mod tests {
         assert_eq!(names(flags::AFTER_GAP, Source::Live), vec![LABEL_EVOLVING, LABEL_AFTER_GAP]);
         assert_eq!(names(flags::PREVIEW, Source::Preview), vec![LABEL_PREVIEW]);
         assert_eq!(names(flags::PREVIEW | flags::FROZEN, Source::Preview), vec![LABEL_PREVIEW, LABEL_FROZEN]);
+        assert_eq!(names(flags::WORLD | flags::FROZEN, Source::Live), vec![LABEL_WORLD, LABEL_FROZEN]);
+        assert_eq!(names(flags::WORLD, Source::Live), vec![LABEL_WORLD, LABEL_EVOLVING]);
         assert_eq!(names(0, Source::Held), vec![LABEL_HELD], "a field nobody advances is not called evolving");
         assert_eq!(field_labels(flags::LOW_CONTRAST, Source::Live)[1].1, Tone::Neutral, "low contrast is not an error");
         assert_eq!(field_labels(flags::FAULT, Source::Live)[0].1, Tone::Bad);

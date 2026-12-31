@@ -95,7 +95,9 @@ fn random_patch(rng: &mut Rng, round: Round) -> ParamValues {
         patch.set(d.id, d.to_plain(rng.unit()));
     }
     if round == Round::Worst {
-        patch = patch.with(P::Evolution, 480.0).with(P::Freeze, 0.0);
+        // The worst admitted load of the three engines. A world would be heard instead of them (ADR 0009), so the
+        // worst round keeps World off; the random rounds play the worlds, with everything else.
+        patch = patch.with(P::Evolution, 480.0).with(P::Freeze, 0.0).with(P::World, 0.0);
     }
     patch
 }
@@ -613,8 +615,10 @@ mod tests {
     fn a_short_core_soak_covers_what_it_claims_and_the_fault_drill_passes() {
         let shared =
             Shared { abort: AtomicBool::new(false), log: Mutex::new(String::new()), rounds: (0..4).map(|_| AtomicU32::new(0)).collect() };
-        let deadline = Instant::now() + Duration::from_secs(4);
-        let s = runner(Kind::Core, 0, None, deadline, Duration::from_secs(2), &shared).unwrap();
+        // Two rounds of four seconds: the worst round of the three engines, then a random round, which may play a
+        // world (ADR 0009) and then gets through far fewer blocks. The counts below are reached in the first.
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let s = runner(Kind::Core, 0, None, deadline, Duration::from_secs(4), &shared).unwrap();
         assert!(s.rounds >= 2 && s.blocks > 100 && s.silent_checked > 0, "{s:?}");
         assert_eq!((s.max_steps, s.max_voices), (MAX_STEPS, 8), "{s:?}");
         assert!(s.three_engines > 0 && s.drills >= 1 && s.reseeds + s.loads + s.resets + s.gaps >= 4, "{s:?}");

@@ -117,6 +117,9 @@ pub mod flags {
     /// The frame was taken off the audio thread from a prepared engine that
     /// has not processed audio: a preview of the initial field.
     pub const PREVIEW: u32 = 1 << 5;
+    /// A world plays (ADR 0009): the frame's `u` cells hold where its medium conducts (1 or 0) and the `v` cells
+    /// how far each cell is above rest, `0 … 1`. The other words are the Gray–Scott field's, as always.
+    pub const WORLD: u32 = 1 << 6;
 }
 
 /// One frame, owned by whoever reads it (the editor, a tool, a test).

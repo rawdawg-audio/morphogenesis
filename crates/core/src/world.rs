@@ -34,7 +34,8 @@
 //! Limits that follow from the physics: the body's lowest mode is one
 //! wavelength across 64 cells, so the tension that the time step can carry
 //! bounds the pitch (about 500 Hz at 48 kHz; higher keys play that pitch);
-//! the medium is stepped at most once per sample.
+//! a medium clocked by the key is stepped at most five times per sample,
+//! which is that same pitch.
 
 use crate::field::injection::key_position;
 use crate::field::seed::patches;
@@ -209,8 +210,34 @@ const D: f32 = 0.2;
 const DT: f32 = 0.2;
 /// Below this the body is taken to be still and set to exactly zero.
 const STILL: f32 = 1.0e-6;
+/// Seconds after which a body nothing feeds is still, whatever the world: the longest ring (4 s) is over
+/// 0.3 · 4 · 18 = 21.6 s after the release (a unit test holds each world to that), and a body plucked 4096 times
+/// at once (the most one call admits) starts 7.7 e-folds further out, 9.2 s more.
+pub const RING_OUT_SECONDS: f64 = 32.0;
 /// The largest tension the body's step carries.
 const TENSION_MAX: f32 = 0.45;
+/// The most steps of the medium in one sample, for the worlds whose medium is clocked by the key (Struck Rooms,
+/// Struck Sheet, Burst: one step per sample on A2 at 48 kHz, in proportion to the pitch). It is the medium's rate
+/// that carries the pitch and the level of what it pushes, so the medium has to keep the key's pace: five steps
+/// reach just above B4 at 48 kHz, which is as high as the body itself goes (`TENSION_MAX`), and cover the 4.8 the
+/// highest key of the renders needed. **The owner's decision of 2026-12-31** (ADR 0009): it was 1, set for cost,
+/// and above A2 these worlds then neither rose with the key nor kept their level (Burst: 30 dB down on A4). The
+/// price is the medium's work times the pitch ratio on high keys.
+const STEPS_PER_SAMPLE_MAX: f64 = 5.0;
+/// A body whose largest displacement is below this is set to exactly zero, also while a note is held. Under a
+/// held note nothing else ends a decay (the stillness threshold applies after the note), and a membrane that
+/// nothing pushes would ring down into subnormal numbers, which many processors compute a hundred times slower:
+/// seventy seconds of one held note on Remembering Drum. Far below anything a push builds up from.
+const FLUSH: f32 = 1.0e-20;
+/// The body's displacement times the world's output scale never passes this (looked at every sixteenth sample):
+/// far above anything playing reaches (a phrase at full velocity peaks below 1), and what bounds the body when
+/// something still pumps it (a storm of full-range bend jumps, mass that comes and goes under a moving membrane).
+/// The output's own ceiling is 0.99, so a body held here is heard as the ceiling, not as a fault.
+const BODY_CEILING: f32 = 32.0;
+/// A kick never lifts a cell of the medium above this. The medium's own motion stays inside about ±2.2; its Euler
+/// step is stable while `DT·u²/3 < 2` (`|u| < 5.4`), which kicks piled on one place (a chord on one key, patches
+/// that overlap) would otherwise pass. One kick from rest reaches 1.3 and two reach 3.8: neither is touched.
+const KICK_CEILING: f32 = 4.0;
 
 /// A raised cosine of radius `radius` round `(cx, cy)`, at cell `(x, y)`.
 fn bump(x: usize, y: usize, cx: f64, cy: f64, radius: f64) -> f32 {
@@ -220,6 +247,17 @@ fn bump(x: usize, y: usize, cx: f64, cy: f64, radius: f64) -> f32 {
     } else {
         0.0
     }
+}
+
+/// The body's push on the medium, bounded: `tanh`, as in the renders the worlds come from, without the library.
+/// Lambert's continued fraction to its third term is within 1 % of `tanh` up to 4 and is cut at ±1 beyond.
+#[inline(always)]
+fn soft_sign(w: f32) -> f32 {
+    // A displacement too small to matter is taken as none: its square would be a subnormal number (cells far
+    // from where a short-ringing body moves sit at 1e-20 and below), and those cost a hundred times a normal one.
+    let x = if w.abs() < 1.0e-15 { 0.0 } else { w.clamp(-6.0, 6.0) };
+    let x2 = x * x;
+    (x * (945.0 + x2 * (105.0 + x2)) / (945.0 + x2 * (420.0 + 15.0 * x2))).clamp(-1.0, 1.0)
 }
 
 /// The medium's rate of change along one row: diffusion over the open links, the reaction, the stimulus.
@@ -329,6 +367,8 @@ pub struct World {
     hz: f64,
     level: f32,
     count: u32,
+    /// The body has been stepped or plucked since it was last set to exactly zero.
+    moved: bool,
 }
 
 impl World {
@@ -360,6 +400,7 @@ impl World {
             hz: 110.0,
             level: 0.0,
             count: 0,
+            moved: false,
         };
         w.select(0, 0);
         w
@@ -374,6 +415,10 @@ impl World {
     pub fn select(&mut self, kind: usize, seed: u16) {
         self.kind = kind.min(WORLDS);
         self.seed = seed;
+        if self.kind == 0 {
+            // Nothing of an unselected world is read; every selection below writes the whole layout anew.
+            return;
+        }
         let spec = SPECS[self.kind.max(1) - 1];
         self.beta = 0.8;
         for y in 0..N {
@@ -471,6 +516,25 @@ impl World {
         self.credit = 0.0;
         self.level = 0.0;
         self.count = 0;
+        self.moved = false;
+    }
+
+    /// A new seed: medium and body start again from it. No allocation.
+    pub fn reseed(&mut self, seed: u16) {
+        self.seed = seed;
+        if self.kind != 0 {
+            self.reset();
+        }
+    }
+
+    /// The body is stopped at once (a panic, a choke, a refused call); the medium goes on.
+    pub fn hush(&mut self) {
+        for y in 0..N {
+            self.w[y] = [0.0; P];
+            self.before[y] = [0.0; P];
+        }
+        self.level = 0.0;
+        self.moved = false;
     }
 
     /// Excites a disc of the medium; `broken` raises the recovery beside it, so that the wave curls.
@@ -478,7 +542,7 @@ impl World {
         for y in 0..N {
             for x in 0..N {
                 if self.open[y][x + 1] > 0.0 {
-                    self.u[y][x + 1] += 2.5 * amount * bump(x, y, cx, cy, radius);
+                    self.u[y][x + 1] = (self.u[y][x + 1] + 2.5 * amount * bump(x, y, cx, cy, radius)).min(KICK_CEILING);
                     if broken {
                         self.v[y][x + 1] += 1.2 * bump(x, y, cx + radius, cy, radius);
                     }
@@ -488,15 +552,15 @@ impl World {
         wrap(&mut self.u);
     }
 
-    /// A note-on: the body is tuned to `hz`, plucked at the key's place (in the worlds that pluck) and the medium
-    /// is disturbed there. Velocity scales the pluck; the medium needs a full kick to fire, so it gets most of
-    /// one at any velocity.
-    pub fn strike(&mut self, key: u8, velocity: f64, hz: f64) {
+    /// A note-on: the body is tuned to `hz`, plucked at the key's place (in the worlds that pluck) and, if
+    /// `disturb` (the medium is not frozen), the medium is kicked there. Velocity scales the pluck; the medium
+    /// needs a full kick to fire, so it gets most of one at any velocity.
+    pub fn strike(&mut self, key: u8, velocity: f64, hz: f64, disturb: bool) {
         if self.kind == 0 {
             return;
         }
         let spec = SPECS[self.kind - 1];
-        self.hz = hz;
+        self.retune(spec, hz);
         let (cx, cy) = key_position(key);
         if spec.pluck {
             let amount = 0.5 * velocity as f32;
@@ -522,8 +586,49 @@ impl World {
             wrap(&mut self.w);
             wrap(&mut self.before);
             self.level = self.level.max(amount);
+            self.moved = true;
         }
-        self.launch(cx, cy, 5.0, (0.7 + 0.3 * velocity) as f32, false);
+        if disturb {
+            self.launch(cx, cy, 5.0, (0.7 + 0.3 * velocity) as f32, false);
+        }
+    }
+
+    /// The body takes the pitch `hz`. Tightening a body that is ringing would multiply what it holds (its
+    /// stored energy goes with the tension: an octave up is four times, and a tremolo between two far keys
+    /// pumped the body without end), so a body that becomes stiffer is scaled down by the root of how much
+    /// stiffer: what it held in its shape stays, what it held in its motion shrinks. **A new note never adds
+    /// energy by retuning.** A body that becomes slacker is left as it is (it loses by itself).
+    fn retune(&mut self, spec: Spec, hz: f64) {
+        let old = std::mem::replace(&mut self.hz, hz);
+        if !self.moved || hz <= old {
+            return;
+        }
+        let pitch = |hz: f64| (hz * N as f64 / self.rate) as f32;
+        let tension = |hz: f64| pitch(hz).powi(2).min(TENSION_MAX);
+        // By how much the restoring force grows, row by row (the harp's strings have their own limits).
+        let row = |y: usize| -> f32 {
+            match spec.body {
+                Body::Membrane => tension(hz) / tension(old),
+                Body::Plate(b) => {
+                    let stiff = |hz: f64| (b * (hz / 110.0).powi(2) as f32).min(0.05);
+                    (tension(hz) / tension(old)).max(stiff(hz) / stiff(old))
+                }
+                Body::Harp => ((SCALE[y / 8] * pitch(hz)).min(0.9) / (SCALE[y / 8] * pitch(old)).min(0.9)).powi(2),
+            }
+        };
+        for y in 0..N {
+            let ratio = row(y);
+            if ratio > 1.0 {
+                let scale = 1.0 / ratio.sqrt();
+                for x in 0..P {
+                    self.w[y][x] *= scale;
+                    self.before[y][x] *= scale;
+                }
+            }
+        }
+        self.level /= row(0).max(1.0).sqrt().min(1.0e3);
+        // Never below what is there: the level is looked at again within sixteen samples.
+        self.level = self.level.max(STILL * 2.0);
     }
 
     /// One step of the medium; what it changed is added to `change`.
@@ -532,8 +637,7 @@ impl World {
             for y in 0..N {
                 let (stim, w) = (&mut self.stim[y], &self.w[y]);
                 for x in 1..N + 1 {
-                    // The body's push, bounded.
-                    stim[x] = back * w[x] / (1.0 + w[x].abs());
+                    stim[x] = back * soft_sign(w[x]);
                 }
             }
         }
@@ -551,9 +655,12 @@ impl World {
         }
     }
 
-    /// One sample: the medium's steps that are due, then the body. `sounding` is whether a note is down or in its
-    /// release (the medium pushes only then, and the body rings longer); `frozen` stops the medium.
-    pub fn tick(&mut self, sounding: bool, frozen: bool, bend_ratio: f64) -> (f64, f64) {
+    /// One sample: the medium's steps that are due, then the body. `held` is whether a key is down (the body
+    /// rings its full time; after it, a third of that), `sounding` whether a note is down or in its release (the
+    /// medium pushes the body only then: nothing sounds without a note); `frozen` stops the medium. In the
+    /// renders the worlds come from, the medium pushed all the time and the ring followed the key: with a long
+    /// release that is what happens here.
+    pub fn tick(&mut self, held: bool, sounding: bool, frozen: bool, bend_ratio: f64) -> (f64, f64) {
         if self.kind == 0 {
             return (0.0, 0.0);
         }
@@ -561,18 +668,20 @@ impl World {
         let hz = self.hz * bend_ratio;
         let per_sample = match spec.clock {
             Clock::Fixed(rate) => rate / self.rate,
-            Clock::Key(steps) => (hz * steps / self.rate).min(1.0),
+            Clock::Key(steps) => (hz * steps / self.rate).min(STEPS_PER_SAMPLE_MAX),
         };
-        self.credit += per_sample;
+        // A frozen medium is not stepped and its clock does not run: nothing is caught up afterwards, and a
+        // frozen world whose body is still changes nothing from one sample to the next.
+        if !frozen {
+            self.credit += per_sample;
+        }
         if self.credit >= 1.0 {
             for row in self.change.iter_mut() {
                 *row = [0.0; P];
             }
             while self.credit >= 1.0 {
                 self.credit -= 1.0;
-                if !frozen {
-                    self.step_medium(spec.back);
-                }
+                self.step_medium(spec.back);
             }
             // The push has no mean: over the body, or string by string on the harp.
             let mut total = 0.0;
@@ -585,9 +694,14 @@ impl World {
             }
         }
         if !sounding && self.level <= STILL {
-            // Nothing rings and nothing may push: exactly silent.
+            // Nothing rings and nothing may push: exactly silent, and nothing below the threshold is kept for
+            // the next note to start from.
+            if self.moved {
+                self.hush();
+            }
             return (0.0, 0.0);
         }
+        self.moved = true;
         // The push of one step lasts until the next: a slow medium pushes gently, a front pushes hard.
         let push = if sounding && !frozen { spec.push / (1.0 / per_sample).max(1.0) as f32 } else { 0.0 };
         let reference = (110.0 * N as f64 / self.rate) as f32;
@@ -596,7 +710,7 @@ impl World {
             Body::Membrane | Body::Harp => (tension, 0.0),
             Body::Plate(b) => (0.02 * tension, (b * (hz / 110.0).powi(2) as f32).min(0.05)),
         };
-        let loss = (if sounding { 1.0 / (spec.ring * self.rate) } else { 1.0 / (0.3 * spec.ring * self.rate) }) as f32;
+        let loss = (if held { 1.0 / (spec.ring * self.rate) } else { 1.0 / (0.3 * spec.ring * self.rate) }) as f32;
         let (keep, inv) = (1.0 - loss, 1.0 / (1.0 + loss));
         let weighed = spec.load > 0.0 || spec.choke > 0.0;
         if stiff > 0.0 {
@@ -670,23 +784,46 @@ impl World {
         // in between, so that a zero crossing is not taken for silence.
         self.count = self.count.wrapping_add(1);
         if self.count % 16 == 0 {
-            let mut lanes = [0.0f32; 8];
+            // The largest, and a sum that is not finite if any cell is not (a maximum would pass a NaN by).
+            let (mut lanes, mut sums) = ([0.0f32; 8], [0.0f32; 8]);
             for row in self.w.iter() {
                 for chunk in row[1..=N].as_chunks::<8>().0 {
-                    for (lane, x) in lanes.iter_mut().zip(chunk) {
+                    for ((lane, sum), x) in lanes.iter_mut().zip(sums.iter_mut()).zip(chunk) {
                         *lane = lane.max(x.abs());
+                        *sum += x.abs();
                     }
                 }
             }
-            let peak = lanes.iter().fold(0.0f32, |m, x| m.max(*x));
+            let mut peak = lanes.iter().fold(0.0f32, |m, x| m.max(*x));
+            if !sums.iter().sum::<f32>().is_finite() {
+                // Not a number any more (the bound below is there so that this cannot happen): the body may have
+                // pushed back on the medium, so both start anew.
+                self.reset();
+                return (0.0, 0.0);
+            }
+            // The bound on the body (see `BODY_CEILING`).
+            let ceiling = BODY_CEILING / spec.gain;
+            if peak > ceiling {
+                let scale = ceiling / peak;
+                for y in 0..N {
+                    for x in 0..P {
+                        self.w[y][x] *= scale;
+                        self.before[y][x] *= scale;
+                    }
+                }
+                peak = ceiling;
+            }
+            if peak < FLUSH {
+                // See `FLUSH`. Whatever pushes the body starts it again from rest on the next sample.
+                if self.level > 0.0 || peak > 0.0 {
+                    self.hush();
+                }
+                return (0.0, 0.0);
+            }
             self.level = peak.max(self.level * 0.98);
         }
         if !sounding && self.level <= STILL {
-            for y in 0..N {
-                self.w[y] = [0.0; P];
-                self.before[y] = [0.0; P];
-            }
-            self.level = 0.0;
+            self.hush();
             return (0.0, 0.0);
         }
         let (l, r) = if spec.body == Body::Harp {
@@ -701,6 +838,11 @@ impl World {
     /// `true` while the body moves.
     pub fn ringing(&self) -> bool {
         self.kind != 0 && self.level > STILL
+    }
+
+    /// The name of the world playing.
+    pub fn name(&self) -> &'static str {
+        NAMES[self.kind]
     }
 
     /// How far the medium's cell `(x, y)` is above its resting state, `0 … 1`: what the editor draws.
@@ -724,12 +866,12 @@ mod tests {
         let (mut l, mut r) = (Vec::new(), Vec::new());
         for n in 0..frames {
             if n == 100 {
-                w.strike(45, 0.8, 110.0);
+                w.strike(45, 0.8, 110.0, !frozen_after.is_some_and(|f| n >= f));
             }
             if n == 30_000 {
-                w.strike(57, 1.0, 220.0);
+                w.strike(57, 1.0, 220.0, !frozen_after.is_some_and(|f| n >= f));
             }
-            let (a, b) = w.tick(n < 60_000, frozen_after.is_some_and(|f| n >= f), 1.0);
+            let (a, b) = w.tick(n < 60_000, n < 60_000, frozen_after.is_some_and(|f| n >= f), 1.0);
             l.push(a);
             r.push(b);
         }
@@ -747,20 +889,21 @@ mod tests {
             // After the note the body rings down (in 0.3 of its ring time per e-fold) and is then exactly still.
             let mut w = World::new(48_000.0);
             w.select(kind, 2026);
-            w.strike(45, 1.0, 110.0);
+            w.strike(45, 1.0, 110.0, true);
             for _ in 0..20_000 {
-                w.tick(true, false, 1.0);
+                w.tick(true, true, false, 1.0);
             }
             let limit = (0.3 * SPECS[kind - 1].ring * 18.0 * 48_000.0) as usize;
+            assert!(0.3 * SPECS[kind - 1].ring * 18.0 < RING_OUT_SECONDS);
             let mut frames = 0;
             while w.ringing() && frames < limit {
-                let (a, b) = w.tick(false, false, 1.0);
+                let (a, b) = w.tick(false, false, false, 1.0);
                 assert!(a.is_finite() && b.is_finite());
                 frames += 1;
             }
             assert!(!w.ringing(), "{}: still ringing after {frames} frames", NAMES[kind]);
             for _ in 0..2_000 {
-                assert_eq!(w.tick(false, false, 1.0), (0.0, 0.0), "{}: silence is exact", NAMES[kind]);
+                assert_eq!(w.tick(false, false, false, 1.0), (0.0, 0.0), "{}: silence is exact", NAMES[kind]);
             }
         }
         // Off is silence.
@@ -782,6 +925,130 @@ mod tests {
         for kind in [2usize, 5, 10] {
             let (still, _) = play(kind, 50_000, Some(0));
             assert!(still.iter().all(|x| *x == 0.0), "{}", NAMES[kind]);
+        }
+    }
+
+    #[test]
+    fn the_bodys_push_on_the_medium_is_tanh() {
+        let mut worst = 0.0f32;
+        for k in -40_000..=40_000 {
+            let w = k as f32 * 0.001;
+            let (got, want) = (soft_sign(w), (w as f64).tanh() as f32);
+            assert!(got.abs() <= 1.0 && got.signum() == want.signum() || w == 0.0);
+            worst = worst.max((got - want).abs());
+        }
+        assert!(worst < 0.01, "furthest from tanh: {worst}");
+        assert_eq!((soft_sign(0.0), soft_sign(1.0e30), soft_sign(-1.0e30)), (0.0, 1.0, -1.0));
+        assert!((soft_sign(1.0e-3) - 1.0e-3).abs() < 1e-9);
+        // Nothing in it is ever subnormal, whatever comes in.
+        for w in [1.0e-14f32, 1.0e-16, 1.0e-19, 1.0e-21, 1.0e-30, 1.0e-40, f32::MIN_POSITIVE] {
+            let y = soft_sign(w);
+            assert!(y == 0.0 || y.is_normal(), "{w}: {y}");
+            assert!((y - w).abs() <= 1.0e-15);
+        }
+    }
+
+    #[test]
+    fn nothing_below_the_stillness_threshold_is_kept_for_the_next_note() {
+        // A note ends before the level has been looked at (it is, every sixteenth sample): the body holds a
+        // little motion and the level still says none. The first silent sample sets the body to rest.
+        for kind in 1..=WORLDS {
+            let mut w = World::new(48_000.0);
+            w.select(kind, 2026);
+            for _ in 0..5 {
+                w.tick(true, true, false, 1.0);
+            }
+            w.w[30][30] = 1.0e-9;
+            w.before[30][31] = -1.0e-9;
+            assert_eq!(w.tick(false, false, false, 1.0), (0.0, 0.0));
+            assert!(
+                w.w.iter().chain(w.before.iter()).all(|row| row.iter().all(|x| *x == 0.0)),
+                "{}: a residue stayed in the body",
+                NAMES[kind]
+            );
+        }
+    }
+
+    #[test]
+    fn a_held_note_does_not_ring_down_into_subnormal_numbers() {
+        // Burst rings a twentieth of a second. Plucked once, the medium frozen so that nothing pushes, the key
+        // held: the membrane decays by e every 2400 samples and would be subnormal after 87 of those.
+        let mut w = World::new(48_000.0);
+        w.select(9, 2026);
+        w.strike(45, 1.0, 110.0, false);
+        let mut heard = 0.0f64;
+        for n in 0..300_000 {
+            let (l, r) = w.tick(true, true, true, 1.0);
+            heard = heard.max(l.abs()).max(r.abs());
+            if n % 997 == 0 || n > 299_000 {
+                for row in w.w.iter().chain(w.before.iter()) {
+                    assert!(row.iter().all(|x| *x == 0.0 || x.is_normal()), "sample {n}: a subnormal number in the body");
+                }
+            }
+        }
+        assert!(heard > 1e-4, "the pluck was heard: {heard}");
+        assert!(w.w.iter().chain(w.before.iter()).all(|row| row.iter().all(|x| *x == 0.0)), "the body ends exactly at rest");
+        assert!(w.level == 0.0 && !w.ringing());
+        // And it still answers: a new pluck rings.
+        w.strike(45, 1.0, 110.0, false);
+        assert!(w.tick(true, true, true, 1.0).0 != 0.0 || w.tick(true, true, true, 1.0).1 != 0.0 || w.ringing());
+    }
+
+    #[test]
+    fn a_new_note_never_adds_energy_by_retuning_and_the_body_is_bounded() {
+        // Struck Sheet, plucked once at full velocity, then a hundred notes of no velocity (no pluck) and no kick
+        // that go up and down an octave: retuning alone. Left as it was, each octave up multiplied what the plate
+        // held by four and the level went to the bound within a second.
+        let mut w = World::new(48_000.0);
+        w.select(4, 2026);
+        w.strike(45, 1.0, 110.0, false);
+        let mut first = 0.0f64;
+        let mut worst = 0.0f64;
+        for n in 0..100_000 {
+            if n > 0 && n % 1_000 == 0 {
+                let up = (n / 1_000) % 2 == 1;
+                w.strike(if up { 57 } else { 45 }, 0.0, if up { 220.0 } else { 110.0 }, false);
+            }
+            let (l, r) = w.tick(true, true, true, 1.0);
+            let x = l.abs().max(r.abs());
+            if n < 1_000 {
+                first = first.max(x);
+            } else {
+                worst = worst.max(x);
+            }
+        }
+        assert!(first > 1e-4, "the pluck is heard: {first}");
+        // A slacker body moves further with the same energy (twice, for an octave), and no further.
+        assert!(worst <= 2.5 * first, "retuning raised the level from {first} to {worst}");
+        // The bound itself, with the retune taken out of the way: a body set far outside is brought back within
+        // sixteen samples and stays finite.
+        for kind in 1..=WORLDS {
+            let mut w = World::new(48_000.0);
+            w.select(kind, 2026);
+            w.strike(45, 1.0, 110.0, true);
+            for row in w.w.iter_mut().chain(w.before.iter_mut()) {
+                for (x, cell) in row.iter_mut().enumerate() {
+                    *cell = if x % 2 == 0 { 1.0e12 } else { -1.0e12 };
+                }
+            }
+            w.moved = true;
+            let mut last = 0.0f64;
+            for _ in 0..64 {
+                let (l, r) = w.tick(true, true, false, 1.0);
+                assert!(l.is_finite() && r.is_finite(), "{}", NAMES[kind]);
+                last = l.abs().max(r.abs());
+            }
+            assert!(last <= 2.0 * BODY_CEILING as f64, "{}: {last}", NAMES[kind]);
+            // And one that is not a number is not kept: medium and body start anew within sixteen samples.
+            w.w[50][7] = f32::NAN;
+            for _ in 0..16 {
+                w.tick(true, true, false, 1.0);
+            }
+            for _ in 0..2_000 {
+                let (l, r) = w.tick(true, true, false, 1.0);
+                assert!(l.is_finite() && r.is_finite(), "{}: a NaN stayed in the world", NAMES[kind]);
+            }
+            assert!((0..N * N).all(|i| w.raised(i % N, i / N).is_finite()), "{}: a NaN stayed in the medium", NAMES[kind]);
         }
     }
 }

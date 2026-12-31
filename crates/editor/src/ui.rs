@@ -23,10 +23,10 @@ use egui::{Color32, Rect, RichText, Sense, Vec2};
 use mor_core::engine::{Meter, CEILING_KNEE};
 use mor_core::field::{DT, N, TICK_HZ};
 use mor_core::params::{Group, Mode, ParamId, ParamValues, ScanPath, DESCRIPTORS, PARAM_COUNT};
-use mor_core::presets::FACTORY;
+use mor_core::presets::{menu, FACTORY, FACTORY_COUNT, MENU_COUNT, WORLD};
 use mor_core::readout::colony;
 use mor_core::readout::scan::PathShapes;
-use mor_core::readout::telemetry::{at, FieldFrame};
+use mor_core::readout::telemetry::{at, flags, FieldFrame};
 use mor_core::state::{Preset, MAX_NAME_BYTES};
 use mor_core::voice::{MAX_VOICES, RESIDUALS};
 use std::path::PathBuf;
@@ -52,6 +52,8 @@ pub const COLONY_NOTE: &str = "Sixteen regions: activity a, change Δ of the las
 pub const ANCHOR_NOTE: &str = "0 = the field alone (may be silent when the field is flat); 1 = a sine at the note";
 /// The note under the field.
 pub const SNAPSHOT_NOTE: &str = "Snapshot of the audio thread's field; the sound follows one tick later";
+/// The note under the World control.
+pub const WORLD_NOTE: &str = "Off: the three engines play. A world is heard instead of them: one body, one pitch (the last key)";
 /// What a preset holds.
 pub const RECIPE_NOTE: &str = "A preset is the recipe (the patch), not the grown field: loading one grows the field again from its seed";
 
@@ -86,8 +88,8 @@ pub const STRIP: [ParamId; 6] = [ParamId::Attack, ParamId::Decay, ParamId::Susta
 
 /// Every parameter that is edited with a slider and a value field.
 pub fn sliders() -> Vec<ParamId> {
-    FIELD
-        .iter()
+    std::iter::once(&ParamId::World)
+        .chain(FIELD.iter())
         .chain(MOTION.iter())
         .chain(INJECTION.iter())
         .chain(SCAN.iter())
@@ -216,9 +218,19 @@ pub fn same_patch(preset: &ParamValues, values: &ParamValues) -> bool {
     })
 }
 
-/// Index of the factory preset that `values` is (see [`same_patch`]).
+/// Index in the preset menu (the factory presets, then the worlds) of the
+/// preset that `values` is (see [`same_patch`]).
 pub fn matching_factory(values: &ParamValues) -> Option<usize> {
-    FACTORY.iter().position(|p| same_patch(&p.values(), values))
+    (0..MENU_COUNT).find(|i| menu(*i).is_some_and(|p| same_patch(&p.values(), values)))
+}
+
+/// What a menu preset plays, for the header: its engine, or "World".
+fn plays(index: usize) -> &'static str {
+    match menu(index) {
+        Some(p) if p.world() != 0 => "World",
+        Some(p) => p.mode().name(),
+        None => "",
+    }
 }
 
 /// The preset the arrows go to in a list of `count` from `last`, the one
@@ -593,11 +605,12 @@ impl EditorUi {
     /// Rebuilds the picture of the field if the frame or the layer changed.
     fn refresh_picture(&mut self, ctx: &egui::Context) {
         let Some(frame) = self.feed.frame() else { return };
-        let key = (self.feed.serial(), self.layer);
+        let layer = field_view::layer_for(frame, self.layer);
+        let key = (self.feed.serial(), layer);
         if self.drawn == Some(key) && self.texture.is_some() {
             return;
         }
-        field_view::render(frame, self.layer, &mut self.pixels);
+        field_view::render(frame, layer, &mut self.pixels);
         let image = egui::ColorImage::new([N, N], self.pixels.clone());
         match &mut self.texture {
             Some(texture) => texture.set(image, egui::TextureOptions::NEAREST),
@@ -714,7 +727,7 @@ impl EditorUi {
             ui.label(RichText::new("MORPHOGENESIS").strong().color(theme::ACCENT));
 
             // Preset selector: previous, chooser, next.
-            let count = FACTORY.len();
+            let count = MENU_COUNT;
             let current = matching_factory(&values);
             if current.is_some() {
                 self.last_factory = current;
@@ -723,11 +736,11 @@ impl EditorUi {
             if activated(&ui.button("<").on_hover_text("Previous factory preset")) {
                 pick = neighbour(count, self.last_factory, false);
             }
-            let shown = match current {
-                Some(i) => FACTORY[i].name.to_owned(),
+            let shown = match current.and_then(menu) {
+                Some(p) => p.name.to_owned(),
                 None => "Custom patch".to_owned(),
             };
-            let engine = current.map(|i| format!("  ·  {}", FACTORY[i].mode().name())).unwrap_or_default();
+            let engine = current.map(|i| format!("  ·  {}", plays(i))).unwrap_or_default();
             ui.label("Preset");
             let combo = egui::ComboBox::from_id_salt("preset")
                 .selected_text(format!("{shown}{engine}"))
@@ -747,6 +760,15 @@ impl EditorUi {
                             }
                         }
                     }
+                    // Then the worlds (ADR 0009), one preset each.
+                    ui.label(RichText::new("World presets").color(theme::ACCENT).small());
+                    for (k, p) in WORLD.iter().enumerate() {
+                        let i = FACTORY_COUNT + k;
+                        if activated(&ui.selectable_label(current == Some(i), p.name).on_hover_text(p.description)) {
+                            pick = Some(i);
+                            ui.close();
+                        }
+                    }
                 });
             // The accessible name carries what is selected, so assistive tools (and tests) read it.
             combo.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, format!("Preset: {shown}")));
@@ -757,8 +779,8 @@ impl EditorUi {
             if activated(&ui.button(">").on_hover_text("Next factory preset")) {
                 pick = neighbour(count, self.last_factory, true);
             }
-            if let Some(i) = pick {
-                self.apply_patch(port, &FACTORY[i].values(), format!("Loaded {}", FACTORY[i].name));
+            if let Some((i, p)) = pick.and_then(|i| menu(i).map(|p| (i, p))) {
+                self.apply_patch(port, &p.values(), format!("Loaded {}", p.name));
                 self.last_factory = Some(i);
             }
             if activated(
@@ -769,8 +791,15 @@ impl EditorUi {
                     self.refresh_listing();
                 }
             }
-            ui.label(RichText::new(format!("Next note: {}", values.mode().name())).color(theme::accent(values.mode())))
-                .on_hover_text(NEXT_NOTE);
+            if values.world() != 0 {
+                ui.label(
+                    RichText::new(format!("World: {}", ParamId::World.desc().format_plain(values.world() as f64))).color(theme::ACCENT),
+                )
+                .on_hover_text(WORLD_NOTE);
+            } else {
+                ui.label(RichText::new(format!("Next note: {}", values.mode().name())).color(theme::accent(values.mode())))
+                    .on_hover_text(NEXT_NOTE);
+            }
             let panic = ui
                 .add(egui::Button::new(RichText::new("Panic").color(theme::HOT)).min_size(Vec2::new(56.0, 20.0)))
                 .on_hover_text("Silence every note now (all sound off). The patch and the field are not changed.");
@@ -800,7 +829,14 @@ impl EditorUi {
     /// The field: layer switch, the picture with its overlay, the scale.
     fn field_panel(&mut self, ui: &mut egui::Ui, port: &dyn HostPort, side: f32) {
         ui.set_width(side + SCALE_W);
+        // A world's frame is drawn as its medium: there is no layer to choose and no scan path to show.
+        let medium = self.feed.frame().is_some_and(|f| f.has(flags::WORLD));
         ui.horizontal(|ui| {
+            if medium {
+                title(ui, "World medium", theme::ACCENT).on_hover_text(Layer::Medium.describe());
+                ui.label(small("bright: raised above rest   grey: does not conduct   o notes"));
+                return;
+            }
             title(ui, "Shared field", theme::ACCENT);
             for layer in Layer::ALL {
                 let on = self.layer == layer;
@@ -822,19 +858,24 @@ impl EditorUi {
         let rect = Rect::from_min_size(resp.rect.min, Vec2::splat(side));
         self.field_rect = Some(rect);
         let scan_sounding = self.meter_live() && self.meter.scan_voices > 0;
-        let with_paths = Mode::from_plain(port.param(ParamId::Mode)) == Mode::Scan || scan_sounding;
+        let with_paths = !medium && (Mode::from_plain(port.param(ParamId::Mode)) == Mode::Scan || scan_sounding);
         let (Some(frame), Some(texture)) = (self.feed.frame(), self.texture.as_ref()) else { return };
         let overlay = field_view::overlay(rect, frame, &self.shapes, with_paths);
         views::paint_field(&painter, rect, texture.id(), &overlay);
         self.overlay = Some(overlay);
         let scale = Rect::from_min_max(rect.right_top() + Vec2::new(8.0, 0.0), resp.rect.right_bottom());
-        views::paint_scale(&painter, scale, self.layer);
+        views::paint_scale(&painter, scale, field_view::layer_for(frame, self.layer));
         // The cell under the pointer, in numbers.
         if let Some(pos) = resp.hover_pos().filter(|p| rect.contains(*p)) {
             let x = (((pos.x - rect.left()) / rect.width() * N as f32) as usize).min(N - 1);
             let y = (((rect.bottom() - pos.y) / rect.height() * N as f32) as usize).min(N - 1);
-            let text =
-                format!("cell ({x}, {y})   u {:.4}   v {:.4}   q {:+.4}", frame.u(x, y), frame.v(x, y), Layer::Blend.value(frame, x, y));
+            let text = if !medium {
+                format!("cell ({x}, {y})   u {:.4}   v {:.4}   q {:+.4}", frame.u(x, y), frame.v(x, y), Layer::Blend.value(frame, x, y))
+            } else if frame.u(x, y) == 0.0 {
+                format!("cell ({x}, {y})   does not conduct")
+            } else {
+                format!("cell ({x}, {y})   raised {:.3}", frame.v(x, y))
+            };
             resp.on_hover_text_at_pointer(text);
         }
     }
@@ -906,6 +947,9 @@ impl EditorUi {
             "Sounding now: audio not running".to_owned()
         };
         ui.label(small(sounding)).on_hover_text("Voices by the engine they were started with, as the audio thread reports them.");
+        // The World engine (ADR 0009): off, or one of ten worlds heard instead of the engines.
+        ui.horizontal(|ui| self.param_slider(ui, port, ParamId::World, metrics));
+        ui.label(small(WORLD_NOTE)).on_hover_text(ParamId::World.desc().tooltip);
 
         title(ui, "Field", theme::ACCENT)
             .on_hover_text("One chemical field for the whole instrument: every note reads it and every note-on disturbs it.");
@@ -1425,14 +1469,14 @@ mod tests {
 
     #[test]
     fn every_parameter_has_exactly_one_place_and_it_is_its_groups() {
-        let mut placed: Vec<ParamId> = vec![ParamId::Mode];
+        let mut placed: Vec<ParamId> = vec![ParamId::Mode, ParamId::World];
         for list in [&FIELD[..], &MOTION[..], &INJECTION[..], &SCAN[..], &SPECTRUM[..], &COLONY[..], &SPACE[..], &STRIP[..]] {
             placed.extend_from_slice(list);
         }
         let mut sorted = placed.clone();
         sorted.sort();
         sorted.dedup();
-        assert_eq!(sorted, ParamId::ALL.to_vec(), "all 40 parameters, each once");
+        assert_eq!(sorted, ParamId::ALL.to_vec(), "all 41 parameters, each once");
         assert_eq!(placed.len(), PARAM_COUNT);
         let in_group = |ids: &[ParamId], groups: &[Group]| ids.iter().all(|id| groups.contains(&id.desc().group));
         assert!(in_group(&FIELD, &[Group::Field]));
@@ -1444,6 +1488,7 @@ mod tests {
         assert!(in_group(&SPACE, &[Group::Output]));
         assert!(in_group(&STRIP, &[Group::Envelope, Group::Output]));
         assert_eq!(ParamId::Mode.desc().group, Group::Engine);
+        assert_eq!(ParamId::World.desc().group, Group::World);
         // Everything but the three switches is a slider with a value field.
         assert_eq!(sliders().len(), PARAM_COUNT - 3);
         assert_eq!(engine_only_note(Mode::Colony, Mode::Scan), "affects Colony notes only");

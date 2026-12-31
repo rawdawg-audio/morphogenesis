@@ -45,11 +45,11 @@ const SECONDS: f64 = 60.0;
 const REST: (f64, f64) = (-1.199_408_035_6, -0.624_260_044_5);
 
 /// A phrase: (start, end, key).
-type Phrase = &'static [(f64, f64, u8)];
+pub(crate) type Phrase = &'static [(f64, f64, u8)];
 /// Four long notes: A2, E3, A3, A2.
-const LONG: Phrase = &[(0.5, 14.0, 45), (15.0, 29.0, 52), (30.0, 44.0, 57), (45.0, 57.0, 45)];
+pub(crate) const LONG: Phrase = &[(0.5, 14.0, 45), (15.0, 29.0, 52), (30.0, 44.0, 57), (45.0, 57.0, 45)];
 /// Short notes at uneven distances, some in quick succession (a cell that has just fired cannot fire again).
-const HITS: Phrase = &[
+pub(crate) const HITS: Phrase = &[
     (1.0, 2.2, 45),
     (3.0, 4.2, 57),
     (4.5, 4.85, 52),
@@ -84,7 +84,7 @@ const HITS: Phrase = &[
 ];
 
 /// Twelve notes of three seconds with two of nothing after each: room to hear what the medium answers.
-const SPARSE: Phrase = &[
+pub(crate) const SPARSE: Phrase = &[
     (1.0, 4.0, 45),
     (6.0, 9.0, 52),
     (11.0, 14.0, 57),
