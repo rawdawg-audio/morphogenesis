@@ -1,0 +1,21 @@
+[package]
+name = "morphogenesis-core"
+description = "Morphogenesis reaction-diffusion field, readouts, parameter schema, voices, state and real-time transport (no host or UI dependencies)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lib]
+name = "mor_core"
+
+[dependencies]
+serde_json.workspace = true
+serde.workspace = true
+rustfft.workspace = true
+
+[lints]
+workspace = true
