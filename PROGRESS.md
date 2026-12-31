@@ -340,6 +340,14 @@ strikes the world; the world's output replaces the voices' while `world` is not 
 bank's (so Release sets how long the body is fed and rings); Freeze stops the medium; a reset, a load or a Seed
 change resets the world.
 
+### CI, first run ever (pull request 1, commit `d618ada`, 2026-12-31)
+
+Ubuntu x86_64: **pass**. Licence audit and notices: **pass**. Windows x64 (MSVC): **fail**, one test:
+`mor03_sonification::tables_hold_exactly_the_harmonics_up_to_their_cutoff`, table 0 sample 250. The test compares a
+table with the platform's own `sin` to 1e-15, and MSVC's `sin` differs from glibc's and MinGW's in the last bits.
+The tolerance of that one comparison is now 3e-15, with the reason next to it; nothing in the engine changed. The
+rerun on the next push has not been read yet.
+
 ## Next concrete action
 
 Agent: finish the World engine end to end as listed in the table above (the parameter and state version first,

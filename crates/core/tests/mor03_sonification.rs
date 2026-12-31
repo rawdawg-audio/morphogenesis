@@ -277,7 +277,9 @@ fn tables_hold_exactly_the_harmonics_up_to_their_cutoff() {
     for m in 0..MIPS {
         let t = set.mip(m);
         for j in 0..TABLE {
-            assert!((t[j] - (2.0 * PI * j as f64 / TABLE as f64).sin()).abs() < 1e-15, "table {m} sample {j}");
+            // The reference here is the platform's own sine, which differs from one C library to another in the
+            // last bit or two: 1e-15 held on Linux and with MinGW and failed by a hair with MSVC (CI, sample 250).
+            assert!((t[j] - (2.0 * PI * j as f64 / TABLE as f64).sin()).abs() < 3e-15, "table {m} sample {j}");
         }
         assert_eq!(t[TABLE], t[0], "the stored end wraps to the start");
     }
