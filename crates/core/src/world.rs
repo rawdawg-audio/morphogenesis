@@ -34,7 +34,8 @@
 //! Limits that follow from the physics: the body's lowest mode is one
 //! wavelength across 64 cells, so the tension that the time step can carry
 //! bounds the pitch (about 500 Hz at 48 kHz; higher keys play that pitch);
-//! the medium is stepped at most once per sample.
+//! a medium clocked by the key is stepped at most five times per sample,
+//! which is that same pitch.
 
 use crate::field::injection::key_position;
 use crate::field::seed::patches;
@@ -216,12 +217,13 @@ pub const RING_OUT_SECONDS: f64 = 32.0;
 /// The largest tension the body's step carries.
 const TENSION_MAX: f32 = 0.45;
 /// The most steps of the medium in one sample, for the worlds whose medium is clocked by the key (Struck Rooms,
-/// Struck Sheet, Burst: one step per sample on A2 at 48 kHz, in proportion to the pitch). **A limit set for cost,
-/// with an audible price** (ADR 0009): in the renders these worlds come from there was none, the medium ran up to
-/// 4.8 steps per sample on the highest key played, and it is the medium's rate that carries the pitch and the
-/// level of what it pushes. With the limit, keys above A2 do not rise as they did there and Burst falls silent
-/// towards A4. Raising it costs processor time in proportion; it is the owner's to decide.
-const STEPS_PER_SAMPLE_MAX: f64 = 1.0;
+/// Struck Sheet, Burst: one step per sample on A2 at 48 kHz, in proportion to the pitch). It is the medium's rate
+/// that carries the pitch and the level of what it pushes, so the medium has to keep the key's pace: five steps
+/// reach just above B4 at 48 kHz, which is as high as the body itself goes (`TENSION_MAX`), and cover the 4.8 the
+/// highest key of the renders needed. **The owner's decision of 2026-12-31** (ADR 0009): it was 1, set for cost,
+/// and above A2 these worlds then neither rose with the key nor kept their level (Burst: 30 dB down on A4). The
+/// price is the medium's work times the pitch ratio on high keys.
+const STEPS_PER_SAMPLE_MAX: f64 = 5.0;
 /// A body whose largest displacement is below this is set to exactly zero, also while a note is held. Under a
 /// held note nothing else ends a decay (the stillness threshold applies after the note), and a membrane that
 /// nothing pushes would ring down into subnormal numbers, which many processors compute a hundred times slower:

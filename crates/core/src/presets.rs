@@ -481,7 +481,7 @@ macro_rules! world {
 pub static WORLD: [FactoryPreset; WORLDS] = [
     world!(
         1,
-        "World. A membrane held along the walls of two rooms joined by two gaps; a note plucks it at the key's place and kicks an uneven excitable medium, which pushes the membrane where it fires (one step of the medium per sample on A2) while the membrane pushes back on it. One body: the last key tunes it. Short notes and repeated keys; the medium keeps the key's pace up to A2."
+        "World. A membrane held along the walls of two rooms joined by two gaps; a note plucks it at the key's place and kicks an uneven excitable medium, which pushes the membrane where it fires (one step of the medium per sample on A2) while the membrane pushes back on it. One body: the last key tunes it. Short notes and repeated keys. Higher keys cost more processor time."
     ),
     world!(
         2,
@@ -493,7 +493,7 @@ pub static WORLD: [FactoryPreset; WORLDS] = [
     ),
     world!(
         4,
-        "World. A stiff plate with almost no tension, plucked by the note and left to ring four seconds: partials crowded at the bottom and far apart at the top. The medium wakes under the hit and pushes back, at the key's pace up to A2. Hold a note for seconds and leave room after it."
+        "World. A stiff plate with almost no tension, plucked by the note and left to ring four seconds: partials crowded at the bottom and far apart at the top. The medium wakes under the hit and pushes back, at the key's pace. Hold a note for seconds and leave room after it. Higher keys cost more processor time."
     ),
     world!(
         5,
@@ -513,7 +513,7 @@ pub static WORLD: [FactoryPreset; WORLDS] = [
     ),
     world!(
         9,
-        "World. A membrane that rings only a twentieth of a second, pushed twenty times harder by the medium (one step per sample on A2): what is heard is the medium's fronts themselves, for as long as a note sounds. For A2 and below: higher keys outrun the medium here."
+        "World. A membrane that rings only a twentieth of a second, pushed twenty times harder by the medium (one step per sample on A2): what is heard is the medium's fronts themselves, for as long as a note sounds. Higher keys cost more processor time."
     ),
     world!(
         10,

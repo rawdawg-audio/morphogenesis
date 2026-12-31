@@ -304,6 +304,8 @@ MUTATIONS = [
      "crates/core/src/world.rs", "            if peak < FLUSH {", "            if peak < 0.0 {", LIB),
     ("world-feedback-squares-subnormals", "the body's push on the medium squares displacements of any size: subnormal numbers in the medium's step (ADR 0009)",
      "crates/core/src/world.rs", "let x = if w.abs() < 1.0e-15 { 0.0 } else { w.clamp(-6.0, 6.0) };", "let x = w.clamp(-6.0, 6.0);", LIB),
+    ("world-medium-one-step-a-sample", "a medium clocked by the key is stepped at most once per sample: above A2 it falls behind the key (ADR 0009)",
+     "crates/core/src/world.rs", "const STEPS_PER_SAMPLE_MAX: f64 = 5.0;", "const STEPS_PER_SAMPLE_MAX: f64 = 1.0;", M14),
     ("world-residue-kept", "motion below the stillness threshold stays in the body when a note ends: the next note does not start from rest (ADR 0009)",
      "crates/core/src/world.rs", "            if self.moved {\n                self.hush();\n            }\n            return (0.0, 0.0);", "            return (0.0, 0.0);", LIB),
     ("world-frozen-clock-runs", "a frozen medium's clock keeps counting: a frozen, still world changes from sample to sample (ADR 0009)",

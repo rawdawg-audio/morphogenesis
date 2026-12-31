@@ -514,6 +514,25 @@ fn the_ring_follows_the_key_and_the_push_follows_the_release() {
     assert!(all_zero(&run(&mut cut, 48_000)), "with no release nothing pushes after the key");
 }
 
+/// In Struck Rooms, Struck Sheet and Burst the medium is clocked by the key, and its rate carries the pitch and
+/// the level of what it pushes. Burst is nothing but the medium's pushes: while the medium keeps the key's pace
+/// its level hardly depends on the key (in the scene it comes from, and here, within 3 dB from A2 to C5). When
+/// the medium was held to one step per sample it fell behind above A2 and Burst was 30 dB down on A4.
+#[test]
+fn the_medium_keeps_the_pace_of_the_key() {
+    let level = |key: u8| {
+        let mut e = engine(FS, &patch(9));
+        let out = play(&mut e, &[(0, midi_on(0, key))], 72_000);
+        assert_eq!(faults(&mut e), 0);
+        10.0 * ((energy(&out.l) + energy(&out.r)) / 144_000.0).log10()
+    };
+    let a2 = level(45);
+    for (key, name) in [(57u8, "A3"), (69, "A4"), (72, "C5")] {
+        let here = level(key);
+        assert!(here > a2 - 8.0, "Burst on {name} is at {here:.1} dB, on A2 at {a2:.1} dB: the medium fell behind the key");
+    }
+}
+
 #[test]
 fn a_pile_of_notes_on_one_key_cannot_break_the_medium() {
     each_world(|w| {

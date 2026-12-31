@@ -1,7 +1,7 @@
 # ADR 0009 — The World engine: an excitable medium that moves a body
 
-Status: **implemented in the plugin; not heard there by anyone yet; one decision open for the owner (the medium's
-rate limit, below)** · 2026-12-31
+Status: **implemented in the plugin; not heard there by anyone yet** · 2026-12-31 (the medium's rate limit decided
+by the owner the same day: five steps per sample)
 Code: `crates/core/src/world.rs` (the engine), `crates/core/src/engine.rs` (the hook), `crates/core/src/params.rs`
 (parameter 140), `crates/core/src/state.rs` (document version 3), `crates/core/src/presets.rs` (`WORLD`),
 `crates/editor/src/ui.rs` and `field_view.rs` (the control, the picture). Tests: `crates/core/tests/mor14_world.rs`
@@ -107,24 +107,23 @@ Single precision, a fixed order of arithmetic, no library function on the audio 
 ## Where the plugin differs from the offline scenes
 
 Measured in `docs/verification/world.md`: each preset rendered on the phrase of its scene, against the scene's
-file. Three presets reproduce their scenes to within 0.2 dB in every third-octave band (Ring Harp, Sinking Drum,
-Damped Drum) and Remembering Drum to within 1.6 dB. The others differ, for these reasons:
+file. Six presets reproduce their scenes (Struck Rooms, Ring Harp, Sinking Drum, Damped Drum, Remembering Drum
+and Burst: 0.0 to 0.5 dB in the average third-octave band), Struck Sheet is within 2.6 dB, and the three whose
+medium plays by itself have their scenes' spectra and other level envelopes. The differences, and why:
 
-1. **The medium's rate limit: the largest difference, and the owner's to decide.** In Struck Rooms, Struck Sheet
-   and Burst the medium is clocked by the key (one step per sample on A2 at 48 kHz, in proportion to the pitch).
-   The scenes had no limit: on the keys of their phrases the medium ran up to 4.8 steps per sample. `world.rs`
-   limits it to one step per sample (`STEPS_PER_SAMPLE_MAX`), which was set for cost before this work and given
-   to it as an accepted limitation. **Its audible price was not known then.** It is the medium's rate that
-   carries the pitch and the level of what it pushes, so above A2 these worlds do not rise as in the scenes, and
-   Burst loses its level: against its scene, 7 dB down on A3, 8 dB on C4, **30 dB on A4 and 24 dB on C5**; Struck
-   Sheet is 10 to 13 dB down on E4, C4 and A4 and its spectrum there differs from the scene's by 19 to 23 dB in
-   the average third-octave band. With
-   the limit lifted (an experiment, not committed) Burst is within 0.7 dB of its scene on every note and 0.5 dB
-   in the average band, Struck Rooms within 0.5 dB, Struck Sheet within 4.2 dB. Lifting it costs processor time
-   in proportion to the pitch (4.8 times the medium's work at C5), on worlds that already take a large part of a
-   core. Options: (a) keep 1 and accept that these three worlds are instruments of the low register; (b) raise
-   the limit to 2, 3 or 5; (c) a larger Euler step for higher keys, which is cheaper but is not the medium of the
-   scenes and is stable only up to about 2.5 times (untested). **Nothing was decided here.**
+1. **The medium's rate limit: decided by the owner on 2026-12-31.** In Struck Rooms, Struck Sheet and Burst the
+   medium is clocked by the key (one step per sample on A2 at 48 kHz, in proportion to the pitch). The scenes had
+   no limit: on the keys of their phrases the medium ran up to 4.8 steps per sample. `world.rs` first limited it
+   to one step per sample, for cost, and that was handed to this work as an accepted limitation; its audible
+   price was not known then. It is the medium's rate that carries the pitch and the level of what it pushes, so
+   above A2 these worlds did not rise as in the scenes and Burst lost its level: against its scene, 7 dB down on
+   A3, 8 dB on C4, **30 dB on A4 and 24 dB on C5**; Struck Sheet 10 to 13 dB down on E4, C4 and A4. Shown these
+   numbers, the owner said to raise the limit. **It is five steps per sample** (`STEPS_PER_SAMPLE_MAX`): just above
+   B4 at 48 kHz, which is as high as the body itself goes, and enough for every key of the scenes. With it Burst
+   is within 0.7 dB of its scene on every note, Struck Rooms within 0.4 dB in the average band, Struck Sheet
+   within 2.6 dB. **The price is processor time in proportion to the pitch** on those three worlds (the medium's
+   work twice on A3, four times on A4, five times from B4 up): see Cost. Above B4 the medium, like the body,
+   stays at B4's pace.
 2. **Nothing sounds without a note.** In the scenes the medium pushed the body all the time, so the worlds whose
    medium plays by itself (Spiral Harp, Beaten Sheet, Footsteps) and the back-coupled ones also sounded before the
    first note, between notes and after the last. In the instrument the medium pushes from a note-on until the end
@@ -153,8 +152,9 @@ Damped Drum) and Remembering Drum to within 1.6 dB. The others differ, for these
   carries (0.45) puts that at `0.67 · f_s / 64`: **about 503 Hz at 48 kHz** (B4), 462 Hz at 44.1 kHz, 2 kHz at
   192 kHz. Higher keys play the ceiling. The harp's upper strings reach their own limit earlier. So the same key
   can sound different at different sample rates near the top; below the ceiling the body's pitch is the key's.
-* **The medium is stepped at most once per sample** (item 1 above): Struck Rooms, Struck Sheet and Burst follow
-  the key only up to A2 at 48 kHz (lower at lower rates, higher at higher rates).
+* **A medium clocked by the key is stepped at most five times per sample** (item 1 above): Struck Rooms, Struck
+  Sheet and Burst follow the key up to just above B4 at 48 kHz (about 505 Hz also at 44.1 kHz; an octave more at
+  96 kHz), and **cost more the higher the key**.
 * **The heard pitch is a mode of the body, not always its lowest.** Which modes are loud depends on where the key
   plucks and where the pickups are (`mor14` measures the √2 mode as the loudest low partial of a plucked membrane
   on A2).
@@ -181,37 +181,67 @@ Damped Drum) and Remembering Drum to within 1.6 dB. The others differ, for these
   frozen medium changes what is heard; retuning alone never raises the level beyond what a slacker body explains,
   and a body set far outside or to NaN is brought back; a held note does not decay into subnormal numbers;
   nothing below the stillness threshold is kept; the feedback is `tanh` within 1 % and never a subnormal number.
-* `mor14_world` (11, production `Engine`, the ten presets): sound from a note inside the ceiling and exact silence
+* `mor14_world` (12, production `Engine`, the ten presets): sound from a note inside the ceiling and exact silence
   before it; bit-identical output and note ends across seven partitions with notes, bends, pedal, Freeze, Seed,
   World changes and a state load; zero allocations and frees; ring-out to exact silence inside the stated tail,
   and idle exactly when frozen and still; Freeze heard; the key, the bend of the note's channel and the ceiling
   measured on a plucked membrane; a load, a reset and a Seed restart the world bit for bit; a version 2 document
   loads with World off and plays the classic engine unchanged; the published frame is the medium; cuts; the ring
-  follows the key and the push follows the release; a thousand kicks on one key.
+  follows the key and the push follows the release; Burst keeps its level from A2 to C5 (the medium keeps the
+  key's pace); a thousand kicks on one key.
 * `mor07_state` (18): version 3 bytes pinned, version 2 and 1 read strictly.
 * `mor08_editor` (32): the World control, the preset group, the arrows over 28 presets, the picture cell for cell.
 * `mor09_clap_abi`, `mor10_vst3_abi`: 41 parameters, the named list, state through the real entry points.
 * The fuzz and soak suites (`mor05_timeline`, `mor06_realtime`, `mor12_resilience`) draw World like every other
   parameter; they found the retuning pump.
-* 23 mutants in `scripts/mutation_check.py` (group "ADR 0009"), each killed by the test that is meant to guard it.
+* 24 mutants in `scripts/mutation_check.py` (group "ADR 0009"), each killed by the test that is meant to guard it.
 * **Not verified:** how any of it sounds in the plugin (MOR-15: only the owner listens); real hosts; Windows
   beyond CI; real-time behaviour on an audio device; a quiet-machine benchmark.
 
 ## Cost
 
-`docs/verification/bench-world.md` (`cargo xtask bench --world-only`) is regenerated with the code and says which
-worlds missed the deadline in the run it records. The World engine has no cost target in the TDD; the numbers are
-measurements, not a pass. On 2026-12-31, in the run recorded there (the final code; load average 10 to 18 from other sessions; the classic reference case of the
-same run took 2.8 times its quiet-machine mean, 678 µs against the 240 µs of `bench.md`) **no world met the
-5.333 ms deadline on every block**: mean time per block 76 % (Spiral Harp), 80 % (Footsteps), 84 % (Ring Harp),
-89 % (Struck Rooms), 102 to 104 % (the three drums), 112 % (Beaten Sheet), 126 % (Burst) and **151 % (Struck
-Sheet)** of the deadline; blocks over it from 66 of 1875 (Spiral Harp) to 1875 of 1875 (Struck Sheet). Three
-earlier runs of the day, under other loads, gave between 39 % and 203 % for the same worlds: on this machine today
-the load decides these numbers, and they are not a measurement of the plugin alone. A measure that does not depend
-on the load as much, `cargo run --release -p morphogenesis-core --example world`, times each world against one
-Gray–Scott substep taken in the same run (run once, on the build before a last lint-only change): 0.37 (Spiral Harp), 0.39 (Ring Harp), 0.43 (Footsteps), 0.51 (Damped
-Drum), 0.53 (Sinking Drum), 0.61 (Remembering Drum), 0.66 (Struck Rooms), 0.75 (Beaten Sheet), 0.98 (Burst) and
-1.24 (Struck Sheet) substeps per sample. With the 10 to 14 µs a substep took here when the machine was quieter,
-that is roughly 18 to 25 % of a core for the lightest and 60 to 85 % for Struck Sheet at 48 kHz: **an estimate,
-not a measurement. Heavy; Struck Sheet and Burst are the heaviest; nothing here shows that any world plays in
-real time at a small buffer.** A benchmark on a quiet machine is open.
+`docs/verification/bench-world.md` (`cargo xtask bench --world-only --seconds 10`) is regenerated with the code and
+says which worlds missed the deadline in the run it records. The World engine has no cost target in the TDD; the
+numbers are measurements, not a pass.
+
+**The machine was never quiet on 2026-12-31** (load average 10 to 70 from other sessions): wall-clock figures of
+that day say as much about the machine as about the plugin. Two measures:
+
+1. **Against one Gray–Scott substep timed in the same run** (`cargo run --release -p morphogenesis-core --example
+   world`; a substep took 10 to 14 µs on this machine when it was quieter, and one sample at 48 kHz is 20.8 µs, so
+   one substep per sample is roughly half to two thirds of a core: **an estimate**):
+
+   | World | Substeps per sample |
+   |---|---:|
+   | Footsteps | 0.28 |
+   | Remembering Drum, Damped Drum | 0.38, 0.42 |
+   | Spiral Harp, Ring Harp, Sinking Drum | 0.46, 0.52, 0.54 |
+   | Beaten Sheet | 0.83 |
+   | Burst, Struck Rooms, Struck Sheet over a phrase on A2, E3 and A3 | 0.79, 1.14, 1.80 |
+
+   | One held note on | A2 | A3 | A4 | C5 | C6 |
+   |---|---:|---:|---:|---:|---:|
+   | steps of the medium per sample | 1 | 2 | 4 | 4.8 | 5 |
+   | Struck Rooms, substeps per sample | 0.92 | 1.53 | 3.58 | 3.68 | 4.25 |
+   | Struck Sheet | 1.54 | 2.30 | 3.89 | 4.04 | 4.72 |
+   | Burst | 1.55 | 1.96 | 3.42 | 4.68 | 4.51 |
+
+   The figures of one run differ by a quarter between runs. They say: the seven worlds with a fixed medium rate
+   take roughly an eighth to half of a core; **the three clocked by the key take about half to one core on A2,
+   one to one and a half on A3, and two to three cores' worth on A4 and above, which one audio thread does not
+   have.**
+
+2. **Wall clock per 256-frame block** (`bench-world.md`; load average 16 to 27 during the run; the classic reference
+   case of the same run took 4.0 times its quiet-machine mean, 967 µs against the 240 µs of `bench.md`): on A2,
+   mean time per block 57 to 68 % of the 5.333 ms deadline for Spiral Harp, Sinking Drum, Ring Harp, Footsteps and
+   Damped Drum, 108 to 114 % for Struck Rooms, Beaten Sheet and Remembering Drum, 155 % for Burst and 208 % for
+   Struck Sheet; **every world had blocks over the deadline** (34 of 1875 for Ring Harp, 1843 of 1875 for Struck
+   Sheet). On higher keys the three key-clocked worlds missed it on every block: 160 % (Struck Rooms), 239 %
+   (Burst) and 406 % (Struck Sheet) on A3, and 380 to 570 % on A4 and C5.
+
+**What follows.** With the medium keeping the key's pace (the owner's decision), Struck Rooms, Struck Sheet and
+Burst are their scenes and are **not playable in real time above about A2 to A3 on this machine**; offline renders
+are unaffected. Nothing here shows that any world plays in real time at a small buffer: a benchmark on a quiet
+machine is open. Ways to bring the cost down that were not tried: a medium step built for the processor's wider
+vectors (the build is for baseline x86-64), a lower limit (2 follows the key to A3), or a coarser medium for high
+keys (which would not be the scenes' medium).

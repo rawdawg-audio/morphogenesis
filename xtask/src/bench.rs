@@ -48,7 +48,12 @@ pub struct Case {
     pub voices: [usize; 3],
     pub patch: ParamValues,
     pub load: Load,
+    /// The first held key; the others follow in fifths (60 keys up, then round again).
+    pub key: u8,
 }
+
+/// The first held key of every case but the World engine's: A1.
+const FIRST_KEY: u8 = 33;
 
 /// The worst admitted field: Evolution Rate 480 (16 substeps on every
 /// tick), both stereo channels of every readout (Stereo Width 1), voices
@@ -104,8 +109,8 @@ impl Feed {
             if *count > 0 {
                 setup.push((2 * m as u64, EventKind::Param { id: P::Mode, plain: m as f64 }));
                 for _ in 0..*count {
-                    // Keys from A1 up in fifths: a spread of table levels and injection sites.
-                    setup.push((2 * m as u64 + 1, native_on(33 + (7 * id as u8) % 60, id)));
+                    // Keys from the case's first key (A1) up in fifths: a spread of table levels and injection sites.
+                    setup.push((2 * m as u64 + 1, native_on(case.key + (7 * id as u8) % 60, id)));
                     id += 1;
                 }
             }
@@ -378,6 +383,7 @@ fn primary(rate: f64, block: usize) -> Case {
         voices: [3, 2, 3],
         patch: worst_patch(),
         load: Load::Automation,
+        key: FIRST_KEY,
     }
 }
 
@@ -389,6 +395,7 @@ fn cases() -> Vec<Case> {
         voices,
         patch,
         load,
+        key: FIRST_KEY,
     };
     let mut v = vec![primary(48_000.0, 256)];
     // The primary load at the other rates and block sizes, and cut into the smallest partitions.
@@ -427,21 +434,33 @@ fn cases() -> Vec<Case> {
     v
 }
 
-/// One case per world of the World engine (ADR 0009): the worst admitted field underneath as in every other
-/// case (it keeps running, unheard), one held note (the voice that carries it runs unheard too), and the world:
-/// its medium at its own rate and its body on every sample, for as long as the note is down.
+/// The World engine's cases (ADR 0009): the worst admitted field underneath as in every other case (it keeps
+/// running, unheard), one held note (the voice that carries it runs unheard too), and the world: its medium at its
+/// own rate and its body on every sample, for as long as the note is down.
+///
+/// Every world on A2. Then the three whose medium is clocked by the key (Struck Rooms, Struck Sheet, Burst) on A3,
+/// A4 and C5, where the medium takes 2, 4 and 4.8 steps per sample at 48 kHz: their cost grows with the key.
 fn world_cases() -> Vec<Case> {
-    (1..=mor_core::world::WORLDS)
-        .map(|w| Case {
-            name: format!("World: {}", mor_core::world::NAMES[w]),
-            rate: 48_000.0,
-            block: 256,
-            voices: [1, 0, 0],
-            patch: worst_patch().with(P::World, w as f64),
-            load: Load::Steady,
-        })
-        .collect()
+    let case = |w: usize, key: u8, name: &str| Case {
+        name: format!("World: {} on {name}", mor_core::world::NAMES[w]),
+        rate: 48_000.0,
+        block: 256,
+        voices: [1, 0, 0],
+        patch: worst_patch().with(P::World, w as f64),
+        load: Load::Steady,
+        key,
+    };
+    let mut v: Vec<Case> = (1..=mor_core::world::WORLDS).map(|w| case(w, 45, "A2")).collect();
+    for w in KEY_CLOCKED {
+        for (key, name) in [(57u8, "A3"), (69, "A4"), (72, "C5")] {
+            v.push(case(w, key, name));
+        }
+    }
+    v
 }
+
+/// The worlds whose medium is clocked by the key: Struck Rooms, Struck Sheet, Burst.
+const KEY_CLOCKED: [usize; 3] = [1, 4, 9];
 
 const HEADER: &str = "| Case | kHz | Block | Voices S/Sp/C | Blocks | Which | Mean µs | p50 µs | p95 µs | p99 µs | p99.9 µs | Max µs | p99 of deadline | Max of deadline | Over deadline |\n|---|---:|---:|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n";
 
@@ -596,7 +615,7 @@ pub fn bench(args: &Args) -> Res<()> {
     let _ = writeln!(out, "\n## World engine (ADR 0009)\n");
     let _ = writeln!(
         out,
-        "One case per world: 48 kHz, 256-frame blocks (deadline 5.333 ms), one held note, the world's medium at its own\nrate and its body on every sample; underneath, the same worst-case chemical field and the voice that carries the\nnote, both unheard. *Mean of deadline* is the share of one core the instrument takes with that world. The World\nengine has no cost target; these are measurements. A world whose blocks pass the deadline **cannot play in real\ntime at this block size on this machine in this state**.\n"
+        "48 kHz, 256-frame blocks (deadline 5.333 ms), one held note, the world's medium at its own rate and its body on\nevery sample; underneath, the same worst-case chemical field and the voice that carries the note, both unheard.\nEvery world on A2; then the three whose medium is clocked by the key on A3, A4 and C5, where the medium takes 2, 4\nand 4.8 steps per sample (ADR 0009): their cost grows with the key. *Mean of deadline* is the share of one core the instrument takes with that world. The World\nengine has no cost target; these are measurements. A world whose blocks pass the deadline **cannot play in real\ntime at this block size on this machine in this state**.\n"
     );
     out.push_str(HEADER);
     let mut summary = String::from("| World | Mean of deadline (share of one core) | p99 of deadline | p99.9 of deadline | Max of deadline | Blocks over the deadline |\n|---|---:|---:|---:|---:|---:|\n");
@@ -773,7 +792,8 @@ mod tests {
     fn a_short_core_run_plays_the_stated_voices_at_the_stated_substeps() {
         // A world case runs like any other: the note is held, the field underneath takes its sixteen substeps.
         let (timing, ran) = run_core(&world_cases()[9], 0.2).unwrap();
-        assert_eq!((ran.steps, ran.voices, world_cases().len()), (16, [1, 0, 0], 10));
+        assert_eq!((ran.steps, ran.voices, world_cases().len()), (16, [1, 0, 0], 19));
+        assert!(world_cases().iter().skip(10).all(|c| c.key > 45) && cases().iter().all(|c| c.key == FIRST_KEY));
         assert!(timing.peak > 0.0, "the world is heard");
         let (timing, ran) = run_core(&cases()[0], 0.5).unwrap();
         assert_eq!((ran.steps, ran.voices), (16, [3, 2, 3]));

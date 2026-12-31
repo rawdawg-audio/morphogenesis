@@ -112,10 +112,10 @@ What to know before playing it:
   The body's own ring shortens the moment the key goes up, whatever the Release, and when the release has ended
   the body rings down by itself into silence. With a short Release the worlds whose medium plays by itself
   (Spiral Harp, Beaten Sheet, Footsteps) stop as soon as you let go.
-- **Three worlds follow the keyboard only in the low register.** In Struck Rooms, Struck Sheet and Burst the
-  medium runs at the pitch of the key, and it cannot run faster than the sample rate allows it here: above A2
-  (110 Hz, at 48 kHz) the medium stays at A2's pace, so these worlds do not rise as the keys do and Burst grows
-  faint towards A4. This is a limit set for processor time and is under review (`docs/adr/0009-world-engine.md`).
+- **In three worlds higher keys cost more processor time.** In Struck Rooms, Struck Sheet and Burst the medium
+  runs at the pitch of the key, because that is what carries their pitch and level: twice the medium's work on
+  A3, four times on A4, five times from B4 up (at 48 kHz). If they crackle on high notes and not on low ones,
+  this is why.
 - **Freeze Field** stops the medium (a note still plucks). **Seed**, changing **World**, loading a preset or a
   project, and the host's reset all start medium and body again.
 - **Output** sets the level. Engine, the Scan, Spectrum and Colony controls, the Pitch Anchor, Stereo Width, the
@@ -126,10 +126,9 @@ What to know before playing it:
   retuning); if something drives the body far beyond normal levels it is held at the output ceiling.
 
 Nobody has listened to the World engine in the plugin yet. Its ten presets use the settings of ten offline renders
-the owner chose from. Rendered on the same phrases, four of them reproduce their render closely, three differ
-mainly because nothing sounds without a note here, and three (Struck Rooms a little, Struck Sheet and Burst a
-lot) differ above A2 for the reason given above: `docs/verification/world.md` has the measurements and
-`docs/adr/0009-world-engine.md` the list of differences.
+the owner chose from. Rendered on the same phrases, six of them reproduce their render closely, Struck Sheet
+nearly, and three differ mainly because nothing sounds without a note here: `docs/verification/world.md` has the
+measurements and `docs/adr/0009-world-engine.md` the list of differences.
 
 ## The Pitch Anchor
 
